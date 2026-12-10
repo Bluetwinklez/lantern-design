@@ -401,7 +401,7 @@ mod document_fonts_tests {
         let cwd = std::env::current_dir().unwrap();
         std::fs::create_dir("nested").unwrap();
         std::fs::create_dir("other").unwrap();
-        for extension in ["idml", "lantern-design"] {
+        for extension in ["idml", "designcraft"] {
             let path = PathBuf::from(format!("t.{extension}"));
             write_document(&cwd.join(&path), FAMILY);
             write_document(&cwd.join("other").join(&path), FAMILY);
@@ -416,7 +416,7 @@ mod document_fonts_tests {
                 // Both spellings exist on case-sensitive file systems; the exact name still wins.
                 assert_eq!(super::document_fonts_folder(Path::new("")), Path::new(".").join(DOCUMENT_FONTS_FOLDER));
             }
-            for extension in ["idml", "lantern-design"] {
+            for extension in ["idml", "designcraft"] {
                 let name = format!("t.{extension}");
                 for path in [PathBuf::from(&name), Path::new(".").join(&name), Path::new("nested/..").join(&name), cwd.join(&name)] {
                     let mut s = Session::new();
@@ -613,7 +613,7 @@ mod open_bytes_tests {
 
     /// A `.designcraft` file opened from bytes under its file name (a browser or host passes the
     /// name it has) is titled without the extension, as an IDML file is, so saving it gives
-    /// `Brochure.designcraft` and not `Brochure.lantern-design.designcraft`.
+    /// `Brochure.designcraft` and not `Brochure.designcraft.designcraft`.
     #[test]
     fn open_bytes_titles_a_native_document_without_its_extension() {
         let mut s = Session::new();
@@ -626,7 +626,7 @@ mod open_bytes_tests {
             ("Brochure.v2", "Brochure.v2"),
             ("Brochure.indd", "Brochure.indd"),
             ("Brochure.INDT", "Brochure.INDT"),
-            ("Brochure.lantern-design.designcraft", "Brochure.designcraft"),
+            ("Brochure.designcraft.designcraft", "Brochure.designcraft"),
             (".designcraft", ".designcraft"),
             // Names that aren't ASCII: cutting the extension's length off the end of the last one
             // would land inside its `é`.

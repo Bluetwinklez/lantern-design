@@ -5,7 +5,7 @@
 use lantern_design_engine::Prefs;
 
 /// The local storage key.
-pub(crate) const KEY: &str = "lantern-design.prefs";
+pub(crate) const KEY: &str = "lantern_design.prefs";
 
 /// Seconds between checks for changed preferences.
 const CHECK_EVERY: f64 = 1.0;

@@ -84,7 +84,7 @@ fn opening_recovery_again_does_not_duplicate_live_documents() {
 fn open_with_failed_republication(s: &mut Session, dir: &Path) -> Result<Vec<usize>> {
     let mut attempts = 0;
     let opened = open_with_publisher(s, dir, |path, bytes| {
-        assert_eq!(path.extension().and_then(|extension| extension.to_str()), Some("lantern-design"));
+        assert_eq!(path.extension().and_then(|extension| extension.to_str()), Some("designcraft"));
         std::fs::create_dir(path).unwrap();
         let result = publish_recovery_file(path, bytes, false);
         std::fs::remove_dir(path).unwrap();

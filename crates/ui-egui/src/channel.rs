@@ -10,10 +10,10 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 /// The stable `.desktop` file name, hicolor icon name and Windows identity.
 pub const APP_ID: &str = "io.github.bluetwinklez.lantern-design";
-/// The nightly package, bundle and Launcher identity (`io.github.bluetwinklez.lantern-design.nightly`).
-pub const NIGHTLY_PACKAGE_ID: &str = "io.github.bluetwinklez.lantern-design.nightly";
+/// The nightly package, bundle and Launcher identity (`io.github.bluetwinklez.lantern_design.nightly`).
+pub const NIGHTLY_PACKAGE_ID: &str = "io.github.bluetwinklez.lantern_design.nightly";
 /// The nightly window/Wayland app id and Windows AUMID; deliberately not the package id.
-pub const NIGHTLY_APP_ID: &str = "io.github.bluetwinklez.lantern-design.nightly-v1";
+pub const NIGHTLY_APP_ID: &str = "io.github.bluetwinklez.lantern_design.nightly-v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {

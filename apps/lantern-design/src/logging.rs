@@ -11,7 +11,7 @@
 //! Levels: `info` for Lantern Design's own crates, `warn` for everything else (wgpu and naga are
 //! chatty). `RUST_LOG` replaces that with env_logger-style directives: `debug`,
 //! `warn,lantern_design_render=trace`, `wgpu_core=info`. A directive ending in `*` matches every
-//! target that starts with it (`lantern-design*=debug`).
+//! target that starts with it (`lantern_design*=debug`).
 //!
 //! Records logged before the settings directory is known are kept (up to [`MAX_PENDING`]) and
 //! written once the file is attached. Writing never panics: a file that can't be created or
@@ -34,7 +34,7 @@ pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// Records kept in memory until the log file is attached.
 pub const MAX_PENDING: usize = 512;
 /// The built-in filter when `RUST_LOG` is unset or empty.
-pub const DEFAULT_FILTER: &str = "warn,lantern-design*=info";
+pub const DEFAULT_FILTER: &str = "warn,lantern_design*=info";
 
 /// Per-target level filter parsed from env_logger-style directives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn the_default_filter_shows_lantern_design_info_and_other_crates_warnings() {
         let f = Filter::parse(DEFAULT_FILTER);
-        assert_eq!(f.level_for("lantern-design"), LevelFilter::Info);
+        assert_eq!(f.level_for("lantern_design"), LevelFilter::Info);
         assert_eq!(f.level_for("lantern_design::control_server"), LevelFilter::Info);
         assert_eq!(f.level_for("lantern_design_render::tile"), LevelFilter::Info);
         assert_eq!(f.level_for("wgpu_core::device"), LevelFilter::Warn);
@@ -300,10 +300,10 @@ mod tests {
     fn hostile_specs_never_panic_and_fall_back_sensibly() {
         for spec in ["", ",,,", "=", "=debug", "lantern-design=", "nonsense=loud", "🦀=info", "*", "a=b=c", "warn,,lantern-design=DEBUG"] {
             let f = Filter::parse(spec);
-            let _ = f.level_for("lantern-design");
+            let _ = f.level_for("lantern_design");
             let _ = f.max();
         }
-        assert_eq!(Filter::parse("warn,,lantern-design=DEBUG").level_for("lantern-design"), LevelFilter::Debug);
+        assert_eq!(Filter::parse("warn,,lantern-design=DEBUG").level_for("lantern_design"), LevelFilter::Debug);
         assert_eq!(Filter::parse("nonsense=loud").level_for("nonsense"), LevelFilter::Error);
     }
 
@@ -435,7 +435,7 @@ mod tests {
         let path = logger.attach_dir(&dir).expect("attach");
         assert_eq!(path, dir.join(LOG_FILE));
         record(log::Level::Warn, "wgpu_hal::vulkan", "a real warning");
-        record(log::Level::Debug, "lantern-design", "below info");
+        record(log::Level::Debug, "lantern_design", "below info");
         let text = read(&path);
         assert!(text.contains(" INFO  [") && text.contains("lantern_design::prefs: settings directory\n"), "{text}");
         assert!(text.contains("wgpu_hal::vulkan: a real warning\n"), "{text}");

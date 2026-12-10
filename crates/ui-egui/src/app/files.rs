@@ -915,7 +915,7 @@ pub(crate) mod browser_import_tests {
         for purpose in ["open", "drop"] {
             for (name, title) in [
                 ("Brochure.designcraft", "Brochure"),
-                ("Brochure.lantern-design.designcraft", "Brochure.designcraft"),
+                ("Brochure.designcraft.designcraft", "Brochure.designcraft"),
                 ("Brochure.v2.designcraft", "Brochure.v2"),
                 ("Brochure.indd", "Brochure.indd"),
                 ("Brochure.INDT", "Brochure.INDT"),

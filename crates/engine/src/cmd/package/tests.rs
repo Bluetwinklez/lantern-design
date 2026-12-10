@@ -109,7 +109,7 @@ fn relocated_packages_rebind_embedded_image_links_on_open() {
     s.execute("file.package", &json!({"dir": original.to_string_lossy(), "idml": true, "pdf": false})).unwrap();
     std::fs::rename(&original, &moved).unwrap();
     let expected = std::path::absolute(moved.join("Links").join("owned.png")).unwrap();
-    for (command, extension) in [("file.open", "lantern-design"), ("file.openIdml", "idml")] {
+    for (command, extension) in [("file.open", "designcraft"), ("file.openIdml", "idml")] {
         let mut opened = Session::new();
         opened.execute(command, &json!({"path": moved.join(format!("OwnedPackage.{extension}")).to_string_lossy()})).unwrap();
         let asset = opened.doc().unwrap().doc.assets.values().next().unwrap();
@@ -268,7 +268,7 @@ fn package_leaves_missing_links_missing() {
     assert!(!r["files"].to_string().contains("gone.svg"), "{}", r["files"]);
     let report = r["report"].as_str().unwrap();
     assert!(report.contains("gone.svg (missing)"), "{report}");
-    for (command, extension) in [("file.open", "lantern-design"), ("file.openIdml", "idml")] {
+    for (command, extension) in [("file.open", "designcraft"), ("file.openIdml", "idml")] {
         let mut opened = Session::new();
         opened.execute(command, &json!({"path": out.join(format!("TwoLinks.{extension}")).to_string_lossy()})).unwrap();
         // The open checks linked files in the background.

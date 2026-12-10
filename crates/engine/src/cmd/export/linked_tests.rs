@@ -108,7 +108,7 @@ fn a_package_copies_a_linked_file_from_disk_and_links_to_the_copy() {
         .unwrap()
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .find(|p| p.extension().is_some_and(|e| e == "lantern-design"))
+        .find(|p| p.extension().is_some_and(|e| e == "designcraft"))
         .unwrap();
     std::fs::remove_file(&file).unwrap();
     let mut t = Session::new();

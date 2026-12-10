@@ -483,7 +483,7 @@ mod tests {
             |key: &str| if key == "FLATPAK_ID" { Some(OsString::from(lantern_design_ui_egui::channel::NIGHTLY_PACKAGE_ID)) } else { fixture.get(key) };
         assert!(validate_for(Platform::Linux, &target, nightly_bundle, Some(&fixture.exe), |_| Ok(())).is_ok());
         let lookalike =
-            |key: &str| if key == "FLATPAK_ID" { Some(OsString::from("io.github.bluetwinklez.lantern-design.nightly-v1")) } else { fixture.get(key) };
+            |key: &str| if key == "FLATPAK_ID" { Some(OsString::from("io.github.bluetwinklez.lantern_design.nightly-v1")) } else { fixture.get(key) };
         assert!(validate_for(Platform::Linux, &target, lookalike, Some(&fixture.exe), |_| Ok(())).is_err());
     }
 

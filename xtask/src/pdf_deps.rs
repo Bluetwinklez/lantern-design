@@ -6,8 +6,8 @@ use std::process::Command;
 use serde_json::Value;
 
 const REPO: &str = "https://github.com/Bluetwinklez/lantern-libs";
-const REV: &str = "b9e34017c3c15efc4dec15480b88fbc770b7539e";
-const COMMIT: &str = "b9e34017c3c15efc4dec15480b88fbc770b7539e";
+const REV: &str = "49b4fc6c54b5dee846f08914f3ad8b33b238bd37";
+const COMMIT: &str = "49b4fc6c54b5dee846f08914f3ad8b33b238bd37";
 const PACKAGES: &[(&str, &str)] = &[
     ("lantern-pdfkit", "0.1.0"),
     ("krilla", "0.8.2"),
