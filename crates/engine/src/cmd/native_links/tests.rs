@@ -20,6 +20,10 @@ impl Dir {
         std::fs::create_dir_all(dir.join("links")).unwrap();
         Dir(dir)
     }
+
+    fn link(&self, name: &str) -> PathBuf {
+        self.0.join("links").join(name)
+    }
 }
 
 impl Drop for Dir {
@@ -56,7 +60,7 @@ fn link_to(s: &mut Session, id: AssetId, file: &Path, linked: bool) {
 
 /// A saved document at `dir/doc.designcraft` linking to `dir/links/art.png` → its asset.
 fn saved_linked(dir: &Dir) -> (PathBuf, AssetId) {
-    let image = dir.0.join("links/art.png");
+    let image = dir.link("art.png");
     std::fs::write(&image, png(30)).unwrap();
     age(&image, 100);
     let mut s = Session::new();
@@ -134,7 +138,7 @@ fn a_moved_folder_finds_its_files_by_relative_path() {
     let s = open(&moved.0.join("doc.designcraft"));
     let a = asset(&s, id);
     assert_eq!(status(&s, id), Some(LinkStatus::Ok));
-    assert_eq!(a.link.as_deref(), Some(moved.0.join("links/art.png").to_string_lossy().as_ref()), "the file found is the link now");
+    assert_eq!(a.link.as_deref(), Some(moved.link("art.png").to_string_lossy().as_ref()), "the file found is the link now");
     assert!(!s.doc().unwrap().is_dirty());
     assert_eq!(a.data.load().unwrap().as_slice(), png(30));
 }
@@ -146,22 +150,22 @@ fn the_absolute_file_wins_and_otherwise_the_one_with_the_bytes() {
     // A copy of the folder: both paths hold the bytes, the copy under a new time.
     let copy = Dir::new("both-copy");
     std::fs::copy(dir.0.join("doc.designcraft"), copy.0.join("doc.designcraft")).unwrap();
-    std::fs::copy(dir.0.join("links/art.png"), copy.0.join("links/art.png")).unwrap();
-    age(&copy.0.join("links/art.png"), 50);
+    std::fs::copy(dir.link("art.png"), copy.link("art.png")).unwrap();
+    age(&copy.link("art.png"), 50);
     let s = open(&copy.0.join("doc.designcraft"));
     assert_eq!(status(&s, id), Some(LinkStatus::Ok));
-    assert_eq!(asset(&s, id).link.as_deref(), Some(dir.0.join("links/art.png").to_string_lossy().as_ref()), "the absolute path is tried first");
+    assert_eq!(asset(&s, id).link.as_deref(), Some(dir.link("art.png").to_string_lossy().as_ref()), "the absolute path is tried first");
 
     // The original changes (same size): the copy holds the bytes, found by its hash.
-    flip_a_byte(&dir.0.join("links/art.png"));
-    age(&dir.0.join("links/art.png"), 10);
+    flip_a_byte(&dir.link("art.png"));
+    age(&dir.link("art.png"), 10);
     let mut s = opened(&copy.0.join("doc.designcraft"));
     assert_eq!(status(&s, id), Some(LinkStatus::Checking));
     wait(&mut s);
     let a = asset(&s, id);
     assert_eq!(status(&s, id), Some(LinkStatus::Ok));
-    assert_eq!(a.link.as_deref(), Some(copy.0.join("links/art.png").to_string_lossy().as_ref()));
-    assert_eq!(a.link_fingerprint, Some(fingerprint_from(&std::fs::metadata(copy.0.join("links/art.png")).unwrap())));
+    assert_eq!(a.link.as_deref(), Some(copy.link("art.png").to_string_lossy().as_ref()));
+    assert_eq!(a.link_fingerprint, Some(fingerprint_from(&std::fs::metadata(copy.link("art.png")).unwrap())));
     assert_eq!(a.data.load().unwrap().as_slice(), png(30));
 }
 
@@ -169,7 +173,7 @@ fn the_absolute_file_wins_and_otherwise_the_one_with_the_bytes() {
 fn a_touched_file_with_the_same_bytes_is_ok_and_keeps_its_new_time() {
     let dir = Dir::new("touched");
     let (doc, id) = saved_linked(&dir);
-    let image = dir.0.join("links/art.png");
+    let image = dir.link("art.png");
     age(&image, 1000);
     let mut s = opened(&doc);
     let key = asset(&s, id).data.key();
@@ -187,7 +191,7 @@ fn a_touched_file_with_the_same_bytes_is_ok_and_keeps_its_new_time() {
 fn changed_bytes_are_modified_and_never_adopted() {
     let dir = Dir::new("changed");
     let (doc, id) = saved_linked(&dir);
-    let image = dir.0.join("links/art.png");
+    let image = dir.link("art.png");
     let recorded = asset(&open(&doc), id).link_hash.clone();
     flip_a_byte(&image);
     age(&image, 1000);
@@ -207,7 +211,7 @@ fn changed_bytes_are_modified_and_never_adopted() {
 #[test]
 fn migration_links_confirmed_images_and_drops_the_copy_only_after_confirmation() {
     let dir = Dir::new("migrate");
-    let (same, changed) = (dir.0.join("links/same.png"), dir.0.join("links/changed.png"));
+    let (same, changed) = (dir.link("same.png"), dir.link("changed.png"));
     std::fs::write(&same, png(30)).unwrap();
     std::fs::write(&changed, png(31)).unwrap();
     age(&same, 100);
@@ -252,7 +256,7 @@ fn migration_links_confirmed_images_and_drops_the_copy_only_after_confirmation()
 #[test]
 fn byte_opened_and_recovered_documents_are_not_migrated_and_recovery_holds_no_originals() {
     let dir = Dir::new("recovery");
-    let image = dir.0.join("links/art.png");
+    let image = dir.link("art.png");
     std::fs::write(&image, png(30)).unwrap();
     let mut s = Session::new();
     s.execute("file.new", &json!({})).unwrap();
@@ -291,7 +295,7 @@ fn save_a_copy_with_embedded_links_is_portable() {
     s.execute("file.saveACopy", &json!({"path": copy.to_string_lossy(), "embedLinks": true})).unwrap();
     assert_eq!(stored_assets(&copy), [format!("assets/{}.png", id.0)]);
     assert!(asset(&s, id).data.is_linked(), "the document itself stays linked");
-    std::fs::remove_file(dir.0.join("links/art.png")).unwrap();
+    std::fs::remove_file(dir.link("art.png")).unwrap();
     let t = open(&copy);
     let a = asset(&t, id);
     assert_eq!((a.storage, a.data.embedded_bytes().map(|b| b.to_vec())), (Storage::Embedded, Some(png(30))));
@@ -323,7 +327,7 @@ fn the_open_looks_for_files_in_the_background() {
 fn a_file_changed_or_restored_after_the_open_is_seen() {
     let dir = Dir::new("after-open");
     let (doc, id) = saved_linked(&dir);
-    let image = dir.0.join("links/art.png");
+    let image = dir.link("art.png");
     let mut s = open(&doc);
     assert_eq!(status(&s, id), Some(LinkStatus::Ok));
     std::fs::write(&image, png(77)).unwrap();
@@ -334,7 +338,7 @@ fn a_file_changed_or_restored_after_the_open_is_seen() {
 
     let restored = Dir::new("restored");
     let (doc, id) = saved_linked(&restored);
-    let image = restored.0.join("links/art.png");
+    let image = restored.link("art.png");
     let original = std::fs::read(&image).unwrap();
     std::fs::remove_file(&image).unwrap();
     let mut s = open(&doc);
@@ -354,8 +358,8 @@ fn preflight_reads_no_linked_original() {
     let issues = s.execute("preflight.run", &json!({})).unwrap();
     assert!(!issues.to_string().contains("modifiedLink"), "{issues}");
     assert!(asset(&s, id).data.resident().is_none(), "the original isn't read");
-    flip_a_byte(&dir.0.join("links/art.png"));
-    age(&dir.0.join("links/art.png"), 10);
+    flip_a_byte(&dir.link("art.png"));
+    age(&dir.link("art.png"), 10);
     let issues = s.execute("preflight.run", &json!({})).unwrap();
     assert!(issues.to_string().contains("modifiedLink"), "{issues}");
 }
@@ -363,7 +367,7 @@ fn preflight_reads_no_linked_original() {
 #[test]
 fn recovery_keeps_images_not_yet_saved_as_links() {
     let dir = Dir::new("recover-migrated");
-    let image = dir.0.join("links/art.png");
+    let image = dir.link("art.png");
     std::fs::write(&image, png(30)).unwrap();
     age(&image, 100);
     let mut s = Session::new();

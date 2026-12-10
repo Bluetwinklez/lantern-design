@@ -209,18 +209,21 @@ fn wheel_navigate(app: &mut DesignApp, ui: &egui::Ui, resp: &egui::Response, xf:
     }
 }
 
+/// Where the primary button went down in `events` (the latest press, if finite).
+pub(super) fn recent_primary_press_in(events: &[egui::Event]) -> Option<Pos2> {
+    events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
+            _ => None,
+        })
+        .filter(|pos| pos.is_finite())
+}
+
 /// Where the primary button went down this pass, if egui no longer holds the press origin.
 fn recent_primary_press(ui: &egui::Ui) -> Option<Pos2> {
-    ui.input(|i| {
-        i.events
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
-                _ => None,
-            })
-            .filter(|pos| pos.is_finite())
-    })
+    ui.input(|i| recent_primary_press_in(&i.events))
 }
 
 /// Power Zoom: whether a press held still with the Hand tool (`active`) has now lasted half a

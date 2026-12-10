@@ -2815,6 +2815,22 @@ fn native_gui_nonfinite_final_press_cannot_reuse_an_earlier_click() {
     for discard in [false, true] {
         let mut f = native_gui_click_fixture();
         let at = f.at;
+        // `emath::Pos2::eq` debug-asserts against NaN inside egui's pointer state; verify both
+        // NaN and infinite trailing presses on the extractor directly, and drive the full GUI
+        // pipeline with a non-finite infinite press.
+        assert_eq!(recent_primary_press_in(&[native_gui_button(at, true), native_gui_button(at, false)]), Some(at));
+        for bad in [pos2(f32::NAN, at.y), pos2(f32::INFINITY, at.y), pos2(at.x, f32::NEG_INFINITY)] {
+            assert!(
+                recent_primary_press_in(&[
+                    native_gui_button(at, true),
+                    native_gui_button(at, false),
+                    native_gui_button(bad, true),
+                    native_gui_button(at, false),
+                ])
+                .is_none(),
+                "a non-finite final press {bad:?} must not revive an earlier valid press"
+            );
+        }
         let initial = f.app.session.doc().unwrap().selection.text;
         let undo = f.app.session.doc().unwrap().history.undo.len();
         let journal = f.app.session.journal.len();
@@ -2824,7 +2840,7 @@ fn native_gui_nonfinite_final_press_cannot_reuse_an_earlier_click() {
                 egui::Event::PointerMoved(at),
                 native_gui_button(at, true),
                 native_gui_button(at, false),
-                native_gui_button(pos2(f32::NAN, at.y), true),
+                native_gui_button(pos2(f32::INFINITY, at.y), true),
                 egui::Event::PointerMoved(at),
                 native_gui_button(at, false),
             ],

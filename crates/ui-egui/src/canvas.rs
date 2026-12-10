@@ -43,7 +43,7 @@ pub(crate) use input::forwarded_keys;
 pub use input::{begin_frame, context_menu_open, drop_frame};
 use input::{context_menu, draw_cursor_badge, handle_input, pointer_elsewhere};
 #[cfg(test)]
-use input::{press_count, release_clicks};
+use input::{press_count, recent_primary_press_in, release_clicks};
 #[cfg(test)]
 use page_decor::{MAX_BASELINES, baseline_grid_lines};
 use page_decor::{dashed, draw_flattener_preview, draw_guides, shown_area};
