@@ -1,0 +1,36 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design PDF export (krilla): real text with embedded font subsets, CMYK/spot colour, bleed and printer's marks"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-design-geom = { workspace = true }
+lantern-design-color = { workspace = true }
+lantern-design-doc = { workspace = true }
+lantern-design-fonts = { workspace = true }
+skrifa = { workspace = true }
+lantern-design-compose = { workspace = true }
+lantern-pdfkit = { workspace = true, features = ["read", "write-pdf", "write-svg"] }
+lantern-image-codecs = { workspace = true }
+lantern-prepress = { workspace = true }
+lantern-cms = { workspace = true }
+lantern-design-images = { workspace = true }
+image = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+chrono = { workspace = true }
+flate2 = "1"
+
+[dev-dependencies]
+image = { workspace = true, features = ["png", "jpeg", "webp", "gif", "tiff", "bmp"] }
+hayro-interpret = { version = "0.7.0", default-features = false, features = ["embed-fonts"] }
+hayro-cmap = "0.1"
+kurbo = { workspace = true }
+tiff = { workspace = true }
+lantern-design-fonts = { workspace = true, features = ["testing"] }

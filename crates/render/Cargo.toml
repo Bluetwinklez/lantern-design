@@ -1,0 +1,32 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design renderer: vello_cpu software rasterizer for canvas and exports"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-design-geom = { workspace = true }
+lantern-design-color = { workspace = true }
+lantern-design-doc = { workspace = true }
+lantern-design-fonts = { workspace = true }
+lantern-design-compose = { workspace = true }
+vello_cpu = { workspace = true }
+vello_common = { workspace = true }
+bytemuck = { workspace = true }
+lantern-pdfkit = { workspace = true, features = ["raster"] }
+lantern-design-images = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+lantern-image-codecs = { workspace = true }
+
+[dev-dependencies]
+image = { workspace = true, features = ["png", "gif", "tiff"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+vello_cpu = { workspace = true, features = ["multithreading"] }

@@ -1,0 +1,30 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-pptx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design PowerPoint (PPTX) export: pages as slides of editable shapes, pictures and text"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-design-geom = { workspace = true }
+lantern-design-color = { workspace = true }
+lantern-design-doc = { workspace = true }
+lantern-design-fonts = { workspace = true }
+lantern-design-compose = { workspace = true }
+lantern-design-images = { workspace = true }
+skrifa = { workspace = true }
+thiserror = { workspace = true }
+lantern-opc = { workspace = true }
+lantern-pptx = { workspace = true }
+lantern-image-codecs = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+zip = { workspace = true }
+image = { workspace = true, features = ["png"] }
+lantern-design-fonts = { workspace = true, features = ["testing"] }
+quick-xml = { workspace = true }

@@ -1,0 +1,62 @@
+{
+  "id": "lantern-design",
+  "name": "Lantern Design",
+  "upgradeCode": "950FEAE3-B060-5FBA-AC5E-4496961DC77A",
+  "sources": [
+    "lantern-design.wxs",
+    "installer-ui.wxs"
+  ],
+  "icon": "assets/app-icon/lantern-design.ico",
+  "localization": [],
+  "extensions": [],
+  "payloads": [
+    "NOTICE",
+    "lantern-design-cli.exe",
+    "lantern-design.exe"
+  ],
+  "registry": [
+    [
+      "-1",
+      "Software\\Classes\\LanternDesign.Idml\\shell\\open\\command",
+      "",
+      "\"[#LanternDesignExe]\" \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.idml\\OpenWithProgids",
+      "LanternDesign.Idml",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-design.exe",
+      "FriendlyAppName",
+      "Lantern Design"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-design.exe\\shell\\open\\command",
+      "",
+      "\"[#LanternDesignExe]\" \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-design.exe\\SupportedTypes",
+      ".designcraft",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-design.exe\\SupportedTypes",
+      ".idml",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\lantern-design.exe",
+      "",
+      "[#LanternDesignExe]"
+    ]
+  ],
+  "mode": "dualScope"
+}

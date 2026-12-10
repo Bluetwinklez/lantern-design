@@ -1,0 +1,18 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-format"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design native file format: zip with document.json and embedded assets; versioned"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-lantern-design-format = { workspace = true }
+lantern-design-doc = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+zip = { workspace = true }

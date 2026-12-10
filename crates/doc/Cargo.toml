@@ -1,0 +1,21 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-doc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design document model: spreads, pages, parents, layers, frames, stories, styles, swatches"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-design-geom = { workspace = true }
+lantern-design-color = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

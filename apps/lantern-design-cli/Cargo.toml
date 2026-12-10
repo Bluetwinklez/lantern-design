@@ -1,0 +1,29 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "lantern-design-cli"
+path = "src/main.rs"
+
+[dependencies]
+lantern-design-engine = { workspace = true }
+lantern-design-render = { workspace = true }
+lantern-design-doc = { workspace = true }
+lantern-design-geom = { workspace = true }
+lantern-design-color = { workspace = true }
+lantern-design-compose = { workspace = true }
+lantern-design-format = { workspace = true }
+lantern-design-pdf = { workspace = true }
+lantern-design-mcp = { workspace = true }
+lantern-file-formats = { workspace = true }
+lantern-image-codecs = { workspace = true }
+image = { workspace = true }
+serde_json = { workspace = true }

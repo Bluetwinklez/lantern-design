@@ -1,0 +1,8 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+# Local builds pick up the optional lantern-fonts checkout next to this repo (Inter etc.). When the
+# directory is missing the build warns and carries on with egui's bundled fonts and system fonts.
+[env]
+LANTERN_FONTS_DIR = { value = "../lantern-fonts", relative = true }
+
+[alias]
+xtask = "run --package xtask --"

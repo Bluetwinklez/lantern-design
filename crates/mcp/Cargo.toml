@@ -1,0 +1,23 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design MCP server: JSON-RPC 2.0 over stdio, driving a running app or a headless session"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-mcp-server = { workspace = true }
+lantern-design-engine = { workspace = true }
+lantern-design-render = { workspace = true }
+lantern-design-tools = { workspace = true }
+lantern-file-formats = { workspace = true }
+lantern-design-geom = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+
+[dev-dependencies]
+image = { workspace = true, features = ["png"] }

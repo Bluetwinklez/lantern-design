@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?ifndef HasLanternFontLicences ?>
+  <?define HasLanternFontLicences=0 ?>
+  <?endif?>
+  <Package Name="Lantern Design" Manufacturer="Bluetwinklez" Version="$(var.Version)" UpgradeCode="950FEAE3-B060-5FBA-AC5E-4496961DC77A" Scope="perUserOrMachine" Compressed="yes" Language="1033">
+    <SummaryInformation Description="Lantern Design page layout and publishing" Manufacturer="Bluetwinklez" />
+    <?include $(sys.SOURCEFILEDIR)install-policy.wxi?>
+    <!-- Same-version upgrades let successive pre-releases of one X.Y.Z replace each other
+         (MSI versions are numeric, so 1.2.3-rc.1 and 1.2.3-rc.2 are both 1.2.3). -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Lantern Design is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="LanternDesignIcon.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="LanternDesignIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Bluetwinklez/lantern-design" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/Bluetwinklez/lantern-design" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/Bluetwinklez/lantern-design/issues" />
+
+    <!-- Shared native setup UI, including install/uninstall completion. -->
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="LanternSuiteFolder" Name="Lantern">
+        <Directory Id="INSTALLFOLDER" Name="Lantern Design" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main" Title="Lantern Design" Level="1">
+      <?if $(var.HasLanternFontLicences) = 1 ?>
+      <ComponentGroupRef Id="LanternFontLicences" />
+      <?endif?>
+      <ComponentGroupRef Id="LanternDesignFiles" />
+      <ComponentGroupRef Id="LanternInstallerSettings" />
+    </Feature>
+    <!-- Shared full UI; app installation policy remains below. -->
+    <UIRef Id="LanternInstallerUI" />
+  </Package>
+
+  <Fragment>
+    <?if $(var.HasLanternFontLicences) = 1 ?>
+    <ComponentGroup Id="LanternFontLicences" Directory="INSTALLFOLDER">
+      <Files Include="$(var.DocsDir)\**" />
+    </ComponentGroup>
+    <?endif?>
+    <ComponentGroup Id="LanternDesignFiles" Directory="INSTALLFOLDER">
+      <Component Id="LanternDesignNotice">
+        <File Id="LanternDesignNoticeFile" Source="$(var.BinDir)\NOTICE" KeyPath="yes" />
+      </Component>
+      <Component Id="LanternDesignApp" Guid="4E7809E5-1408-52D0-9DB4-2D84C40C5812">
+        <File Id="LanternDesignExe" Source="$(var.BinDir)\lantern-design.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Lantern Design" Description="Lantern Design page layout and publishing" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="LanternDesignIcon.ico" IconIndex="0" />
+        </File>
+
+        <!-- .designcraft: Lantern Design's own format; Lantern Design is its default app. -->
+        <ProgId Id="LanternDesign.Document" Description="Lantern Design Document" Icon="LanternDesignExe" IconIndex="0">
+          <Extension Id="designcraft" ContentType="application/x-designcraft">
+            <Verb Id="open" Command="Open" TargetFile="LanternDesignExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+        <!-- IDML: offered under "Open with", never forced as the default. -->
+        <ProgId Id="LanternDesign.Idml" Description="IDML Document" Icon="LanternDesignExe" IconIndex="0" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\LanternDesign.Idml\shell\open\command" Value="&quot;[#LanternDesignExe]&quot; &quot;%1&quot;" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\.idml\OpenWithProgids" Name="LanternDesign.Idml" Value="" Type="string" />
+
+        <!-- "Open with" app list and the Run dialog (Win+R "lantern-design"). -->
+        <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-design.exe" Name="FriendlyAppName" Value="Lantern Design" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-design.exe\shell\open\command" Value="&quot;[#LanternDesignExe]&quot; &quot;%1&quot;" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-design.exe\SupportedTypes" Name=".designcraft" Value="" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-design.exe\SupportedTypes" Name=".idml" Value="" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\lantern-design.exe" Value="[#LanternDesignExe]" Type="string" />
+      <RegistryValue Root="HKMU" Key="Software\Lantern Design" Name="InstallDir" Value="[INSTALLFOLDER]" Type="string" />
+      </Component>
+
+      <Component Id="LanternDesignCli">
+        <File Id="LanternDesignCliExe" Source="$(var.BinDir)\lantern-design-cli.exe" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

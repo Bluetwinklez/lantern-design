@@ -1,0 +1,29 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-compose"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design text composition: paragraph composer (Knuth–Plass), hyphenation, justification, columns, threading, wrap"
+
+[lints]
+workspace = true
+
+[dependencies]
+unicode-bidi = { workspace = true }
+unicode-segmentation = { workspace = true }
+unicode-bidi-mirroring = { workspace = true }
+unicode-script = { workspace = true }
+lantern-design-geom = { workspace = true }
+lantern-design-color = { workspace = true }
+lantern-design-doc = { workspace = true }
+lantern-design-fonts = { workspace = true }
+log = { workspace = true }
+regex = { workspace = true }
+fancy-regex = { workspace = true }
+miniz_oxide = "0.8"
+hypher = { version = "0.1.8", default-features = false, features = ["alloc", "croatian", "dutch", "french", "german", "greek", "italian", "portuguese", "spanish", "norwegian", "danish"] }
+
+[dev-dependencies]
+lantern-design-fonts = { workspace = true, features = ["testing"] }
+proptest = { workspace = true }

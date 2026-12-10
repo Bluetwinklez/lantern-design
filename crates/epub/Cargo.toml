@@ -1,0 +1,19 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-epub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design EPUB 3 (reflowable) export: stories in reading order, CSS from styles, images"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-mime = { workspace = true }
+lantern-epub = { workspace = true }
+lantern-design-doc = { workspace = true }
+lantern-design-color = { workspace = true }
+
+[dev-dependencies]
+zip = { workspace = true }

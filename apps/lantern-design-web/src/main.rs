@@ -1,0 +1,46 @@
+// Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+//! Lantern Design in the browser.
+//!
+//! Runs the same [`lantern_design_ui_egui::DesignApp`] as the desktop app through eframe's web
+//! runner (wgpu: WebGPU where available, WebGL2 otherwise). Build with `trunk build --release`
+//! from this directory (output in `dist/web`).
+//!
+//! Differences from the desktop app:
+//! - no TCP control channel (browsers can't listen on sockets);
+//! - File → Open / Place use the browser file picker; bytes arrive asynchronously through
+//!   `Services::inbox` (`.designcraft` → `file.openBytes`, images → `file.place`);
+//! - Save and Export trigger a browser download (Save in the format Preferences › File Handling
+//!   chooses);
+//! - the Preferences dialog's settings live in the browser's local storage (`prefs_store`), as
+//!   the desktop app keeps them in `prefs.json`;
+//! - dropped files are read asynchronously by `web::WebShell` and delivered through the inbox;
+//! - linked graphics can't be read from their paths (an IDML's Links folder): they show as
+//!   missing, and relink from files handed over instead (Links › Relink… and Relink to Folder…
+//!   pick the files, `links.relinkFiles`).
+//!
+//! URL query flags: `?webgl` forces the WebGL2 backend instead of WebGPU; `?sample` opens the
+//! sample magazine on start. Flags match case-sensitive, percent-decoded query keys; values
+//! are ignored and repeated keys have the same presence semantics (`?sample=false` enables it).
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+
+#[cfg(any(target_arch = "wasm32", test))]
+mod browser_policy;
+
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[cfg(any(target_arch = "wasm32", test))]
+mod graphics;
+
+#[cfg(any(target_arch = "wasm32", test))]
+mod prefs_store;
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    web::start();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {
+    eprintln!("lantern-design-web only runs in the browser: build it with `trunk build --release` in apps/lantern-design-web");
+}

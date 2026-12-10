@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Lantern Design
+GenericName=Page Layout
+Comment=Lay out magazines, books and print documents
+Exec=lantern-design %F
+TryExec=lantern-design
+Icon=io.github.bluetwinklez.lantern-design
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.bluetwinklez.lantern-design
+Categories=Graphics;Publishing;
+MimeType=application/x-designcraft;application/vnd.adobe.indesign-idml-package;
+Keywords=layout;page;desktop publishing;dtp;magazine;book;indesign;idml;typesetting;

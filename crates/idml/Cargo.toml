@@ -1,0 +1,25 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-idml"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design IDML (InDesign Markup Language) import and export"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-design-geom = { workspace = true }
+lantern-design-color = { workspace = true }
+lantern-design-doc = { workspace = true }
+lantern-design-images = { workspace = true }
+lantern-idml = { workspace = true }
+lantern-xml = { workspace = true }
+lantern-file-formats = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+
+[dev-dependencies]
+lantern-design-compose = { workspace = true }
+zip = { workspace = true }

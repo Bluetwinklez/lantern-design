@@ -1,0 +1,32 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-images"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design placed-graphic decoding: raster formats (PNG, JPEG, GIF, WebP, TIFF, BMP, PSD) and SVG"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-eps = { workspace = true }
+lantern-ps = { workspace = true }
+lantern-svg = { workspace = true }
+lantern-design-color = { workspace = true }
+lantern-design-fonts = { workspace = true }
+image = { workspace = true }
+skrifa = { workspace = true }
+log = { workspace = true }
+lantern-cms = { workspace = true }
+quick-xml = { workspace = true }
+lantern-image-codecs = { workspace = true }
+lantern-psd = { workspace = true }
+lantern-file-formats = { workspace = true }
+lantern-jpeg = { workspace = true }
+
+[dev-dependencies]
+image = { workspace = true, features = ["png", "jpeg", "webp", "gif", "tiff", "bmp"] }
+lantern-design-fonts = { workspace = true, features = ["testing"] }
+flate2 = "1"
+tiff = { workspace = true }

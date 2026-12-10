@@ -1,0 +1,15 @@
+*~
+plan/
+/target
+/dist
+/corpus
+/log
+/outputs/
+.DS_Store
+/.claude/
+/target-*/
+/lantern-fonts/
+/.nightly-tools
+/.nightly-input
+/lantern-i18n
+__pycache__/

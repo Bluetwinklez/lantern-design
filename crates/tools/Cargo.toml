@@ -1,0 +1,18 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design tools: pointer events in, commands and overlays out (Selection, Direct Selection, frames, Type, Hand, Zoom…)"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-design-geom = { workspace = true }
+lantern-design-color = { workspace = true }
+lantern-design-doc = { workspace = true }
+lantern-design-compose = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

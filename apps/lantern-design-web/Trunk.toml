@@ -1,0 +1,11 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+# Build with: trunk build --release   (from apps/lantern-design-web)
+[build]
+target = "index.html"
+dist = "../../dist/web"
+public_url = "./"
+filehash = true
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 8767

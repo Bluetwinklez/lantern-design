@@ -1,0 +1,65 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-design-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Design engine: session, documents, history, selection, command registry, tool hosting"
+
+[lints]
+workspace = true
+
+[features]
+# Recovery-writer handshakes for other crates' tests (`lantern_design_engine::recovery::testing`).
+testing = []
+
+[dependencies]
+lantern-mime = { workspace = true }
+lantern-print = { workspace = true }
+lantern-docpath = { workspace = true }
+lantern-design-images = { workspace = true }
+lantern-design-geom = { workspace = true }
+lantern-design-color = { workspace = true }
+lantern-design-doc = { workspace = true }
+lantern-design-fonts = { workspace = true }
+lantern-design-compose = { workspace = true }
+lantern-design-render = { workspace = true }
+lantern-design-format = { workspace = true }
+lantern-design-epub = { workspace = true }
+lantern-design-pptx = { workspace = true }
+lantern-design-textimport = { workspace = true }
+lantern-design-pdf = { workspace = true }
+lantern-prepress = { workspace = true }
+lantern-design-tools = { workspace = true }
+lantern-design-idml = { workspace = true }
+lantern-file-formats = { workspace = true }
+lantern-csv = { workspace = true }
+lantern-indd = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+lantern-xml = { workspace = true }
+lantern-svg = { workspace = true }
+caseless = { workspace = true }
+unicode-segmentation = { workspace = true }
+# Content hashes of linked files (`asset_io::content_hash`).
+sha2 = "0.10"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+lantern-atomic = { workspace = true }
+tempfile = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+same-file = { workspace = true }
+
+[dev-dependencies]
+lantern-design-fonts = { workspace = true, features = ["testing"] }
+zip = { workspace = true }
+hayro-syntax = "0.7.2"
+hayro-interpret = { version = "0.7.0", default-features = false, features = ["embed-fonts"] }
+hayro-cmap = "0.1"
+kurbo = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
