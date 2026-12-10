@@ -298,12 +298,12 @@ mod tests {
 
     #[test]
     fn hostile_specs_never_panic_and_fall_back_sensibly() {
-        for spec in ["", ",,,", "=", "=debug", "lantern-design=", "nonsense=loud", "🦀=info", "*", "a=b=c", "warn,,lantern-design=DEBUG"] {
+        for spec in ["", ",,,", "=", "=debug", "lantern_design=", "nonsense=loud", "🦀=info", "*", "a=b=c", "warn,,lantern_design=DEBUG"] {
             let f = Filter::parse(spec);
             let _ = f.level_for("lantern_design");
             let _ = f.max();
         }
-        assert_eq!(Filter::parse("warn,,lantern-design=DEBUG").level_for("lantern_design"), LevelFilter::Debug);
+        assert_eq!(Filter::parse("warn,,lantern_design=DEBUG").level_for("lantern_design"), LevelFilter::Debug);
         assert_eq!(Filter::parse("nonsense=loud").level_for("nonsense"), LevelFilter::Error);
     }
 
