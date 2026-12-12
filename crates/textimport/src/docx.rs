@@ -531,8 +531,14 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
     let keep = |list: &mut Vec<ImportedStyle>, used: &HashSet<String>| {
         let mut want = used.clone();
         let mut todo: Vec<String> = used.iter().cloned().collect();
+        let mut bases_by_name: HashMap<&str, Vec<&String>> = HashMap::new();
+        for style in list.iter() {
+            if let Some(base) = &style.based_on {
+                bases_by_name.entry(&style.name).or_default().push(base);
+            }
+        }
         while let Some(name) = todo.pop() {
-            for base in list.iter().filter(|s| s.name == name).filter_map(|s| s.based_on.as_ref()) {
+            for &base in bases_by_name.get(name.as_str()).into_iter().flatten() {
                 if want.insert(base.clone()) {
                     todo.push(base.clone());
                 }
