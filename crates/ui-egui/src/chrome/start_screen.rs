@@ -129,14 +129,19 @@ fn recent_files(app: &mut DesignApp, ui: &mut egui::Ui) {
     let mut open = None;
     ui.horizontal_wrapped(|ui| {
         for (i, path) in rows {
-            let stat = recent_file_stat(ui.ctx(), &path);
-            let there = stat.exists;
-            let modified = there.then_some(stat.modified);
+            #[cfg(not(target_arch = "wasm32"))]
+            let (there, preview) = if app.opens_in_background() {
+                recent_card(ui.ctx(), &path)
+            } else {
+                recent_card_sync(ui.ctx(), &path)
+            };
+            #[cfg(target_arch = "wasm32")]
+            let (there, preview) = recent_card_sync(ui.ctx(), &path);
             let (cr, resp) = ui.allocate_exact_size(vec2(140.0, 170.0), Sense::click());
             let resp = resp.on_hover_text(&path);
             ui.painter().rect_filled(cr, 6.0, if resp.hovered() { t.hover } else { t.panel });
             let area = egui::Rect::from_min_size(cr.min + vec2(20.0, 12.0), vec2(100.0, 108.0));
-            match modified.and_then(|m| recent_preview_texture(ui.ctx(), &path, m)) {
+            match preview {
                 Some(tex) => {
                     let size = tex.size_vec2();
                     let k = (area.width() / size.x).min(area.height() / size.y);
@@ -194,10 +199,90 @@ pub(super) fn recent_file_stat_at(ctx: &egui::Context, path: &str, now: f64) -> 
     {
         return st;
     }
-    let meta = lantern_design_engine::io::metadata(path).ok().filter(lantern_design_engine::io::Metadata::is_file);
-    let st = RecentStat { exists: meta.is_some(), modified: meta.and_then(|m| m.modified().ok()), checked: now };
+    let st = recent_stat_on_disk(path, now);
     ctx.data_mut(|d| d.insert_temp(key, st.clone()));
     st
+}
+
+fn recent_stat_on_disk(path: &str, now: f64) -> RecentStat {
+    let meta = lantern_design_engine::io::metadata(path).ok().filter(lantern_design_engine::io::Metadata::is_file);
+    RecentStat { exists: meta.is_some(), modified: meta.and_then(|m| m.modified().ok()), checked: now }
+}
+
+fn recent_card_sync(ctx: &egui::Context, path: &str) -> (bool, Option<egui::TextureHandle>) {
+    let stat = recent_file_stat(ctx, path);
+    (stat.exists, stat.exists.then(|| recent_preview_texture(ctx, path, stat.modified)).flatten())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type PreviewRead = std::sync::mpsc::Receiver<Result<(RecentStat, Option<lantern_design_engine::cmd::RecentPreview>), String>>;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Default)]
+struct RecentCard {
+    last: Option<RecentStat>,
+    texture: Option<egui::TextureHandle>,
+    pending: Option<std::sync::Arc<std::sync::Mutex<PreviewRead>>>,
+    next_check: f64,
+}
+
+/// Look up recent files and decode their previews off the first visible frame.
+#[cfg(not(target_arch = "wasm32"))]
+fn recent_card(ctx: &egui::Context, path: &str) -> (bool, Option<egui::TextureHandle>) {
+    use std::sync::{Arc, Mutex, PoisonError, mpsc::TryRecvError};
+
+    let key = egui::Id::unique(("recent_card", path));
+    let mut card = ctx.data(|d| d.get_temp::<RecentCard>(key)).unwrap_or_default();
+    let now = crate::now_ms();
+    if let Some(pending) = card.pending.take() {
+        let result = pending.lock().unwrap_or_else(PoisonError::into_inner).try_recv();
+        match result {
+            Ok(Ok((mut stat, preview))) => {
+                if !same_recent_version(card.last.as_ref(), &stat) {
+                    card.texture = preview.and_then(|preview| preview_texture(ctx, path, preview));
+                }
+                stat.checked = now;
+                let stat_key = egui::Id::unique(("recent_stat", path));
+                ctx.data_mut(|d| d.insert_temp(stat_key, stat.clone()));
+                card.last = Some(stat);
+                card.next_check = now + RECENT_STAT_MS;
+            }
+            Err(TryRecvError::Empty) => card.pending = Some(pending),
+            _ => card.next_check = now + RECENT_STAT_MS,
+        }
+    }
+    if card.pending.is_none() && now >= card.next_check {
+        let previous = card.last.clone();
+        let path = path.to_string();
+        let read = crate::app::opening::spawn_file_job(
+            "lantern-design-recent-preview", Some(ctx.clone()), "The recent preview could not be read".into(),
+            move || {
+                let stat = recent_stat_on_disk(&path, now);
+                let preview = if stat.exists && !same_recent_version(previous.as_ref(), &stat) {
+                    lantern_design_engine::cmd::recent_preview(&path)
+                } else {
+                    None
+                };
+                Ok((stat, preview))
+            },
+        );
+        match read {
+            Ok(read) => card.pending = Some(Arc::new(Mutex::new(read))),
+            Err(e) => {
+                log::warn!("could not start loading a recent preview: {e}");
+                card.next_check = now + RECENT_STAT_MS;
+            }
+        }
+    }
+    let there = card.last.as_ref().is_none_or(|stat| stat.exists);
+    let texture = card.texture.clone();
+    ctx.data_mut(|d| d.insert_temp(key, card));
+    (there, texture)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn same_recent_version(previous: Option<&RecentStat>, current: &RecentStat) -> bool {
+    previous.is_some_and(|old| old.exists == current.exists && old.modified == current.modified)
 }
 
 /// The texture of a recent file's saved first-page picture, decoded once per file version.
@@ -209,12 +294,14 @@ fn recent_preview_texture(ctx: &egui::Context, path: &str, modified: Option<std:
     {
         return tex;
     }
-    let tex = lantern_design_engine::cmd::recent_preview(path).and_then(|p| {
-        let size = [usize::try_from(p.width).ok()?, usize::try_from(p.height).ok()?];
-        (size[0].checked_mul(size[1])?.checked_mul(4)? == p.rgba.len()).then(|| {
-            ctx.load_texture(format!("recent_preview:{path}"), egui::ColorImage::from_rgba_unmultiplied(size, &p.rgba), egui::TextureOptions::LINEAR)
-        })
-    });
+    let tex = lantern_design_engine::cmd::recent_preview(path).and_then(|p| preview_texture(ctx, path, p));
     ctx.data_mut(|d| d.insert_temp::<Cached>(key, (modified, tex.clone())));
     tex
+}
+
+fn preview_texture(ctx: &egui::Context, path: &str, p: lantern_design_engine::cmd::RecentPreview) -> Option<egui::TextureHandle> {
+    let size = [usize::try_from(p.width).ok()?, usize::try_from(p.height).ok()?];
+    (size[0].checked_mul(size[1])?.checked_mul(4)? == p.rgba.len()).then(|| {
+        ctx.load_texture(format!("recent_preview:{path}"), egui::ColorImage::from_rgba_unmultiplied(size, &p.rgba), egui::TextureOptions::LINEAR)
+    })
 }

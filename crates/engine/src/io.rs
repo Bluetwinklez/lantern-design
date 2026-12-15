@@ -176,6 +176,18 @@ pub fn write_file(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), String> {
     written.map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Stream a file into the same confined, atomic replacement used by byte writes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_file_with(
+    path: impl AsRef<Path>,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let path = path.as_ref();
+    touch(path);
+    crate::file_access::check_write(path)?;
+    crate::atomic::write_atomic_with(path, fill).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Atomically replace the file at `path` with the contents of `staged`, a private temporary file
 /// the engine made itself (so it is not checked), inside the automation write root when there is
 /// one.

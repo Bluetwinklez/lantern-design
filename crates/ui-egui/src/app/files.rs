@@ -44,7 +44,7 @@ impl DesignApp {
     pub(crate) fn open_document(&mut self, path: String) -> Result<Value, String> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.opens_in_background() {
-            return self.open_in_background(path);
+            return self.open_in_background(path, false);
         }
         self.open_file("file.open", json!({"path": path}))
     }
@@ -61,6 +61,10 @@ impl DesignApp {
     fn place_path(&mut self, path: &str, append: bool) -> Result<Value, String> {
         // Image Import Options: a multi-page PDF asks which page.
         if path.to_ascii_lowercase().ends_with(".pdf") {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.opens_in_background() {
+                return self.inspect_pdf(path.to_string(), append, Vec::new());
+            }
             let target = self.session.active().map(|d| d.uid);
             let pages = self.services.read.as_mut().and_then(|r| r(path).ok()).and_then(|b| lantern_design_render::pdf_page_count(&b)).unwrap_or(1);
             if pages > 1 {
@@ -107,6 +111,10 @@ impl DesignApp {
                 loaded |= r.get("loaded").and_then(Value::as_bool) == Some(true);
             }
             let Some(p) = path else { return Ok(()) };
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.opens_in_background() && p.to_ascii_lowercase().ends_with(".pdf") {
+                return self.inspect_pdf(p, batch || loaded, paths.collect()).map(|_| ());
+            }
             let r = self.place_path(&p, batch || loaded)?;
             loaded |= r.get("loaded").and_then(Value::as_bool) == Some(true);
             if let Some(d) = self.ui.dialog.as_mut().filter(|d| d.id == "pdfImport") {
@@ -186,6 +194,10 @@ impl DesignApp {
 
     pub(crate) fn cancel_pdf_import(&mut self) {
         self.release_pending_pdf();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.prepared_pdf = None;
+        }
     }
 
     fn release_pending_pdf(&mut self) {
@@ -498,7 +510,13 @@ impl DesignApp {
     /// [`Self::open_file`] for a command whose params don't name the file: `file` is shown in the
     /// alert or warnings.
     pub fn open_named_file(&mut self, cmd: &str, params: Value, file: String) -> Result<Value, String> {
-        let r = self.run(cmd, params);
+        self.open_named_file_with_fonts(cmd, params, file, None)
+    }
+
+    pub(super) fn open_named_file_with_fonts(
+        &mut self, cmd: &str, params: Value, file: String, font_rows: Option<Vec<Value>>,
+    ) -> Result<Value, String> {
+        let r = self.run_with_open_fonts(cmd, params, font_rows);
         if let Err(e) = &r {
             let title = if cmd == "file.place" || cmd == "place.load" { "Can't Place the File" } else { "Can't Open the File" };
             if self.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange") {

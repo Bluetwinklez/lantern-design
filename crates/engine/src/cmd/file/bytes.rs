@@ -60,18 +60,45 @@ pub(super) const PREVIEW_PX: f64 = 320.0;
 /// [`to_bytes`] with a picture of the first page, which the start screen shows next to the file
 /// in its recent files. A page that can't be drawn just leaves the picture out.
 pub(super) fn to_bytes_with_preview(d: &Document, cache: &crate::Cache) -> Result<Vec<u8>> {
-    let preview = d.page_loc(0).and_then(|(si, pi)| {
-        let b = d.spreads.get(si)?.pages.get(pi)?.bounds();
-        let side = b.width().max(b.height());
-        (side.is_finite() && side > 0.0).then_some(PREVIEW_PX / side)
-    });
-    let png =
-        preview.and_then(|scale| lantern_design_render::Renderer::new().render_page(d, cache, 0, scale, false, &Default::default())).map(|r| r.to_png());
+    let png = preview_png(d, cache);
     let bytes = save_bytes(d, png.as_deref())?;
     // `file.open` and `file.revert` refuse a longer file, so don't write one the app can't read back.
     if bytes.len() as u64 > crate::io::MAX_FILE_BYTES {
         return Err(EngineError::Other(format!("could not write the document: encoded file is longer than {} bytes", crate::io::MAX_FILE_BYTES)));
     }
+    Ok(bytes)
+}
+
+fn preview_png(d: &Document, cache: &crate::Cache) -> Option<Vec<u8>> {
+    let preview = d.page_loc(0).and_then(|(si, pi)| {
+        let b = d.spreads.get(si)?.pages.get(pi)?.bounds();
+        let side = b.width().max(b.height());
+        (side.is_finite() && side > 0.0).then_some(PREVIEW_PX / side)
+    });
+    preview.and_then(|scale| lantern_design_render::Renderer::new().render_page(d, cache, 0, scale, false, &Default::default())).map(|r| r.to_png())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn stream_to_path(d: &Document, path: &str, cache: &crate::Cache) -> Result<u64> {
+    let png = preview_png(d, cache);
+    let mut bytes = 0;
+    crate::io::write_file_with(path, |file| {
+        #[cfg(test)]
+        if FAIL_TO_BYTES.with(std::cell::Cell::get) {
+            return Err(std::io::Error::other("could not write the document: injected failure"));
+        }
+        lantern_design_format::write(file, d, png.as_deref())
+            .map_err(|e| std::io::Error::other(format!("could not write the document: {e}")))?;
+        bytes = file.metadata()?.len();
+        if bytes > crate::io::MAX_FILE_BYTES {
+            return Err(std::io::Error::other(format!(
+                "could not write the document: encoded file is longer than {} bytes",
+                crate::io::MAX_FILE_BYTES
+            )));
+        }
+        Ok(())
+    })
+    .map_err(EngineError::Other)?;
     Ok(bytes)
 }
 

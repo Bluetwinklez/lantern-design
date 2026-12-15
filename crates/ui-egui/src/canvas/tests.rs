@@ -549,7 +549,7 @@ fn finished_image_decodes_rerender_the_canvas_in_batches() {
 fn display_option_change_drops_the_render_in_flight() {
     let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
     let shown =
-        crate::Shown { doc: (1, 2, 3, false), origin: Point::new(0.0, 0.0), zoom: 1.0, size: (10.0, 10.0), editing_parents: false, images: 0 };
+        crate::Shown { doc: (1, 2, 3, false), origin: Point::new(0.0, 0.0), zoom: 1.0, size: (10.0, 10.0), editing_parents: false, pixels_per_point: 1.0, presentation_spread: None, images: 0 };
     invalidate_on_display_change(&mut app);
     app.canvas.shown = Some(shown);
     app.canvas.pending = Some((7, shown));

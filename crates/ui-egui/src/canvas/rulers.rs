@@ -289,7 +289,7 @@ pub(super) fn zero_point_drag(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egu
 /// on the pasteboard as the engine keeps it), and where that zero point is on the canvas.
 fn zero_point_at(app: &DesignApp, xf: &Xf, p: Pos2) -> Option<([f64; 2], Point)> {
     let st = app.session.active()?;
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let slot = layout.slots.get(current_slot(app, &layout)?)?;
     let sp = slot.to_spread(xf.to_canvas(p));
     let base = st.doc.ruler_base(slot.spread, sp.x)?;
@@ -303,7 +303,7 @@ fn corner_guides(app: &mut DesignApp, xf: &Xf, p: Pos2) {
     if !app.ui.guides || app.ui.guides_locked {
         return;
     }
-    let Some((r, sp)) = app.session.active().and_then(|st| CanvasLayout::new(&st.doc, st.editing_parents).spread_at(xf.to_canvas(p))) else {
+    let Some((r, sp)) = app.session.active().and_then(|st| super::canvas_layout(app, st).0.spread_at(xf.to_canvas(p))) else {
         return;
     };
     if !(sp.x.is_finite() && sp.y.is_finite()) {

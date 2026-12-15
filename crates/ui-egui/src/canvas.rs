@@ -21,6 +21,7 @@ mod frames;
 mod guides;
 mod ime;
 mod input;
+mod layout_cache;
 mod page_decor;
 mod place_cursor;
 mod render;
@@ -38,6 +39,8 @@ use guides::{GUIDE_DRAG, GUIDE_PRESS, GuideDrag, GuidePress, guide_readout, guid
 #[cfg(test)]
 use guides::{guide_at, guide_drag_delta, guide_measure};
 use ime::ime_canvas_pass;
+pub(crate) use layout_cache::LayoutCache;
+use layout_cache::{canvas_layout, visible_slots};
 pub(crate) use ime::{CanvasIme, ime_observe};
 pub(crate) use input::forwarded_keys;
 pub use input::{begin_frame, context_menu_open, drop_frame};
@@ -48,6 +51,8 @@ use input::{press_count, recent_primary_press_in, release_clicks};
 use page_decor::{MAX_BASELINES, baseline_grid_lines};
 use page_decor::{dashed, draw_flattener_preview, draw_guides, shown_area};
 use render::render_texture;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use render::{large_patch, patch_region, patch_view};
 pub use render::{DisplayKey, color_at};
 #[cfg(test)]
 use render::{c32, invalidate_on_display_change, screen_options};
@@ -178,7 +183,12 @@ fn draw_guide_drag(app: &DesignApp, painter: &egui::Painter, xf: &Xf, g: &GuideD
 
 /// The rendered texture, placed where its region is in the current view.
 fn paint_render(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Document, layout: &CanvasLayout, screen: Rect, preview: bool) {
-    if let (Some(tex), Some(sh)) = (&app.canvas.texture, app.canvas.shown) {
+    if let (Some(tex), Some(sh), Some(st)) = (&app.canvas.texture, app.canvas.shown, app.session.active())
+        && sh.doc.0 == st.uid
+        && sh.doc.3 == preview
+        && sh.editing_parents == st.editing_parents
+        && sh.presentation_spread == (app.ui.screen_mode == ScreenMode::Presentation).then(|| layout.slots.first().map(|s| s.spread)).flatten()
+    {
         // Place the texture where its region is in the current view (shifted while panning,
         // scaled while a zoom re-render is pending).
         // The texture's corners in canvas space, placed through the view (rotation included).
@@ -265,10 +275,12 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     let Some(&v) = app.view() else { return };
     let xf = Xf::new(rect, &v);
     let doc = st.doc.clone();
-    let mut layout = CanvasLayout::new(&doc, st.editing_parents);
-    if presenting && let Some(cur) = current_slot(app, &layout) {
-        layout.slots = layout.slots.get(cur).copied().into_iter().collect();
-    }
+    let (layout, ordered) = canvas_layout(app, st);
+    let layout = if presenting && let Some(cur) = current_slot(app, &layout) {
+        std::sync::Arc::new(CanvasLayout { slots: vec![layout.slots[cur]], pasteboard: layout.pasteboard })
+    } else {
+        layout
+    };
     let painter = ui.painter_at(screen);
     // Preview, Bleed, Slug and Presentation are all preview modes: guides, frame edges and the
     // other non-printing marks go, and only the shown area of each page keeps its content. They
@@ -278,7 +290,8 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     painter.rect_filled(screen, 0.0, bg);
     // The spreads whose pages, shadow or edge reach into the view: the others paint none of them.
     let clip = painter.clip_rect();
-    let in_sight: Vec<&SpreadSlot> = layout.slots.iter().filter(|slot| in_view(&xf, clip, slot.bounds, 2.0)).collect();
+    let in_sight: Vec<&SpreadSlot> = visible_slots(&layout, ordered, &xf, clip)
+        .iter().filter(|slot| in_view(&xf, clip, slot.bounds, 2.0)).collect();
     // Page shadow: a hard 1.5 pt black offset on the right and bottom (InDesign 2026).
     for slot in &in_sight {
         let r = xf.rect(slot.bounds);

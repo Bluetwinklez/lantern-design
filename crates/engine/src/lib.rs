@@ -177,6 +177,16 @@ impl DocState {
             links: Default::default(),
         }
     }
+    /// A built document (a data merge, say) may hold copies of anchored text frames.
+    pub(crate) fn prepare_anchored_items(&mut self) {
+        if self.doc.has_anchored_items() {
+            let mut doc = (*self.doc).clone();
+            if doc.fix_anchored_text_frames() > 0 {
+                self.doc = Arc::new(doc);
+            }
+        }
+    }
+
     /// The document changed: it gets a revision no document state had before. A cancelled
     /// gesture puts back the revision it began at, so the numbers its previews used are never
     /// handed out again (a cache entry for one would show the cancelled preview).
@@ -452,6 +462,8 @@ pub struct Session {
     /// A document read ahead of `file.open` ([`Session::stage_open`]).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) staged_open: Option<cmd::ReadDocument>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub staged_pdf: Option<cmd::PreparedPdf>,
     pub(crate) find_context: Option<cmd::find::FindContext>,
     pub clipboard: Option<Arc<Document>>,
     /// The x the clipboard's objects are measured from on their spread: its spine, or the left edge of
@@ -529,6 +541,8 @@ impl Session {
             journal: vec![],
             #[cfg(not(target_arch = "wasm32"))]
             staged_open: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            staged_pdf: None,
             find_context: None,
             clipboard: None,
             clipboard_origin: 0.0,
@@ -627,17 +641,15 @@ impl Session {
         }
     }
     pub fn add_document(&mut self, mut d: DocState) -> usize {
+        d.prepare_anchored_items();
+        self.add_prepared_document(d)
+    }
+
+    pub(crate) fn add_prepared_document(&mut self, d: DocState) -> usize {
         if let Err(e) = self.end_composition() {
             log::warn!("ending the IME composition: {e}");
         }
         self.reset_find_scope();
-        // A built document (a data merge, say) may hold copies of anchored text frames.
-        if d.doc.has_anchored_items() {
-            let mut doc = (*d.doc).clone();
-            if doc.fix_anchored_text_frames() > 0 {
-                d.doc = Arc::new(doc);
-            }
-        }
         self.stop_data_preview();
         self.unload_place_cursor();
         self.docs.push(d);

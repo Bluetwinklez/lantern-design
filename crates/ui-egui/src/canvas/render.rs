@@ -14,7 +14,7 @@ pub fn color_at(app: &mut DesignApp, ctx: &egui::Context, pos: Pos2) -> Option<[
     let at = xf.to_canvas(pos);
     let st = app.session.active()?;
     let doc = st.doc.clone();
-    let layout = CanvasLayout::new(&doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let on_page = layout
         .slots
         .iter()
@@ -119,9 +119,7 @@ pub(super) fn invalidate_on_display_change(app: &mut DesignApp) {
     let key = display_key(app);
     if app.canvas.display_key != Some(key) {
         app.canvas.display_key = Some(key);
-        app.canvas.shown = None;
-        app.canvas.pending = None;
-        app.canvas.pending_doc = None;
+        app.canvas.invalidate_texture();
     }
 }
 
@@ -145,32 +143,26 @@ pub(super) fn image_generation(seen: &mut (u64, f64), live: u64, now: f64, rende
     (seen.0, Some(wait))
 }
 
-/// Keep the canvas texture current. Panning inside the overscanned region just shifts the
-/// texture; zooming shows the old texture scaled until the background render arrives; document
-/// edits render synchronously so editing never lags.
-pub(super) fn render_texture(app: &mut DesignApp, ctx: &egui::Context, rect: Rect, xf: &Xf, layout: &CanvasLayout, preview: bool) {
+/// Keep the last compatible texture visible while the native worker renders the current view.
+pub(super) fn render_texture(
+    app: &mut DesignApp,
+    ctx: &egui::Context,
+    rect: Rect,
+    xf: &Xf,
+    layout: &std::sync::Arc<CanvasLayout>,
+    preview: bool,
+) {
     invalidate_on_display_change(app);
     let Some(st) = app.session.active() else { return };
-    // The copy of the canvas's pixels serves the text highlight only: none without a text
-    // selection, so a canvas without one holds no second full-size image.
     if st.selection.text.is_none() {
         app.canvas.pixels = None;
     }
     let ppp = ctx.pixels_per_point() as f64;
     let doc_key = (st.uid, std::sync::Arc::as_ptr(&st.doc) as u64, st.revision, preview);
     let editing_parents = st.editing_parents;
-    // Collect finished background renders.
-    #[cfg(not(target_arch = "wasm32"))]
-    if let (Some(w), Some((tok, shown))) = (app.canvas.worker.as_ref(), app.canvas.pending)
-        && let Some(done) = w.poll()
-        && done.token == tok
-    {
-        upload(app, ctx, done.image);
-        app.canvas.shown = Some(shown);
-        app.canvas.shown_doc = app.canvas.pending_doc.take();
-        app.canvas.pending = None;
-        app.perf.render_ms = done.ms;
-    }
+    let presentation_spread = (app.ui.screen_mode == ScreenMode::Presentation)
+        .then(|| layout.slots.first().map(|slot| slot.spread))
+        .flatten();
     let images = {
         let live = lantern_design_render::images::generation();
         let (images, wait) = image_generation(&mut app.canvas.images, live, crate::now_ms(), app.canvas.pending.is_some());
@@ -179,173 +171,216 @@ pub(super) fn render_texture(app: &mut DesignApp, ctx: &egui::Context, rect: Rec
         }
         images
     };
-    // Overscan: 25% of the viewport on every side, within the GPU's maximum texture size.
     let max_side = ctx.input(|i| i.max_texture_side) as f32 / ppp as f32;
     let (ow, oh) =
         ((rect.width() * 0.25).min((max_side - rect.width()) / 2.0).max(0.0), (rect.height() * 0.25).min((max_side - rect.height()) / 2.0).max(0.0));
-    let want = |origin: Point| crate::Shown {
+    let target = crate::Shown {
         doc: doc_key,
         editing_parents,
-        origin: Point::new(origin.x - ow as f64 / xf.zoom, origin.y - oh as f64 / xf.zoom),
+        pixels_per_point: ppp,
+        presentation_spread,
+        origin: Point::new(xf.origin.x - ow as f64 / xf.zoom, xf.origin.y - oh as f64 / xf.zoom),
         zoom: xf.zoom,
         size: (rect.width() + 2.0 * ow, rect.height() + 2.0 * oh),
         images,
     };
-    let target = want(xf.origin);
-    // Does the current texture cover the viewport at this zoom and document state?
-    let covers = |s: &crate::Shown| {
-        s.doc == doc_key && s.editing_parents == editing_parents && s.images == images && (s.zoom - xf.zoom).abs() < 1e-9 && {
-            let x0 = (xf.origin.x - s.origin.x) * s.zoom;
-            let y0 = (xf.origin.y - s.origin.y) * s.zoom;
-            x0 >= -0.5 && y0 >= -0.5 && x0 + rect.width() as f64 <= s.size.0 as f64 + 0.5 && y0 + rect.height() as f64 <= s.size.1 as f64 + 0.5
+    let covers = |s: &crate::Shown| s.doc == doc_key && same_raster(s, &target) && covers_view(s, xf, rect);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let done = match app.canvas.worker.as_ref().map(|worker| worker.poll()) {
+        Some(Ok(done)) => done,
+        Some(Err(_)) => {
+            app.canvas.worker = None;
+            app.canvas.pending = None;
+            app.canvas.pending_doc = None;
+            app.canvas.patch_base = None;
+            log::warn!("canvas render worker disconnected");
+            None
         }
+        None => None,
     };
-    // Text just selected: the highlight needs the canvas's pixels (see `upload`), so the view is
-    // rendered again, on the worker, to keep a copy.
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(done) = done
+        && let Some((token, rendered)) = app.canvas.pending
+        && done.token == token
+    {
+        let doc = app.canvas.pending_doc.take();
+        let patch_base = app.canvas.patch_base.take();
+        app.canvas.pending = None;
+        if covers(&rendered) {
+            use crate::render_worker::Update;
+            let shown = match done.update {
+                Update::Full(image) => {
+                    upload(app, ctx, image);
+                    Some(rendered)
+                }
+                Update::Partial { origin, image } if patch_base == app.canvas.shown && patch_base.is_some_and(|base| covers_view(&base, xf, rect)) => {
+                    upload_patch(app, origin, image);
+                    patch_base.map(|base| crate::Shown { doc: doc_key, ..base })
+                }
+                Update::Unchanged if patch_base == app.canvas.shown && patch_base.is_some_and(|base| covers_view(&base, xf, rect)) => {
+                    patch_base.map(|base| crate::Shown { doc: doc_key, ..base })
+                }
+                _ => None,
+            };
+            if let Some(shown) = shown {
+                app.canvas.shown = Some(shown);
+                app.canvas.shown_doc = doc;
+                app.perf.render_ms = done.ms;
+            }
+        }
+        // A completed or discarded job releases the background image batching gate.
+        ctx.request_repaint();
+    }
+
     let needs_pixels = app.canvas.pixels.is_none() && app.session.active().is_some_and(|st| st.selection.text.is_some());
     if app.canvas.shown.is_some_and(|s| covers(&s)) && !needs_pixels {
         return;
     }
-    let doc_changed = app.canvas.shown.is_none_or(|s| s.doc != doc_key);
-    let mode_changed = app.canvas.shown.is_some_and(|s| s.editing_parents != editing_parents);
-    let zoom_same = app.canvas.shown.is_some_and(|s| (s.zoom - xf.zoom).abs() < 1e-9);
-    let job = |app: &DesignApp| {
-        let st = app.session.active()?;
-        let placed: Vec<lantern_design_render::Placed> =
-            layout.slots.iter().map(|s| lantern_design_render::Placed { spread: s.spread, xf: s.xf }).collect();
-        let w = (target.size.0 as f64 * ppp).round().max(1.0) as u32;
-        let h = (target.size.1 as f64 * ppp).round().max(1.0) as u32;
-        let view = Affine::scale(ppp) * Affine::scale(xf.zoom) * Affine::translate((-target.origin.x, -target.origin.y));
-        let opts = screen_options(app, layout, preview, ppp);
-        Some((st.doc.clone(), placed, w, h, view, opts))
-    };
-    // Synchronous path: document edits (keep editing crisp), first frame, or no worker.
-    #[cfg(not(target_arch = "wasm32"))]
-    if !app.canvas.worker_started {
-        app.canvas.worker_started = true;
-        app.canvas.worker = render_worker_spawn(ctx);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    let has_worker = app.canvas.worker.is_some();
-    #[cfg(target_arch = "wasm32")]
-    let has_worker = false;
-    // An edit with the view unchanged: repaint just the regions it changed.
-    if doc_changed && zoom_same && patch_texture(app, layout, ppp, doc_key, preview) {
+    // While a render runs, the next frame after completion submits the latest view. This avoids
+    // keeping a queue of document snapshots alive during a drag or a sequence of edits.
+    if app.canvas.pending.is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(150));
         return;
     }
-    // A mode switch changes every spread's meaning, even if the document has no damage.
-    // Show the new canvas immediately, including when fitting it changes the zoom.
-    if !has_worker || app.canvas.shown.is_none() || mode_changed || (doc_changed && zoom_same) {
-        let t0 = crate::now_ms();
-        let Some((doc, placed, w, h, view, opts)) = job(app) else { return };
-        let img = app.canvas.renderer.render(&doc, &app.session.cache, &placed, (w, h), view, &opts);
-        upload(app, ctx, img);
-        app.canvas.shown = Some(target);
-        app.canvas.shown_doc = Some(doc);
-        app.canvas.pending = None;
-        app.canvas.pending_doc = None;
-        app.perf.render_ms = crate::now_ms() - t0;
-        return;
-    }
+    let Some(st) = app.session.active() else { return };
+    let doc = st.doc.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    let fonts = st.fonts.clone();
+    let old = app.canvas.shown_doc.clone().filter(|old| old.font_scope == doc.font_scope);
+    let patch_base = app.canvas.shown.filter(|s| {
+        s.doc != doc_key && s.doc.0 == doc_key.0 && s.doc.3 == preview && same_raster(s, &target) && covers_view(s, xf, rect)
+            && !needs_pixels && app.canvas.texture.as_ref().is_some_and(|tex| tex.size() == raster_size(s))
+    });
+    let placed: Vec<lantern_design_render::Placed> =
+        layout.slots.iter().map(|s| lantern_design_render::Placed { spread: s.spread, xf: s.xf }).collect();
+    let [w, h] = raster_size(&target);
+    let view = patch_view(target, ppp, 0, 0);
+    let opts = screen_options(app, layout, preview, ppp);
+
     #[cfg(not(target_arch = "wasm32"))]
     {
-        // Already rendering this view?
-        if app.canvas.pending.is_some_and(|(_, p)| {
-            p.doc == doc_key && p.editing_parents == editing_parents && p.images == images && (p.zoom - xf.zoom).abs() < 1e-9 && {
-                let x0 = (xf.origin.x - p.origin.x) * p.zoom;
-                let y0 = (xf.origin.y - p.origin.y) * p.zoom;
-                x0 >= 0.0 && y0 >= 0.0 && x0 + rect.width() as f64 <= p.size.0 as f64 && y0 + rect.height() as f64 <= p.size.1 as f64
+        if !app.canvas.worker_started {
+            app.canvas.worker_started = true;
+            app.canvas.worker = render_worker_spawn(ctx);
+        }
+        if let Some(worker) = app.canvas.worker.as_ref() {
+            let patch = patch_base.zip(old).map(|(shown, old)| crate::render_worker::Patch {
+                old, layout: layout.clone(), shown, ppp,
+            });
+            app.canvas.token += 1;
+            let token = app.canvas.token;
+            let proof = app.ui.proof_colors.then(|| app.ui.proof_setup.clone());
+            let patch_base = patch.as_ref().map(|patch| patch.shown);
+            let pending_doc = doc.clone();
+            if worker.submit(crate::render_worker::Job {
+                token, doc, fonts, cache: app.session.cache.clone(), placed, w: w as u32, h: h as u32, view, opts, proof, patch,
+            }) {
+                app.canvas.patch_base = patch_base;
+                app.canvas.pending = Some((token, target));
+                app.canvas.pending_doc = Some(pending_doc);
+                ctx.request_repaint_after(std::time::Duration::from_millis(150));
+            } else {
+                app.canvas.worker = None;
+                ctx.request_repaint();
             }
-        }) {
             return;
         }
-        let Some((doc, placed, w, h, view, opts)) = job(app) else { return };
-        app.canvas.pending_doc = Some(doc.clone());
-        app.canvas.token += 1;
-        let token = app.canvas.token;
-        if let Some(wk) = app.canvas.worker.as_ref() {
-            wk.submit(crate::render_worker::Job { token, doc, cache: app.session.cache.clone(), placed, w, h, view, opts });
-        }
-        app.canvas.pending = Some((token, target));
     }
+    let t0 = crate::now_ms();
+    let shown = patch_base.zip(old).and_then(|(base, old)| {
+        let damage = lantern_design_render::damage::damage_with(&old, &doc, Some(&app.session.cache))?;
+        let [bw, bh] = raster_size(&base);
+        let full = (bw as i64, bh as i64);
+        if let Some((x0, y0, x1, y1)) = patch_region(layout, base, ppp, full, &damage) {
+            if large_patch((x0, y0, x1, y1), full) {
+                return None;
+            }
+            let view = patch_view(base, ppp, x0, y0);
+            let mut img = app.canvas.patcher.render(&doc, &app.session.cache, &placed, ((x1 - x0) as u32, (y1 - y0) as u32), view, &opts);
+            screen_post(app, &mut img);
+            upload_patch(app, [x0 as usize, y0 as usize], img);
+        }
+        Some(crate::Shown { doc: doc_key, ..base })
+    });
+    let shown = shown.unwrap_or_else(|| {
+        let mut img = app.canvas.renderer.render(&doc, &app.session.cache, &placed, (w as u32, h as u32), view, &opts);
+        screen_post(app, &mut img);
+        upload(app, ctx, img);
+        target
+    });
+    app.canvas.shown = Some(shown);
+    app.canvas.shown_doc = Some(doc);
+    app.canvas.pending = None;
+    app.canvas.pending_doc = None;
+    app.perf.render_ms = crate::now_ms() - t0;
 }
 
-/// Repaint only the damaged regions of the current texture after an edit (typing, nudging).
-/// Returns false when a full render is needed (view moved, too much changed, or damage unknown).
-fn patch_texture(app: &mut DesignApp, layout: &CanvasLayout, ppp: f64, doc_key: (u64, u64, u64, bool), preview: bool) -> bool {
-    let (Some(sh), Some(old), Some(st)) = (app.canvas.shown, app.canvas.shown_doc.clone(), app.session.active()) else { return false };
-    if sh.doc.0 != doc_key.0 || sh.doc.3 != doc_key.3 || sh.editing_parents != st.editing_parents {
-        return false;
-    }
-    let (tw, th) = ((sh.size.0 as f64 * ppp).round() as i64, (sh.size.1 as f64 * ppp).round() as i64);
-    // Patches are in full-resolution pixels: a texture `upload` shrank to the GPU's limit
-    // (a viewport wider than `max_texture_side`) takes full renders instead.
-    let full = [usize::try_from(tw).unwrap_or(0), usize::try_from(th).unwrap_or(0)];
-    if app.canvas.texture.as_ref().is_none_or(|t| t.size() != full) {
-        return false;
-    }
-    let new = st.doc.clone();
-    let Some(regions) = lantern_design_render::damage::damage_with(&old, &new, Some(&app.session.cache)) else { return false };
-    let t0 = crate::now_ms();
-    let k = sh.zoom * ppp;
+fn same_raster(a: &crate::Shown, b: &crate::Shown) -> bool {
+    a.editing_parents == b.editing_parents && a.presentation_spread == b.presentation_spread
+        && a.pixels_per_point == b.pixels_per_point && a.images == b.images && (a.zoom - b.zoom).abs() < 1e-9
+}
+
+fn covers_view(shown: &crate::Shown, xf: &Xf, rect: Rect) -> bool {
+    let x = (xf.origin.x - shown.origin.x) * shown.zoom;
+    let y = (xf.origin.y - shown.origin.y) * shown.zoom;
+    x >= -0.5 && y >= -0.5 && x + rect.width() as f64 <= shown.size.0 as f64 + 0.5 && y + rect.height() as f64 <= shown.size.1 as f64 + 0.5
+}
+
+fn raster_size(shown: &crate::Shown) -> [usize; 2] {
+    let pixels = |points: f32| (points as f64 * shown.pixels_per_point).round().max(1.0) as usize;
+    [pixels(shown.size.0), pixels(shown.size.1)]
+}
+
+pub(crate) fn patch_region(
+    layout: &CanvasLayout,
+    shown: crate::Shown,
+    ppp: f64,
+    (width, height): (i64, i64),
+    damage: &[(lantern_design_doc::SpreadRef, DRect)],
+) -> Option<(i64, i64, i64, i64)> {
+    let scale = shown.zoom * ppp;
     let mut px: Option<(i64, i64, i64, i64)> = None;
-    for (r, rect) in &regions {
-        let c = layout.xf(*r).transform_rect_bbox(*rect);
-        let x0 = ((c.x0 - sh.origin.x) * k).floor() as i64 - 1;
-        let y0 = ((c.y0 - sh.origin.y) * k).floor() as i64 - 1;
-        let x1 = ((c.x1 - sh.origin.x) * k).ceil() as i64 + 1;
-        let y1 = ((c.y1 - sh.origin.y) * k).ceil() as i64 + 1;
+    for (spread, rect) in damage {
+        let c = layout.xf(*spread).transform_rect_bbox(*rect);
+        let x0 = ((c.x0 - shown.origin.x) * scale).floor() as i64 - 1;
+        let y0 = ((c.y0 - shown.origin.y) * scale).floor() as i64 - 1;
+        let x1 = ((c.x1 - shown.origin.x) * scale).ceil() as i64 + 1;
+        let y1 = ((c.y1 - shown.origin.y) * scale).ceil() as i64 + 1;
         px = Some(px.map_or((x0, y0, x1, y1), |p| (p.0.min(x0), p.1.min(y0), p.2.max(x1), p.3.max(y1))));
     }
-    let done = |app: &mut DesignApp| {
-        app.canvas.shown = Some(crate::Shown { doc: doc_key, ..sh });
-        app.canvas.shown_doc = Some(new.clone());
-        // A background render of the old document must not overwrite this.
-        app.canvas.pending = None;
-        app.canvas.pending_doc = None;
-    };
-    let Some((x0, y0, x1, y1)) = px.map(|p| (p.0.max(0), p.1.max(0), p.2.min(tw), p.3.min(th))) else {
-        done(app);
-        return true;
-    };
-    if x1 <= x0 || y1 <= y0 {
-        done(app);
-        return true;
-    }
-    // Big changes: a full render costs about the same.
-    if ((x1 - x0) * (y1 - y0)) as f64 > 0.5 * (tw * th) as f64 {
-        return false;
-    }
-    let placed: Vec<lantern_design_render::Placed> = layout.slots.iter().map(|s| lantern_design_render::Placed { spread: s.spread, xf: s.xf }).collect();
-    let view = Affine::translate((-(x0 as f64), -(y0 as f64)))
+    let (x0, y0, x1, y1) = px.map(|p| (p.0.max(0), p.1.max(0), p.2.min(width), p.3.min(height)))?;
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+}
+
+pub(crate) fn large_patch((x0, y0, x1, y1): (i64, i64, i64, i64), (w, h): (i64, i64)) -> bool {
+    ((x1 - x0) * (y1 - y0)) as f64 > 0.5 * (w * h) as f64
+}
+
+pub(crate) fn patch_view(shown: crate::Shown, ppp: f64, x: i64, y: i64) -> Affine {
+    Affine::translate((-(x as f64), -(y as f64)))
         * Affine::scale(ppp)
-        * Affine::scale(sh.zoom)
-        * Affine::translate((-sh.origin.x, -sh.origin.y));
-    let opts = screen_options(app, layout, preview, ppp);
-    let mut img = app.canvas.patcher.render(&new, &app.session.cache, &placed, ((x1 - x0) as u32, (y1 - y0) as u32), view, &opts);
-    // Proof Colors as for a full upload: the repainted region (and the highlight's copy of it)
-    // showed the unproofed colours until the next full render.
-    screen_post(app, &mut img);
+        * Affine::scale(shown.zoom)
+        * Affine::translate((-shown.origin.x, -shown.origin.y))
+}
+
+fn upload_patch(app: &mut DesignApp, origin: [usize; 2], img: lantern_design_render::Rendered) {
     let ci = egui::ColorImage::from_rgba_premultiplied([img.width as usize, img.height as usize], &img.pixels);
     if let Some(tex) = app.canvas.texture.as_mut() {
-        tex.set_partial([x0 as usize, y0 as usize], ci, egui::TextureOptions::LINEAR);
+        tex.set_partial(origin, ci, egui::TextureOptions::LINEAR);
     }
-    // The same region in the canvas's own copy of its pixels.
     if let Some(all) = app.canvas.pixels.as_mut() {
         let all = std::sync::Arc::make_mut(all);
         let (aw, pw) = (all.width as usize, img.width as usize);
         for (row, src) in img.pixels.chunks_exact(pw * 4).enumerate() {
-            let start = ((y0 as usize + row) * aw + x0 as usize) * 4;
+            let start = ((origin[1] + row) * aw + origin[0]) * 4;
             if let Some(dst) = all.pixels.get_mut(start..start + pw * 4) {
                 dst.copy_from_slice(src);
             }
         }
         app.canvas.pixels_generation += 1;
     }
-    done(app);
     app.canvas.patches += 1;
-    app.perf.render_ms = crate::now_ms() - t0;
-    true
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -353,7 +388,7 @@ fn render_worker_spawn(ctx: &egui::Context) -> Option<crate::render_worker::Work
     // Images decoded in the background are drawn by the next render.
     let wake = ctx.clone();
     lantern_design_render::images::set_waker(move || wake.request_repaint());
-    if std::env::var_os("LANTERN_DESIGN_SYNC_RENDER").is_some() {
+    if cfg!(test) || std::env::var_os("LANTERN_DESIGN_SYNC_RENDER").is_some() {
         return None;
     }
     crate::render_worker::Worker::spawn(ctx.clone())
@@ -367,8 +402,7 @@ fn screen_post(app: &DesignApp, img: &mut lantern_design_render::Rendered) {
     }
 }
 
-fn upload(app: &mut DesignApp, ctx: &egui::Context, mut img: lantern_design_render::Rendered) {
-    screen_post(app, &mut img);
+fn upload(app: &mut DesignApp, ctx: &egui::Context, img: lantern_design_render::Rendered) {
     let ci = egui::ColorImage::from_rgba_premultiplied([img.width as usize, img.height as usize], &img.pixels);
     let ci = crate::widgets::fit_texture(ci, ctx.input(|i| i.max_texture_side));
     match &mut app.canvas.texture {

@@ -11,82 +11,188 @@ use super::place::image_place_tests;
 use super::{Arc, EngineError, Result, Session, Value, bad, json, str_param};
 
 pub(super) fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
-    let st = s.doc_mut()?;
-    // Saving to the document's own file keeps its name, even one opened without the extension.
-    let path = str_param(p, "path")
-        .map(with_save_extension)
-        .or_else(|| st.path.clone())
-        .ok_or_else(|| bad("file.save", "missing `path` (document has never been saved)"))?;
-    // Before anything about the document changes: a refused save leaves it as it was.
-    crate::file_access::check_write(&path).map_err(EngineError::Other)?;
-    // Prepare paths for the destination without changing the live document until persistence succeeds.
-    let destination = std::path::Path::new(&path);
-    let from = st.path.as_deref().map(std::path::Path::new);
-    let linked = crate::cmd::native_links::for_destination(&st.doc, from, destination);
-    let links_changed = linked.is_some();
-    let mut saved = linked.unwrap_or_else(|| (*st.doc).clone());
-    crate::cmd::datamerge::refresh_relative_paths(&mut saved, destination);
-    // Proxies the background job hasn't made yet are made here, on this thread: the save is
-    // synchronous. The document keeps them.
-    let proxied = crate::cmd::native_links::with_proxies(&saved, || false);
-    let proxies_made = proxied.is_some();
-    let saved = proxied.unwrap_or(saved);
-    let changed = links_changed || proxies_made || saved.data_merge != st.doc.data_merge;
-    let saved = if changed { Arc::new(saved) } else { st.doc.clone() };
-    let mut warnings = crate::cmd::native_links::web_save_warnings(&saved);
-    let allow_loss = p.get("allowLoss").and_then(Value::as_bool).unwrap_or(false);
-    let (bytes, written) = bytes_for_path(&saved, &path, &s.cache, allow_loss)?;
-    warnings.extend(written);
-    #[cfg(not(target_arch = "wasm32"))]
-    crate::io::write_file(&path, &bytes).map_err(EngineError::Other)?;
-    let st = s.doc_mut()?;
-    // Images saved as links let go of their bytes; linked files resolve against the new file.
-    let doc = crate::cmd::native_links::after_save(&saved, destination).map_or(saved, Arc::new);
-    if !Arc::ptr_eq(&doc, &st.doc) {
-        st.doc = doc;
-        st.bump_revision();
-    }
-    st.path = Some(path.clone());
-    st.saved_revision = st.revision;
-    st.saved_doc = st.doc.clone();
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let recovery_dir = s.recovery_dir.clone();
-        let index = s.active_index().ok_or(EngineError::NoDocument)?;
-        crate::recovery::discard_document(s, index, recovery_dir.as_deref());
-        s.prefs.note_recent_file(&path);
-    }
-    Ok(json!({"path": path, "bytes": bytes.len(), "warnings": warnings}))
+    save_now(s, p, false)
 }
 
-/// `file.saveACopy`: the document written to `path` without changing which file it is or its
-/// unsaved state. With `embedLinks`, every linked file is copied in: a document that opens
-/// anywhere.
 pub(super) fn file_save_a_copy(s: &mut Session, p: &Value) -> Result<Value> {
-    let path = str_param(p, "path").ok_or_else(|| bad("file.saveACopy", "missing `path`"))?;
-    let path = with_save_extension(path);
-    let embed = match p.get("embedLinks") {
-        None | Some(Value::Null) => false,
-        Some(v) => v.as_bool().ok_or_else(|| bad("file.saveACopy", "`embedLinks` must be true or false"))?,
-    };
-    let st = s.doc()?;
-    let destination = std::path::Path::new(&path);
-    let from = st.path.as_deref().map(std::path::Path::new);
-    let mut copy = crate::cmd::native_links::for_destination(&st.doc, from, destination).unwrap_or_else(|| (*st.doc).clone());
-    crate::cmd::datamerge::refresh_relative_paths(&mut copy, destination);
-    if embed {
-        crate::cmd::native_links::embed_linked(&mut copy, "file.saveACopy")?;
+    save_now(s, p, true)
+}
+
+fn save_now(s: &mut Session, p: &Value, copy: bool) -> Result<Value> {
+    let request = SaveRequest::new(s, p, copy)?;
+    let saved = request.write_inner(false)?;
+    saved.apply(s).ok_or_else(|| EngineError::Other("the document changed while saving".into()))
+}
+
+/// A save owns an immutable document snapshot, including its document font scope.
+pub struct SaveRequest {
+    uid: u64,
+    revision: u64,
+    doc: Arc<super::Document>,
+    _fonts: Option<Arc<crate::FontScope>>,
+    from: Option<String>,
+    path: String,
+    cache: Arc<crate::Cache>,
+    copy: bool,
+    embed: bool,
+    allow_loss: bool,
+}
+
+impl SaveRequest {
+    fn new(s: &Session, p: &Value, copy: bool) -> Result<Self> {
+        let st = s.doc()?;
+        let (path, embed) = if copy {
+            let path = str_param(p, "path").ok_or_else(|| bad("file.saveACopy", "missing `path`"))?;
+            let embed = match p.get("embedLinks") {
+                None | Some(Value::Null) => false,
+                Some(v) => v.as_bool().ok_or_else(|| bad("file.saveACopy", "`embedLinks` must be true or false"))?,
+            };
+            (with_save_extension(path), embed)
+        } else {
+            let path = str_param(p, "path")
+                .map(with_save_extension)
+                .or_else(|| st.path.clone())
+                .ok_or_else(|| bad("file.save", "missing `path` (document has never been saved)"))?;
+            (path, false)
+        };
+        Ok(Self {
+            uid: st.uid,
+            revision: st.revision,
+            doc: st.doc.clone(),
+            _fonts: st.fonts.clone(),
+            from: st.path.clone(),
+            path,
+            cache: s.cache.clone(),
+            copy,
+            embed,
+            allow_loss: p.get("allowLoss").and_then(Value::as_bool).unwrap_or(false),
+        })
     }
-    if let Some(proxied) = crate::cmd::native_links::with_proxies(&copy, || false) {
-        copy = proxied;
-    }
-    let mut warnings = crate::cmd::native_links::web_save_warnings(&copy);
-    let allow_loss = p.get("allowLoss").and_then(Value::as_bool).unwrap_or(false);
-    let (bytes, written) = bytes_for_path(&copy, &path, &s.cache, allow_loss)?;
-    warnings.extend(written);
+
+    /// Match the preparation of the synchronous, journaled menu commands before taking a snapshot.
     #[cfg(not(target_arch = "wasm32"))]
-    crate::io::write_file(&path, &bytes).map_err(EngineError::Other)?;
-    Ok(json!({"path": path, "bytes": bytes.len(), "warnings": warnings}))
+    pub fn capture(s: &mut Session, p: &Value, copy: bool) -> Result<Self> {
+        if s.tool.composing() {
+            s.end_composition()?;
+        }
+        s.stop_data_preview();
+        s.discard_stale_find_scope();
+        Self::new(s, p, copy)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn write(self) -> Result<WrittenSave> {
+        self.write_inner(true)
+    }
+
+    fn write_inner(self, stream: bool) -> Result<WrittenSave> {
+        #[cfg(target_arch = "wasm32")]
+        let _ = stream;
+        if !self.copy {
+            crate::file_access::check_write(&self.path).map_err(EngineError::Other)?;
+        }
+        let destination = std::path::Path::new(&self.path);
+        let from = self.from.as_deref().map(std::path::Path::new);
+        let linked = crate::cmd::native_links::for_destination(&self.doc, from, destination);
+        let links_changed = linked.is_some();
+        let mut saved = linked.unwrap_or_else(|| (*self.doc).clone());
+        crate::cmd::datamerge::refresh_relative_paths(&mut saved, destination);
+        if self.embed {
+            crate::cmd::native_links::embed_linked(&mut saved, "file.saveACopy")?;
+        }
+        let proxied = crate::cmd::native_links::with_proxies(&saved, || false);
+        let proxies_made = proxied.is_some();
+        let saved = proxied.unwrap_or(saved);
+        let changed = self.copy || links_changed || proxies_made || saved.data_merge != self.doc.data_merge;
+        let saved = if changed { Arc::new(saved) } else { self.doc.clone() };
+        let mut warnings = crate::cmd::native_links::web_save_warnings(&saved);
+        let buffered = || -> Result<(u64, Vec<String>)> {
+            let (bytes, written) = bytes_for_path(&saved, &self.path, &self.cache, self.allow_loss)?;
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::io::write_file(&self.path, &bytes).map_err(EngineError::Other)?;
+            Ok((bytes.len() as u64, written))
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let (bytes, written) = if stream && crate::SaveFormat::of_path(&self.path) == crate::SaveFormat::LanternDesign {
+            (super::bytes::stream_to_path(&saved, &self.path, &self.cache)?, Vec::new())
+        } else {
+            buffered()?
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (bytes, written) = buffered()?;
+        warnings.extend(written);
+        let doc = (!self.copy).then(|| crate::cmd::native_links::after_save(&saved, destination).map_or(saved, Arc::new));
+        let value = json!({"path": self.path, "bytes": bytes, "warnings": warnings});
+        Ok(WrittenSave { uid: self.uid, revision: self.revision, original: self.doc, from: self.from, path: self.path, doc, value })
+    }
+}
+
+/// A successful atomic write. Its state changes are applied only to the snapshot it saved.
+pub struct WrittenSave {
+    uid: u64,
+    revision: u64,
+    original: Arc<super::Document>,
+    from: Option<String>,
+    path: String,
+    doc: Option<Arc<super::Document>>,
+    value: Value,
+}
+
+impl WrittenSave {
+    fn apply(self, s: &mut Session) -> Option<Value> {
+        let index = s.docs.iter().position(|st| {
+            st.uid == self.uid && st.revision == self.revision && st.path == self.from && Arc::ptr_eq(&st.doc, &self.original)
+        })?;
+        if let Some(doc) = self.doc {
+            let st = &mut s.docs[index];
+            if !Arc::ptr_eq(&doc, &st.doc) {
+                st.doc = doc;
+                st.bump_revision();
+            }
+            st.path = Some(self.path.clone());
+            st.saved_revision = st.revision;
+            st.saved_doc = st.doc.clone();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let recovery_dir = s.recovery_dir.clone();
+                crate::recovery::discard_document(s, index, recovery_dir.as_deref());
+                s.prefs.note_recent_file(&self.path);
+            }
+        }
+        Some(self.value)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn finish(self, s: &mut Session, id: &'static str, params: Value) -> Option<Value> {
+        let value = self.apply(s)?;
+        s.journal.push((id.to_string(), params));
+        s.discard_stale_find_scope();
+        Some(value)
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn stale_save_writes_the_snapshot_without_marking_new_edits_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snapshot.designcraft");
+        let params = json!({"path": path.to_str().unwrap()});
+        let mut session = Session::new();
+        session.execute("file.new", &json!({})).unwrap();
+        let request = SaveRequest::capture(&mut session, &params, false).unwrap();
+        session.execute("frame.create", &json!({"rect": [10, 10, 80, 80]})).unwrap();
+        let written = request.write().unwrap();
+        let saved = super::super::bytes::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+        assert!(saved.spreads[0].items.is_empty());
+        assert!(written.finish(&mut session, "file.saveAs", params).is_none());
+        let current = session.active().unwrap();
+        assert!(current.is_dirty());
+        assert!(current.path.is_none());
+        assert_eq!(current.doc.spreads[0].items.len(), 1);
+    }
 }
 
 /// Which access a recovery command needs to the folder it is given.

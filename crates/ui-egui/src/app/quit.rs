@@ -18,6 +18,15 @@ impl DesignApp {
             ctx.request_repaint();
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if (self.saving.is_some() || self.exporting.is_some()) && (close_requested || self.close_requested_pending || self.quit_requested) {
+            self.close_requested_pending = true;
+            self.quit_requested = false;
+            if close_requested {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            return;
+        }
         let replay_close = std::mem::take(&mut self.close_requested_pending);
         if std::mem::take(&mut self.quit_requested) || replay_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -57,6 +66,10 @@ impl DesignApp {
         if q.saving.is_some() {
             // Waiting for the save dialog (or the IDML loss question); cancelled, it answers
             // without saving and Quit stops.
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.saving.is_some() || self.waiting_save.is_some() {
+                return;
+            }
             if !self.file_dialogs_pending() && self.lossy_save.is_none() {
                 self.cancel_quit();
             }
@@ -106,7 +119,7 @@ impl DesignApp {
             .map(|(i, d)| (i, d.uid))
     }
 
-    fn cancel_quit(&mut self) {
+    pub(super) fn cancel_quit(&mut self) {
         let Some(q) = self.quitting.take() else { return };
         if let Some(i) = q.original_active.and_then(|uid| self.session.documents().iter().position(|d| d.uid == uid)) {
             let _ = self.run("file.activate", json!({"index": i}));

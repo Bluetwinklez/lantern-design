@@ -10,17 +10,68 @@ use super::{
 use crate::cmd::links::{FileLink, give_placed};
 use crate::cmd::native_links::Pending;
 
+/// A path-backed PDF read on a worker. Retain the fingerprint from before the read for links.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct PreparedPdf {
+    path: String,
+    bytes: Vec<u8>,
+    before: Option<lantern_design_doc::Fingerprint>,
+    pages: Option<usize>,
+    geometry: Option<Result<GraphicGeometry>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PreparedPdf {
+    pub fn read(path: String) -> Result<Self> {
+        let before = crate::cmd::datamerge::fingerprint_from_path(&path);
+        let bytes = crate::io::read_file(&path).map_err(EngineError::Other)?;
+        let pages = lantern_design_render::check_pdf_input_size(bytes.len())
+            .ok()
+            .and_then(|_| lantern_design_render::pdf_page_count(&bytes));
+        let pdf = Self { path, bytes, before, pages, geometry: None };
+        Ok(if pdf.pages() > 1 { pdf } else { pdf.prepare(None, None) })
+    }
+
+    pub fn pages(&self) -> usize {
+        self.pages.unwrap_or(1)
+    }
+
+    /// Resolve page dimensions and the selected PDF box before the placement command runs.
+    pub fn prepare(mut self, page: Option<u64>, crop: Option<&str>) -> Self {
+        if lantern_file_formats::detect(&self.path, &self.bytes) == Some(lantern_file_formats::Format::Pdf) {
+            self.geometry = Some(graphic_geometry(&self.bytes, true, None, page, crop, Some(self.pages())));
+        }
+        self
+    }
+}
+
 pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     // The file's size and time before it is read (a linked text file remembers them).
     let mut before = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut prepared_geometry = None;
+    #[cfg(target_arch = "wasm32")]
+    let prepared_geometry: Option<Result<GraphicGeometry>> = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut prepared_pdf = s.staged_pdf.take().filter(|pdf| str_param(p, "path") == Some(pdf.path.as_str()));
     let (bytes, name, link) = if let Some(b) = str_param(p, "base64") {
         (base64_decode(b), str_param(p, "name").unwrap_or("image").to_string(), None)
     } else if let Some(path) = str_param(p, "path") {
-        before = crate::cmd::datamerge::fingerprint_from_path(path);
         #[cfg(not(target_arch = "wasm32"))]
-        let b = crate::io::read_file(path).map_err(EngineError::Other)?;
+        let b = if let Some(pdf) = prepared_pdf.take() {
+            crate::file_access::check_read(path).map_err(EngineError::Other)?;
+            before = pdf.before;
+            prepared_geometry = pdf.geometry;
+            pdf.bytes
+        } else {
+            before = crate::cmd::datamerge::fingerprint_from_path(path);
+            crate::io::read_file(path).map_err(EngineError::Other)?
+        };
         #[cfg(target_arch = "wasm32")]
-        let b: Vec<u8> = vec![];
+        let b: Vec<u8> = {
+            before = crate::cmd::datamerge::fingerprint_from_path(path);
+            vec![]
+        };
         let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.into());
         (b, name, Some(path.to_string()))
     } else {
@@ -66,53 +117,13 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
                 .ok_or_else(|| bad("file.place", "`width` must be a finite number greater than zero"))
         })
         .transpose()?;
-    // Image Import Options: which page of a PDF (1-based).
-    if format == Some(lantern_file_formats::Format::Pdf) {
-        lantern_design_render::check_pdf_input_size(bytes.len()).map_err(|e| bad("file.place", e.to_string()))?;
-    }
-    let pdf_page = match p.get("pdfPage").and_then(Value::as_u64) {
-        Some(n) if format == Some(lantern_file_formats::Format::Pdf) => {
-            let count = lantern_design_render::pdf_page_count(&bytes).unwrap_or(1);
-            let invalid_page = || bad("file.place", format!("the PDF has {count} page(s)"));
-            let one_based = usize::try_from(n).map_err(|_| invalid_page())?;
-            if one_based == 0 || one_based > count {
-                return Err(invalid_page());
-            }
-            let zero_based = one_based.checked_sub(1).ok_or_else(invalid_page)?;
-            u32::try_from(zero_based).map_err(|_| invalid_page())?
-        }
-        _ => 0,
-    };
-    let (pw, ph) = match pdf_page {
-        0 => lantern_design_render::image_size(&bytes).ok_or_else(|| bad("file.place", "unsupported or corrupt image"))?,
-        n => lantern_design_render::pdf_page_size(&bytes, n as usize)
-            .map(|(w, h)| (w.round().max(1.0) as u32, h.round().max(1.0) as u32))
-            .ok_or_else(|| bad("file.place", "can't read that PDF page"))?,
-    };
-    // 72 ppi by default unless the file says otherwise; scale so it fits the page when huge. PDF pages
-    // and SVGs keep their exact size: rounding it to whole points would stretch them unevenly.
-    let (nw, nh) = eps_size.or_else(|| lantern_design_render::natural_size(&bytes, pdf_page as usize)).unwrap_or((pw as f64, ph as f64));
-    // Image Import Options › Crop to: the graphic spans that box of the PDF page.
-    let is_pdf = format == Some(lantern_file_formats::Format::Pdf);
-    let pdf_crop = match str_param(p, "pdfCrop") {
-        Some(k) if is_pdf => PdfCrop::from_name(k)
-            .ok_or_else(|| bad("file.place", format!("unknown pdfCrop `{k}` (crop, art, trim, bleed, media, contentVisible, contentAll)")))?,
-        _ => PdfCrop::Crop,
-    };
-    let mime = lantern_design_render::image_mime(&bytes).to_string();
+    let GraphicGeometry { mut asset, natural_width: nw, box_size: (bw, bh) } = prepared_geometry.unwrap_or_else(|| {
+        graphic_geometry(&bytes, format == Some(lantern_file_formats::Format::Pdf), eps_size,
+            p.get("pdfPage").and_then(Value::as_u64), str_param(p, "pdfCrop"), None)
+    })?;
+    asset.name = name;
     let file = link.as_deref().map(|l| FileLink::of(std::path::Path::new(l), before));
-    let mut asset = Asset { page: pdf_page, name, mime, pixels: Some((pw, ph)), pdf_crop, ..Default::default() };
-    // The graphic's natural size: the box in points (the whole page when the box can't be found,
-    // and then the document says so).
-    let cropped = crop_pdf_from(&mut asset, &bytes);
     let pending = give_placed(&mut asset, bytes, file, embed, document.as_deref());
-    let (bw, bh) = match cropped {
-        Some(size) => size,
-        None => {
-            asset.pdf_crop = PdfCrop::Crop;
-            (nw, nh)
-        }
-    };
     // A file joining the place cursor's queue goes after the ones already there, whatever is selected.
     let load_cursor_param = p.get("loadCursor").and_then(Value::as_bool) == Some(true);
     let append = p.get("append").and_then(Value::as_bool) == Some(true);
@@ -202,6 +213,52 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     })?;
     prepare_placed(s, pending);
     Ok(r)
+}
+
+struct GraphicGeometry {
+    asset: Asset,
+    natural_width: f64,
+    box_size: (f64, f64),
+}
+
+fn graphic_geometry(
+    bytes: &[u8], is_pdf: bool, eps_size: Option<(f64, f64)>, page: Option<u64>, crop: Option<&str>, inspected_pages: Option<usize>,
+) -> Result<GraphicGeometry> {
+    if is_pdf {
+        lantern_design_render::check_pdf_input_size(bytes.len()).map_err(|e| bad("file.place", e.to_string()))?;
+    }
+    let page = match page.filter(|_| is_pdf) {
+        Some(n) => {
+            let count = inspected_pages.unwrap_or_else(|| lantern_design_render::pdf_page_count(bytes).unwrap_or(1));
+            let invalid_page = || bad("file.place", format!("the PDF has {count} page(s)"));
+            let one_based = usize::try_from(n).map_err(|_| invalid_page())?;
+            if one_based == 0 || one_based > count {
+                return Err(invalid_page());
+            }
+            u32::try_from(one_based - 1).map_err(|_| invalid_page())?
+        }
+        None => 0,
+    };
+    let (pw, ph) = match page {
+        0 => lantern_design_render::image_size(bytes).ok_or_else(|| bad("file.place", "unsupported or corrupt image"))?,
+        n => lantern_design_render::pdf_page_size(bytes, n as usize)
+            .map(|(w, h)| (w.round().max(1.0) as u32, h.round().max(1.0) as u32))
+            .ok_or_else(|| bad("file.place", "can't read that PDF page"))?,
+    };
+    // Keep fractional dimensions for PDF and SVG so the page retains its proportions.
+    let natural = eps_size.or_else(|| lantern_design_render::natural_size(bytes, page as usize)).unwrap_or((pw as f64, ph as f64));
+    let pdf_crop = match crop.filter(|_| is_pdf) {
+        Some(k) => PdfCrop::from_name(k)
+            .ok_or_else(|| bad("file.place", format!("unknown pdfCrop `{k}` (crop, art, trim, bleed, media, contentVisible, contentAll)")))?,
+        None => PdfCrop::Crop,
+    };
+    let mime = lantern_design_render::image_mime(bytes).to_string();
+    let mut asset = Asset { page, mime, pixels: Some((pw, ph)), pdf_crop, ..Default::default() };
+    let box_size = crop_pdf_from(&mut asset, bytes).unwrap_or_else(|| {
+        asset.pdf_crop = PdfCrop::Crop;
+        natural
+    });
+    Ok(GraphicGeometry { asset, natural_width: natural.0, box_size })
 }
 
 /// Have the hash and proxy of graphics just placed into the active document made in the

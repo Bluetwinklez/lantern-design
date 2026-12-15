@@ -1,7 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 use super::rulers::ruler_pieces_of;
 use super::view::current_slot;
-use super::{CanvasLayout, DRect, DesignApp, Document, GuideSel, Overlay, Point, Pos2, Rect, SpreadRef, SpreadSlot, Xf, json, pos2};
+use super::{DRect, DesignApp, Document, GuideSel, Overlay, Point, Pos2, Rect, SpreadRef, SpreadSlot, Xf, json, pos2};
 
 pub(super) const GUIDE_DRAG: &str = "canvas_guide_drag";
 
@@ -54,7 +54,7 @@ pub(super) fn readout_at(p: Pos2, size: egui::Vec2, area: Rect) -> Pos2 {
 pub(super) fn guide_measure(app: &DesignApp, xf: &Xf, g: &GuideDrag) -> Option<(&'static str, f64, lantern_design_geom::Unit)> {
     let p = g.at?;
     let st = app.session.active()?;
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     // Measured where the guide is dropped (`guide_drag`): its snapped spot, on the spread under
     // the pointer, as the rulers measure that spread, not the one in the middle of the view.
     let (c, slot) = match guide_spot(app, xf, g) {
@@ -103,7 +103,7 @@ pub(super) struct GuideSpot {
 pub(super) fn guide_spot(app: &DesignApp, xf: &Xf, g: &GuideDrag) -> Option<GuideSpot> {
     let p = g.at?;
     let st = app.session.active()?;
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let (r, pointer) = layout.spread_at(xf.to_canvas(p))?;
     let spot = |sp: Point, marks: Vec<Overlay>| GuideSpot { spread: r, pointer, sp, screen: xf.to_screen(layout.to_canvas(r, sp)), marks };
     if g.mods.command || g.from.is_some_and(|(from, _, _)| from != r) {
@@ -196,7 +196,7 @@ fn ruler_tick_of(doc: &Document, slot: &SpreadSlot, orientation: lantern_design_
 /// The guide under a screen point (within 3 px), as (spread, page, index, orientation).
 pub(super) fn guide_at(app: &DesignApp, xf: &Xf, p: Pos2) -> Option<(lantern_design_doc::SpreadRef, usize, usize, lantern_design_doc::Orientation)> {
     let st = app.session.active()?;
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let cp = xf.to_canvas(p);
     let tol = 3.0 / xf.zoom;
     for slot in &layout.slots {
@@ -361,7 +361,7 @@ pub(super) fn guide_drag_delta(app: &DesignApp, xf: &Xf, g: &GuideDrag, origin: 
     }
     let sp = spot.sp;
     let st = app.session.active()?;
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let start = layout.slot(r)?.to_spread(xf.to_canvas(origin));
     let at = st.doc.spread(r)?.pages.get(pi)?.guides.get(gi)?.position;
     let (dx, dy) = match g.orientation {
@@ -398,7 +398,7 @@ pub(super) fn moving_guides(app: &DesignApp, xf: &Xf, rect: Rect, g: &GuideDrag,
 /// behind it.
 pub(super) fn over_item(app: &DesignApp, xf: &Xf, p: Pos2) -> bool {
     let Some(st) = app.session.active() else { return false };
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let cx = lantern_design_tools::ToolContext {
         doc: &st.doc,
         selection: &st.selection,

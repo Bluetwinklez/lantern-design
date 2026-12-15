@@ -575,6 +575,8 @@ pub struct Shown {
     pub doc: (u64, u64, u64, bool),
     /// Parent and document spreads have different canvas placement and content.
     pub editing_parents: bool,
+    pub pixels_per_point: f64,
+    pub presentation_spread: Option<lantern_design_doc::SpreadRef>,
     /// Canvas point at the texture's top-left, zoom, and texture size in screen points.
     pub origin: Point,
     pub zoom: f64,
@@ -585,11 +587,24 @@ pub struct Shown {
 }
 
 impl CanvasCache {
+    pub(crate) fn invalidate_texture(&mut self) {
+        self.shown = None;
+        self.shown_doc = None;
+        self.pending = None;
+        self.pending_doc = None;
+        self.pixels = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.patch_base = None;
+        }
+    }
+
     pub fn new() -> Self {
         let mut renderer = lantern_design_render::Renderer::new();
         renderer.threads = lantern_design_render::default_threads();
         CanvasCache {
             renderer,
+            layout: std::cell::RefCell::new(canvas::LayoutCache::default()),
             texture: None,
             shown: None,
             pending: None,
@@ -600,6 +615,8 @@ impl CanvasCache {
             last_ms: 0.0,
             shown_doc: None,
             pending_doc: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            patch_base: None,
             display_key: None,
             patcher: lantern_design_render::Renderer::new(),
             patches: 0,
@@ -619,6 +636,7 @@ impl Default for CanvasCache {
 
 pub struct CanvasCache {
     pub renderer: lantern_design_render::Renderer,
+    pub(crate) layout: std::cell::RefCell<canvas::LayoutCache>,
     pub texture: Option<egui::TextureHandle>,
     pub shown: Option<Shown>,
     /// The request in flight on the worker.
@@ -632,6 +650,8 @@ pub struct CanvasCache {
     pub shown_doc: Option<std::sync::Arc<lantern_design_doc::Document>>,
     /// Document of the request in flight.
     pub pending_doc: Option<std::sync::Arc<lantern_design_doc::Document>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) patch_base: Option<Shown>,
     /// Display options the texture and the request in flight were rendered with.
     pub display_key: Option<canvas::DisplayKey>,
     /// Renders damaged regions (its own context: region sizes vary).

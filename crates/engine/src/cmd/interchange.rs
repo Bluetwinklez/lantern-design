@@ -486,7 +486,8 @@ fn read_packaged_link(link: &str, package: Option<&std::path::Path>) -> Option<(
 pub(crate) fn open_idml(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(b) = str_param(p, "base64") {
         let name = str_param(p, "name").unwrap_or_default();
-        return import_interchange(s, base64_decode(b), None, name.to_string(), without_document_extension(name).to_string());
+        let prepared = prepare_interchange(base64_decode(b), None, name.to_string(), without_document_extension(name).to_string())?;
+        return Ok(prepared.install(s, None));
     }
     let Some(path) = str_param(p, "path") else { return Err(bad("file.openIdml", "missing `path` or `base64`")) };
     #[cfg(not(target_arch = "wasm32"))]
@@ -499,15 +500,19 @@ pub(crate) fn open_idml(s: &mut Session, p: &Value) -> Result<Value> {
 /// Open the IDML or InDesign file at `path`, whose content is `bytes`: titled by its file name,
 /// with the fonts in the `Document Fonts` folder beside it.
 pub(crate) fn open_idml_file(s: &mut Session, bytes: Vec<u8>, path: &str) -> Result<Value> {
+    Ok(prepare_idml_file(bytes, path)?.install(s, Some(path)))
+}
+
+pub(crate) fn prepare_idml_file(bytes: Vec<u8>, path: &str) -> Result<PreparedInterchange> {
     let pp = std::path::Path::new(path);
     let file = pp.file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().to_string());
     let title = pp.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    import_interchange(s, bytes, Some(pp), file, title)
+    prepare_interchange(bytes, Some(pp), file, title)
 }
 
 /// Import IDML or InDesign `bytes` named `file` as a new document titled `title`. `package` is
 /// the file they were read from, which links resolve against and whose folder's fonts load.
-fn import_interchange(s: &mut Session, bytes: Vec<u8>, package: Option<&std::path::Path>, file: String, title: String) -> Result<Value> {
+fn prepare_interchange(bytes: Vec<u8>, package: Option<&std::path::Path>, file: String, title: String) -> Result<PreparedInterchange> {
     let mut warnings = Vec::new();
     // InDesign's previews of linked graphics show while their files are missing (graphic `Self` →
     // preview), as InDesign shows them. One preview can stand for any number of graphics: they
@@ -544,19 +549,33 @@ fn import_interchange(s: &mut Session, bytes: Vec<u8>, package: Option<&std::pat
     warnings.extend(font_warnings);
     warnings.extend(super::style::grep_style_warnings(&d));
     let warning_items: Vec<Value> = warnings.iter().map(|w| warning_item(&d, &story_ids, w).map_or(Value::Null, |i| json!(i.0))).collect();
-    // Saving IDML (Preferences › File Handling): an opened .idml file is the document's file, and
-    // Save writes IDML back to it. Anything else starts unsaved, so neither a converted .indd nor a
-    // file that isn't named .idml is ever overwritten (nor is any .idml with the native format).
-    let path = match s.prefs.save_format {
-        crate::SaveFormat::Idml if !from_indd => {
-            package.and_then(std::path::Path::to_str).filter(|path| crate::SaveFormat::of_path(path) == crate::SaveFormat::Idml).map(str::to_string)
-        }
-        _ => None,
-    };
-    let mut st = DocState::new(d, path);
-    st.fonts = fonts;
-    let i = s.add_document(st);
-    Ok(json!({"index": i, "documentFonts": faces, "warnings": warnings, "warningItems": warning_items}))
+    let mut state = DocState::new(d, None);
+    state.fonts = fonts;
+    state.prepare_anchored_items();
+    Ok(PreparedInterchange { state: Box::new(state), faces, from_indd, warnings, warning_items })
+}
+
+pub(crate) struct PreparedInterchange {
+    pub(crate) state: Box<DocState>,
+    faces: usize,
+    from_indd: bool,
+    warnings: Vec<String>,
+    warning_items: Vec<Value>,
+}
+
+impl PreparedInterchange {
+    pub(crate) fn install(mut self, s: &mut Session, source: Option<&str>) -> Value {
+        // Only a real .idml file can be saved back in place, and only when IDML is the save preference.
+        let path = match s.prefs.save_format {
+            crate::SaveFormat::Idml if !self.from_indd => {
+                source.filter(|path| crate::SaveFormat::of_path(path) == crate::SaveFormat::Idml).map(str::to_string)
+            }
+            _ => None,
+        };
+        self.state.path = path;
+        let i = s.add_prepared_document(*self.state);
+        json!({"index": i, "documentFonts": self.faces, "warnings": self.warnings, "warningItems": self.warning_items})
+    }
 }
 
 /// The frame an import warning is about, so it can be shown: the first frame of the story a

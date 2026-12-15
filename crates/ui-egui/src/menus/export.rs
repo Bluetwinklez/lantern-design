@@ -58,22 +58,43 @@ pub(super) fn export_png(app: &mut DesignApp, p: &Value) -> Result<Value, String
         return ask_then_export(app, &name, q, export_png);
     };
     let scale = p.get("scale").and_then(Value::as_f64).unwrap_or(2.0);
-    let mut r = lantern_design_render::Renderer::new();
-    let img = r
-        .render_page(
-            &st.doc,
-            &app.session.cache,
-            page,
-            scale,
-            false,
-            &lantern_design_render::RenderOptions { printing_only: true, rich_black: app.session.prefs.rich_black_output, ..Default::default() },
-        )
-        .ok_or("no such page")?;
+    let rich_black = app.session.prefs.rich_black_output;
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.background_exports_enabled() {
+        let doc = st.doc.clone();
+        let fonts = st.fonts.clone();
+        let cache = app.session.cache.clone();
+        return app.export_in_background(None, move || {
+            let _fonts = fonts;
+            let img = render_png_page(&doc, &cache, page, scale, rich_black)?;
+            lantern_design_engine::io::write_file(&path, &img.to_png())?;
+            Ok(json!({"path": path, "width": img.width, "height": img.height}))
+        });
+    }
+    let img = render_png_page(&st.doc, &app.session.cache, page, scale, rich_black)?;
     let png = img.to_png();
     match app.services.write.as_mut() {
         Some(w) => w(&path, &png).map(|_| json!({"path": path, "width": img.width, "height": img.height})),
         None => Err("no writer".into()),
     }
+}
+
+fn render_png_page(
+    doc: &lantern_design_doc::Document, cache: &lantern_design_compose::Cache, page: usize, scale: f64, rich_black: bool,
+) -> Result<lantern_design_render::Rendered, String> {
+    lantern_design_render::Renderer::new()
+        .render_page(doc, cache, page, scale, false, &lantern_design_render::RenderOptions { printing_only: true, rich_black, ..Default::default() })
+        .ok_or_else(|| "no such page".to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn export_command(app: &mut DesignApp, cmd: &str, path: &str, mut params: Value) -> Result<Value, String> {
+    app.check_file_write_idle()?;
+    let snapshot = lantern_design_engine::cmd::ExportSnapshot::capture(&mut app.session, cmd, &params).map_err(|e| e.to_string())?;
+    let journal = lantern_design_engine::cmd::find_command(cmd).filter(|spec| spec.journal).map(|_| (cmd.to_string(), params.clone()));
+    let cmd = cmd.to_string();
+    params["path"] = json!(path);
+    app.export_in_background(journal, move || snapshot.write(&cmd, &params).map_err(|e| e.to_string()))
 }
 
 /// File › Export IDML…: ask for a path, export through `file.exportIdml` and write the bytes with
@@ -84,6 +105,10 @@ pub(super) fn export_idml(app: &mut DesignApp, p: &Value) -> Result<Value, Strin
         let name = format!("{}.idml", st.doc.title);
         return ask_then_export(app, &name, p.clone(), export_idml);
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.background_exports_enabled() {
+        return export_command(app, "file.exportIdml", &path, json!({}));
+    }
     let r = app.run("file.exportIdml", json!({}))?;
     let bytes = lantern_design_engine::cmd::base64_decode(r["base64"].as_str().unwrap_or_default());
     match app.services.write.as_mut() {
@@ -119,6 +144,10 @@ pub(super) fn export_bytes(app: &mut DesignApp, p: &Value, ext: &str, cmd: &str)
     if cmd == "file.exportText" {
         let txt = lantern_file_formats::detect(&path, &[]) == Some(lantern_file_formats::Format::PlainText);
         params["format"] = json!(if txt { "txt" } else { "rtf" });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.background_exports_enabled() {
+        return export_command(app, cmd, &path, params);
     }
     let r = app.run(cmd, params)?;
     let bytes = match r["text"].as_str() {
@@ -202,6 +231,10 @@ pub(crate) fn export_pdf(app: &mut DesignApp, p: &Value) -> Result<Value, String
         if app.ui.pdf_export.uses_global_flatten() && !app.ui.flattener.is_empty() {
             o.entry("flatten").or_insert(json!(app.ui.flattener));
         }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.background_exports_enabled() {
+        return export_command(app, "file.exportPdf", &path, params);
     }
     let r = app.run("file.exportPdf", params)?;
     let bytes = lantern_design_engine::cmd::base64_decode(r["base64"].as_str().unwrap_or_default());

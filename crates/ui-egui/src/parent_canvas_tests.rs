@@ -1,5 +1,5 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
-use super::{CanvasLayout, Color32, DesignApp, Point, Pos2, Rect, View, Xf, json, render_texture, vec2};
+use super::{Color32, DesignApp, Point, Pos2, Rect, View, Xf, canvas_layout, json, render_texture, vec2};
 
 fn app_with_document_object() -> DesignApp {
     let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
@@ -16,19 +16,35 @@ fn render(app: &mut DesignApp, ctx: &egui::Context) -> egui::epaint::ImageDelta 
 }
 
 fn render_at_zoom(app: &mut DesignApp, ctx: &egui::Context, zoom: f64) -> egui::epaint::ImageDelta {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let started = std::time::Instant::now();
+        loop {
+            if let Some(delta) = render_pass(app, ctx, zoom) {
+                return delta;
+            }
+            assert!(app.canvas.pending.is_some(), "a missing texture update must have a render in flight");
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "canvas pixels must update");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    render_pass(app, ctx, zoom).expect("canvas pixels must update")
+}
+
+fn render_pass(app: &mut DesignApp, ctx: &egui::Context, zoom: f64) -> Option<egui::epaint::ImageDelta> {
     let rect = Rect::from_min_size(Pos2::ZERO, vec2(128.0, 64.0));
     let view = View { zoom, origin: Point::new(-64.0, 0.0), fitted: true, rotation: 0 };
     let mut output = ctx.run_ui(Default::default(), |ui| {
         let st = app.session.active().unwrap();
-        let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+        let layout = canvas_layout(app, st).0;
         render_texture(app, ui.ctx(), rect, &Xf::new(rect, &view), &layout, false);
     });
-    let id = app.canvas.texture.as_ref().unwrap().id();
-    let deltas = output.textures_delta.set.remove(&id);
+    let deltas = app.canvas.texture.as_ref().and_then(|tex| output.textures_delta.set.remove(&tex.id()));
     output.textures_delta.clear();
-    let mut deltas = deltas.expect("canvas pixels must update");
+    let mut deltas = deltas?;
     assert_eq!(deltas.len(), 1, "one canvas render should produce one texture update");
-    deltas.pop().unwrap()
+    deltas.pop()
 }
 
 fn pixel(delta: &egui::epaint::ImageDelta, shown: crate::Shown, point: Point) -> Color32 {
@@ -71,7 +87,7 @@ fn switching_parent_editing_repaints_pages_and_document_objects() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn switching_parent_editing_with_a_new_zoom_repaints_before_the_worker() {
+fn switching_parent_editing_with_a_new_zoom_renders_the_parent_canvas_on_the_worker() {
     let mut app = app_with_document_object();
     let ctx = egui::Context::default();
     app.canvas.worker = Some(crate::render_worker::Worker::spawn(ctx.clone()).expect("render worker must start"));
@@ -81,9 +97,10 @@ fn switching_parent_editing_with_a_new_zoom_repaints_before_the_worker() {
     // Fitting the parent spread can change the zoom as well as the canvas mode.
     app.run("layout.parents.edit", json!({"on": true})).unwrap();
     let parent = render_at_zoom(&mut app, &ctx, 0.75);
-    assert!(parent.pos.is_none(), "a mode switch must upload the new canvas in this frame");
-    assert!(app.canvas.pending.is_none(), "parent pages must not wait behind an asynchronous zoom render");
+    assert!(parent.pos.is_none(), "a mode switch must upload a full texture");
+    assert!(app.canvas.pending.is_none());
     let shown = app.canvas.shown.unwrap();
+    assert!(shown.editing_parents);
     assert_eq!(shown.zoom, 0.75);
     assert_eq!(pixel(&parent, shown, Point::new(-32.0, 32.0)), Color32::WHITE);
     assert_eq!(pixel(&parent, shown, Point::new(32.0, 32.0)), Color32::WHITE);

@@ -108,8 +108,7 @@ fn save_as_dialog(app: &mut DesignApp, ext: &str, after: After) -> Result<Value,
 fn save_as_checked(app: &mut DesignApp, path: String, after: After) -> Result<Value, String> {
     guard_idml_loss(app, is_idml_path(&path), move |app, answer| match answer {
         LossyAnswer::SaveAnyway => save_when_checked(app, move |app| {
-            app.run("file.saveAs", json!({"path": path, "allowLoss": true}))?;
-            after(app)
+            write_menu_save(app, "file.saveAs", json!({"path": path, "allowLoss": true}), after)
         }),
         LossyAnswer::SaveAsLanternDesign => save_as_dialog(app, lantern_design_engine::SaveFormat::LanternDesign.extension(), after),
         LossyAnswer::Cancel => after(app),
@@ -122,8 +121,7 @@ fn save_to_own_file(app: &mut DesignApp, after: After) -> Result<Value, String> 
     let idml = app.session.active().and_then(|d| d.path.as_deref()).is_some_and(is_idml_path);
     guard_idml_loss(app, idml, move |app, answer| match answer {
         LossyAnswer::SaveAnyway => save_when_checked(app, move |app| {
-            app.run("file.save", json!({"allowLoss": true}))?;
-            after(app)
+            write_menu_save(app, "file.save", json!({"allowLoss": true}), after)
         }),
         LossyAnswer::SaveAsLanternDesign => save_as_dialog(app, lantern_design_engine::SaveFormat::LanternDesign.extension(), after),
         LossyAnswer::Cancel => after(app),
@@ -133,7 +131,9 @@ fn save_to_own_file(app: &mut DesignApp, after: After) -> Result<Value, String> 
 /// Save a Copy to `path`, asking first when that is an IDML save that would lose content.
 fn save_copy_checked(app: &mut DesignApp, path: String) -> Result<Value, String> {
     guard_idml_loss(app, is_idml_path(&path), move |app, answer| match answer {
-        LossyAnswer::SaveAnyway => save_when_checked(app, move |app| app.run("file.saveACopy", json!({"path": path, "allowLoss": true}))),
+        LossyAnswer::SaveAnyway => save_when_checked(app, move |app| {
+            write_menu_save(app, "file.saveACopy", json!({"path": path, "allowLoss": true}), Box::new(|_| Ok(Value::Null)))
+        }),
         LossyAnswer::SaveAsLanternDesign => {
             let ext = lantern_design_engine::SaveFormat::LanternDesign.extension();
             let name = app.session.active().map(|d| format!("{} copy.{ext}", d.doc.title)).unwrap_or_default();
@@ -141,6 +141,18 @@ fn save_copy_checked(app: &mut DesignApp, path: String) -> Result<Value, String>
         }
         LossyAnswer::Cancel => Ok(Value::Null),
     })
+}
+
+fn write_menu_save(app: &mut DesignApp, id: &'static str, params: Value, after: After) -> Result<Value, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.save_with_completion(id, params, after)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let result = app.run(id, params)?;
+        if id == "file.saveACopy" { Ok(result) } else { after(app) }
+    }
 }
 
 /// The IDML loss question was answered: run the save that was waiting for it.
@@ -256,13 +268,12 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "app.openRecent" => {
             let index = p.get("index").cloned().unwrap_or(Value::Null);
             let path = index.as_u64().and_then(|i| usize::try_from(i).ok()).and_then(|i| app.session.prefs.recent_files.get(i)).cloned();
-            // Read in the background, a file still there opens as File › Open opens it;
-            // `file.openRecent` explains a missing one.
+            // The worker checks whether the file is still there before opening it.
             #[cfg(not(target_arch = "wasm32"))]
             if app.opens_in_background()
-                && let Some(path) = path.as_ref().filter(|p| lantern_design_engine::io::is_file(p))
+                && let Some(path) = path.as_ref()
             {
-                return Some(app.open_document(path.clone()));
+                return Some(app.open_in_background(path.clone(), true));
             }
             let name = path.as_deref().map(recent_label).unwrap_or_default();
             app.open_named_file("file.openRecent", json!({"index": index}), name)
@@ -860,7 +871,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "color.applyNone" => crate::toolbar::apply_none(app),
         "view.frameEdges" => flag(&mut app.ui.frame_edges),
         "view.overprintPreview" => {
-            app.canvas.shown = None;
+            app.canvas.invalidate_texture();
             flag(&mut app.ui.overprint_preview)
         }
         "view.fastDisplay" | "view.typicalDisplay" | "view.highQualityDisplay" => {
@@ -871,7 +882,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 _ => Q::High,
             };
             // Redraw everything at the new quality.
-            app.canvas.shown = None;
+            app.canvas.invalidate_texture();
             Ok(Value::Null)
         }
         "view.rulers" => flag(&mut app.ui.rulers),
@@ -886,7 +897,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "view.baselineGrid" => flag(&mut app.ui.baseline_grid),
         "view.documentGrid" => {
             // The grid is drawn into the canvas texture.
-            app.canvas.shown = None;
+            app.canvas.invalidate_texture();
             flag(&mut app.ui.document_grid)
         }
         "view.textThreads" => flag(&mut app.ui.text_threads),
@@ -958,7 +969,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             if let Some(rect) = app.canvas_rect {
                 crate::canvas::fit(app, rect, "spread");
             }
-            app.canvas.shown = None;
+            app.canvas.invalidate_texture();
             r.map(|v| v["rotation"].clone())
         }
         _ => return None,
@@ -970,7 +981,7 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
     Some(match id {
         "view.proofColors" => {
             app.ui.proof_colors = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.proof_colors);
-            app.canvas.shown = None;
+            app.canvas.invalidate_texture();
             Ok(json!(app.ui.proof_colors))
         }
         "view.proofSetup" => {
@@ -988,7 +999,7 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 Some(Value::String(s)) if s == "toggle" => app.ui.proof_setup.simulate_paper = !app.ui.proof_setup.simulate_paper,
                 _ => {}
             }
-            app.canvas.shown = None;
+            app.canvas.invalidate_texture();
             Ok(json!({"target": app.ui.proof_setup.target.id(), "simulatePaper": app.ui.proof_setup.simulate_paper, "on": app.ui.proof_colors}))
         }
         "app.colorSettings" => {
@@ -1166,7 +1177,7 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         "window.richBlack" => {
             app.ui.rich_black = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.rich_black);
-            app.canvas.shown = None;
+            app.canvas.invalidate_texture();
             Ok(json!({"on": app.ui.rich_black}))
         }
         "window.uiScale" => {
@@ -1185,7 +1196,7 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         "view.flattenerPreview" => flag(&mut app.ui.flattener_preview),
         "view.tagMarkers" => {
-            app.canvas.shown = None;
+            app.canvas.invalidate_texture();
             flag(&mut app.ui.tag_markers)
         }
         "edit.dynamicSpelling" => flag(&mut app.ui.dynamic_spelling),

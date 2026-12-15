@@ -23,6 +23,10 @@ pub use bytes::{DOCUMENT_SNIFF_BYTES, base64_decode, base64_encode, from_bytes, 
 pub(crate) use open::load_document_fonts;
 #[cfg(not(target_arch = "wasm32"))]
 pub use open::{ReadDocument, read_document};
+#[cfg(not(target_arch = "wasm32"))]
+pub use save::{SaveRequest, WrittenSave};
+#[cfg(not(target_arch = "wasm32"))]
+pub use place::PreparedPdf;
 pub use open::{RecentPreview, recent_preview};
 pub(crate) use place::{crop_pdf, crop_pdf_from, document_of, prepare_placed, read_source, validate_placement};
 pub use registry::specs;

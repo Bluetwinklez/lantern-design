@@ -91,7 +91,7 @@ pub(super) struct UsedFont {
     pub preview_print: Option<bool>,
 }
 
-fn list(d: &Document) -> Vec<Value> {
+pub(super) fn list(d: &Document) -> Vec<Value> {
     used_fonts(d).into_iter().map(|font| json!(font)).collect()
 }
 

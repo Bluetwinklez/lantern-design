@@ -4,6 +4,10 @@ use super::{DesignApp, UiRequest, Value, canvas, dialogs, json, menus};
 impl DesignApp {
     /// THE entry point for every action (menus, shortcuts, palette, panels, control channel).
     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        self.run_with_open_fonts(id, params, None)
+    }
+
+    pub(super) fn run_with_open_fonts(&mut self, id: &str, params: Value, font_rows: Option<Vec<Value>>) -> Result<Value, String> {
         if let Some(r) = menus::run_ui(self, id, &params) {
             return r;
         }
@@ -71,7 +75,8 @@ impl DesignApp {
             if self.ui.dialog.as_ref().is_some_and(|d| d.id == "findFont") {
                 self.ui.dialog = None;
             }
-            match self.session.execute("font.list", &json!({})) {
+            let fonts = font_rows.map(Value::Array).map_or_else(|| self.session.execute("font.list", &json!({})), Ok);
+            match fonts {
                 Ok(fonts) if fonts.as_array().is_some_and(|fonts| fonts.iter().any(|f| f["missing"] == true || f["styleMissing"] == true)) => {
                     self.ui.dialog = Some(dialogs::Dialog::new("findFont", json!({"_fonts": fonts, "onOpen": true})));
                 }
@@ -112,6 +117,14 @@ impl DesignApp {
         if let Some(st) = self.session.active() {
             let uid = st.uid;
             self.views.entry(uid).or_default();
+        } else if self.session.documents().is_empty() {
+            self.layer_items.update(None);
+            self.canvas.layout.get_mut().release_document();
+            self.canvas.invalidate_texture();
+            if let Some((canvas, _)) = self.other_pane.as_mut() {
+                canvas.layout.get_mut().release_document();
+                canvas.invalidate_texture();
+            }
         }
     }
 

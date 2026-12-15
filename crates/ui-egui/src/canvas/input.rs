@@ -7,7 +7,7 @@ use super::rulers::zero_point_drag;
 use super::scroll::{mods, navigation_space, pan, spring_zoom_input, spring_zoom_mode, wheel_alt};
 use super::view::zoom_at;
 use super::{
-    CanvasLayout, Clicks, Cursor, DVec2, DesignApp, Item, Mods, Point, PointerEvent, PointerKind, Pos2, Rect, ScreenMode, SpreadRef, Stroke,
+    Clicks, Cursor, DVec2, DesignApp, Item, Mods, Point, PointerEvent, PointerKind, Pos2, Rect, ScreenMode, SpreadRef, Stroke,
     StrokeKind, Tokens, ToolKey, Xf, json, pos2, vec2,
 };
 
@@ -162,7 +162,7 @@ fn context_target(app: &mut DesignApp, p: Point, zoom: f64) -> crate::menus::Con
 /// The frontmost item under canvas point `p` and that point in its spread, hit as the tools do.
 fn item_at(app: &DesignApp, p: Point, zoom: f64) -> Option<(lantern_design_doc::ItemId, Point)> {
     let st = app.session.active()?;
-    let (sr, sp) = CanvasLayout::new(&st.doc, st.editing_parents).spread_at(p)?;
+    let (sr, sp) = super::canvas_layout(app, st).0.spread_at(p)?;
     let tol = 4.0 / zoom.max(1e-6);
     let id = match sr {
         SpreadRef::Doc(si) => st.doc.hit_item(si, sp, tol)?,

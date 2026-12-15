@@ -93,4 +93,6 @@ pub struct Services {
     /// read on a worker thread while the UI keeps running, with "Opening …" in the status line.
     /// Off: they open within the command, as scripts' opens always do.
     pub open_in_background: bool,
+    /// Run native menu saves on a worker and complete them on a later frame.
+    pub save_in_background: bool,
 }

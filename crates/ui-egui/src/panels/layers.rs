@@ -8,7 +8,10 @@
 //! top-level row, those on its layer). Locked and hidden layers take drops only with Cmd/Ctrl
 //! held.
 
-use lantern_design_doc::{Content, Document, Item, ItemId, LayerId};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use lantern_design_doc::{Content, Document, Item, ItemId, LayerId, Spread};
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::json;
 
@@ -366,6 +369,36 @@ fn disclosure(ui: &Ui, r: Rect, open: bool, color: Color32) {
     ui.painter().add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
 }
 
+#[derive(Default)]
+pub(crate) struct LayerItems {
+    spread: Option<Arc<Spread>>,
+    by_layer: HashMap<LayerId, Vec<Arc<Item>>>,
+}
+
+impl LayerItems {
+    pub(crate) fn update(&mut self, spread: Option<&Arc<Spread>>) {
+        let same_items = match (self.spread.as_ref(), spread) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new)
+                || (old.items.len() == new.items.len() && old.items.iter().zip(&new.items).all(|(a, b)| Arc::ptr_eq(a, b))),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_items {
+            self.by_layer.clear();
+            if let Some(spread) = spread {
+                for item in &spread.items {
+                    self.by_layer.entry(item.layer).or_default().push(item.clone());
+                }
+            }
+        }
+        self.spread = spread.cloned();
+    }
+
+    fn on(&self, layer: LayerId) -> &[Arc<Item>] {
+        self.by_layer.get(&layer).map(Vec::as_slice).unwrap_or_default()
+    }
+}
+
 pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let Some(st) = app.session.active() else { return };
@@ -385,13 +418,13 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     let scrolled = std::cell::Cell::new(false);
     // Objects on the current spread, back to front.
     let cur = crate::canvas::current_page(app).unwrap_or(0);
-    let spread_items: Vec<std::sync::Arc<Item>> =
-        doc.page_loc(cur).and_then(|(si, _)| doc.spreads.get(si)).map(|sp| sp.items.clone()).unwrap_or_default();
+    app.layer_items.update(doc.page_loc(cur).and_then(|(si, _)| doc.spreads.get(si)));
     let mut rows: Vec<Row> = Vec::new();
     let mut cmds: Vec<(&'static str, serde_json::Value)> = Vec::new();
     ui.spacing_mut().item_spacing.y = 0.0;
     // `doc.layers` runs top (frontmost) to bottom, as the panel lists them.
     for (li, l) in doc.layers.iter().enumerate() {
+        let on_layer = app.layer_items.on(l.id);
         let open_id = egui::Id::unique(("layer_open", l.id.0));
         let mut open: bool = ui.data(|d| d.get_temp(open_id)).unwrap_or(l.id == active);
         if reveal && sel_layers.contains(&l.id) && !open {
@@ -439,7 +472,7 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
         } else if tri_r.clicked() {
             ui.data_mut(|d| d.insert_temp(open_id, !open));
         } else if sq.clicked() {
-            let ids: Vec<u64> = spread_items.iter().filter(|i| i.layer == l.id).map(|i| i.id.0).collect();
+            let ids: Vec<u64> = on_layer.iter().map(|i| i.id.0).collect();
             cmds.push(("selection.set", json!({"ids": ids})));
         } else if resp.double_clicked() {
             // The first click of the pair activated the layer; the second opens its options.
@@ -494,7 +527,6 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
             continue;
         }
         // The layer's objects keep their spread order; the panel lists them topmost first.
-        let on_layer: Vec<std::sync::Arc<Item>> = spread_items.iter().filter(|i| i.layer == l.id).cloned().collect();
         let ls = Listing {
             doc: &doc,
             language: &language,
@@ -508,7 +540,7 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
             layer_visible: l.visible,
             layer_closed: l.locked || !l.visible,
         };
-        object_rows(ui, &ls, &on_layer, None, 0, &mut rows, &mut cmds);
+        object_rows(ui, &ls, on_layer, None, 0, &mut rows, &mut cmds);
         let end = rows.last().map_or(row.max.y, |r| r.end.max(r.rect.max.y));
         if let Some(r) = rows.get_mut(at) {
             r.end = end;
@@ -620,6 +652,37 @@ fn start_rename(ui: &Ui, key: RenameKey, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_layer_items_follow_stacking_and_layer_changes() {
+        let mut session = lantern_design_engine::Session::new();
+        session.execute("file.new", &json!({})).unwrap();
+        for rect in [[10, 10, 50, 50], [60, 60, 100, 100]] {
+            session.execute("frame.create", &json!({"rect": rect})).unwrap();
+        }
+        let mut spread = session.active().unwrap().doc.spreads[0].clone();
+        let layer = spread.items[0].layer;
+        let first = spread.items[0].id;
+        let second = spread.items[1].id;
+        let other_layer = LayerId(layer.0 + 1);
+        let ids = |items: &LayerItems, layer| items.on(layer).iter().map(|item| item.id).collect::<Vec<_>>();
+        let mut items = LayerItems::default();
+
+        items.update(Some(&spread));
+        assert_eq!(ids(&items, layer), vec![first, second]);
+        items.update(Some(&spread));
+        assert_eq!(ids(&items, layer), vec![first, second]);
+        Arc::make_mut(&mut spread).items.swap(0, 1);
+        items.update(Some(&spread));
+        assert_eq!(ids(&items, layer), vec![second, first]);
+        Arc::make_mut(&mut Arc::make_mut(&mut spread).items[0]).layer = other_layer;
+        items.update(Some(&spread));
+        assert_eq!(ids(&items, layer), vec![first]);
+        assert_eq!(ids(&items, other_layer), vec![second]);
+        items.update(None);
+        assert!(items.on(layer).is_empty());
+        assert!(items.on(other_layer).is_empty());
+    }
 
     #[test]
     fn text_frames_are_labelled_with_their_first_words() {

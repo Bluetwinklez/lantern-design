@@ -249,6 +249,7 @@ fn services() -> Services {
         #[cfg(target_os = "macos")]
         pointer: Some(Box::new(pointer::screen_position)),
         open_in_background: true,
+        save_in_background: true,
         ..Default::default()
     }
 }

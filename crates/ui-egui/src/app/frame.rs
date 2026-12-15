@@ -15,6 +15,10 @@ impl DesignApp {
             self.styled = true;
             self.restyle = true;
         } else {
+            #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+            if !self.fonts_ready {
+                theme::start_system_ui_fonts(ctx);
+            }
             if self.fonts_lang != self.ui.language || (!self.fonts_system && theme::system_fonts_ready()) {
                 self.fonts_system = theme::install_fonts(ctx, &self.ui.language);
                 self.fonts_lang = self.ui.language.clone();
@@ -37,6 +41,8 @@ impl DesignApp {
             self.open_os_documents();
             #[cfg(not(target_arch = "wasm32"))]
             self.poll_opening(ctx);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.poll_pdf_inspection(ctx);
             self.poll_link_checks(ctx);
         }
         if self.host_order_pending() {
@@ -49,6 +55,10 @@ impl DesignApp {
             new_document::end_stale_preview(self);
         }
         self.request_hidden_paint_for_pending_input(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_saving(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_exporting(ctx);
         self.handle_quit(ctx);
         self.flush_window_commands(ctx);
     }

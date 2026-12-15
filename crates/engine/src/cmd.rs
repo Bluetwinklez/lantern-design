@@ -394,8 +394,76 @@ pub use file::{
     DOCUMENT_SNIFF_BYTES, RecentPreview, base64_decode, base64_encode, from_bytes, is_document, recent_preview, to_bytes, with_document_extension,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use file::{ReadDocument, read_document};
+pub use file::{PreparedPdf, ReadDocument, SaveRequest, WrittenSave, read_document};
 pub use layout::chapter_numbering;
+
+/// A file export's inputs. Construct the command session on the worker so tools and live UI state
+/// never cross the thread boundary.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct ExportSnapshot {
+    state: crate::DocState,
+    cache: std::sync::Arc<crate::Cache>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ExportSnapshot {
+    pub fn capture(session: &mut Session, id: &str, params: &Value) -> Result<Self> {
+        let spec = Self::command(id)?;
+        if spec.journal && session.tool.composing() {
+            session.end_composition()?;
+        }
+        session.check_enabled(spec, id, params)?;
+        if spec.journal {
+            session.stop_data_preview();
+        }
+        session.discard_stale_find_scope();
+        let st = session.doc()?;
+        let state = crate::DocState {
+            doc: st.doc.clone(),
+            selection: st.selection.clone(),
+            history: crate::History::default(),
+            path: st.path.clone(),
+            revision: st.revision,
+            saved_revision: st.saved_revision,
+            saved_doc: st.saved_doc.clone(),
+            active_layer: st.active_layer,
+            interaction: None,
+            editing_parents: st.editing_parents,
+            uid: st.uid,
+            identity_epoch: st.identity_epoch,
+            recovery_entries: Vec::new(),
+            preview_stash: st.preview_stash.clone(),
+            preview_record: st.preview_record,
+            fonts: st.fonts.clone(),
+            links: Default::default(),
+        };
+        Ok(Self { state, cache: session.cache.clone() })
+    }
+
+    fn command(id: &str) -> Result<&'static CommandSpec> {
+        match id {
+            "file.exportPdf" | "file.exportEpub" | "file.exportFixedEpub" | "file.exportIdml"
+            | "file.exportHtml" | "file.exportPptx" | "file.exportXml" | "file.exportText" | "file.printBooklet" => {
+                find_command(id).ok_or_else(|| crate::EngineError::UnknownCommand(id.into()))
+            }
+            _ => Err(bad(id, "unsupported background export")),
+        }
+    }
+
+    /// Use the same encoders and path writers as synchronous exports.
+    pub fn write(self, id: &str, params: &Value) -> Result<Value> {
+        Self::command(id)?;
+        if str_param(params, "path").is_none() {
+            return Err(bad(id, "the output path is required"));
+        }
+        let mut session = Session::new();
+        session.docs.push(self.state);
+        session.active = Some(0);
+        session.cache = self.cache;
+        session.execute(id, params)
+    }
+}
+
 pub use paste_image::{IMAGE_EXTENSIONS, MAX_PASTED_PIXELS, PASTED_IMAGE_NAME, check_pasted_base64, check_pasted_size, pasted_pixels, pasted_png};
 pub use paste_svg::is_svg_markup;
 pub(crate) use place_text::autoflow as place_text_autoflow;

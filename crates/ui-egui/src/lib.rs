@@ -152,7 +152,12 @@ pub(crate) struct WaitingSave {
 }
 
 pub struct DesignApp {
+    layer_items: panels::layers::LayerItems,
     pending_pdf: Option<ImportedFile>,
+    #[cfg(not(target_arch = "wasm32"))]
+    inspecting_pdf: Option<app::placing_pdf::InspectingPdf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    prepared_pdf: Option<app::placing_pdf::NativePdf>,
     /// The files of the batch after `pending_pdf`, which wait for its Import Options.
     pending_pdf_rest: Vec<ImportedFile>,
     /// File and message dialogs: asked for during a frame, shown by the host at its end, answered
@@ -325,6 +330,10 @@ pub struct DesignApp {
     /// Document files being read on worker threads, in the order they were asked for.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) opening: Vec<app::opening::Opening>,
+    #[cfg(not(target_arch = "wasm32"))]
+    saving: Option<app::saving::Saving>,
+    #[cfg(not(target_arch = "wasm32"))]
+    exporting: Option<app::saving::Exporting>,
     /// The tool cursor bitmaps handed to the OS.
     pub cursors: cursors::Images,
     /// A panel's live preview (a slider being dragged), committed when it is let go.

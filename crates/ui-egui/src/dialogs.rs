@@ -4948,7 +4948,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
         // Restore the original before the ordinary command commits one undoable edit.
         app.session.cancel_interaction();
     }
-    if d.id != "pdfImport" || !d.b("async") {
+    if d.id != "pdfImport" || !(d.b("async") || d.b("inspected")) {
         app.cancel_pdf_import();
     }
     confirm_part1(app, d)
@@ -5327,7 +5327,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         "colorSettings" => {
             let r = app.run("color.settings", json!({"rgb": d.s("rgb"), "cmyk": d.s("cmyk"), "intent": d.s("intent"), "bpc": d.b("bpc")}))?;
             app.ui.color_settings = Some(lantern_design_color::cms::active_settings());
-            app.canvas.shown = None;
+            app.canvas.invalidate_texture();
             Ok(r)
         }
         "contactSheet" => {
@@ -5369,6 +5369,10 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                     }
                 },
             };
+            #[cfg(not(target_arch = "wasm32"))]
+            if d.b("inspected") {
+                return app.confirm_inspected_pdf(page, if crop.is_empty() { "crop".into() } else { crop });
+            }
             if d.b("async") {
                 return app.confirm_pdf_import(page, if crop.is_empty() { "crop".into() } else { crop }, d.b("append"));
             }
@@ -5540,7 +5544,7 @@ fn confirm_part4(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 app.ui.story_editor_size = size.clamp(8.0, 36.0) as f32;
             }
             // Highlight options change the screen view only.
-            app.canvas.shown = None;
+            app.canvas.invalidate_texture();
             let view = match d.s("displayQuality").as_str() {
                 "fast" => "view.fastDisplay",
                 "typical" => "view.typicalDisplay",

@@ -4,7 +4,7 @@ use super::{CanvasLayout, DRect, DVec2, DesignApp, Document, Point, Pos2, Rect, 
 /// Fit the current spread (or page) in the canvas.
 pub fn fit(app: &mut DesignApp, rect: Rect, what: &str) {
     let Some(st) = app.session.active() else { return };
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let cur = current_slot(app, &layout).unwrap_or(0);
     let Some(slot) = layout.slots.get(cur) else { return };
     let mut b = slot.bounds;
@@ -52,7 +52,7 @@ fn fit_bounds(app: &mut DesignApp, rect: Rect, b: DRect) {
 /// Before the canvas has a size, the next frame fits whatever spread is current.
 pub fn show_spread(app: &mut DesignApp, r: SpreadRef) {
     let Some(st) = app.session.active() else { return };
-    let Some(b) = CanvasLayout::new(&st.doc, st.editing_parents).slot(r).map(|s| s.bounds) else { return };
+    let Some(b) = super::canvas_layout(app, st).0.slot(r).map(|s| s.bounds) else { return };
     match app.canvas_rect {
         Some(rect) => fit_bounds(app, rect, b),
         None => {
@@ -67,30 +67,22 @@ pub fn show_spread(app: &mut DesignApp, r: SpreadRef) {
 pub fn current_slot(app: &DesignApp, layout: &CanvasLayout) -> Option<usize> {
     let v = app.view()?;
     let r = app.canvas_rect?;
-    let c = Point::new(v.origin.x + r.width() as f64 / 2.0 / v.zoom, v.origin.y + r.height() as f64 / 2.0 / v.zoom);
-    layout
-        .slots
-        .iter()
-        .enumerate()
-        .min_by(|a, b| {
-            let da = (a.1.bounds.center().y - c.y).abs();
-            let db = (b.1.bounds.center().y - c.y).abs();
-            da.total_cmp(&db)
-        })
-        .map(|(i, _)| i)
+    let y = v.origin.y + r.height() as f64 / 2.0 / v.zoom;
+    let ordered = app.canvas.layout.borrow().orders(layout);
+    super::layout_cache::nearest_slot(layout, ordered, y)
 }
 
 /// The spread under the view centre (a parent spread while parents are edited).
 pub fn current_spread(app: &DesignApp) -> Option<SpreadRef> {
     let st = app.session.active()?;
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     Some(layout.slots.get(current_slot(app, &layout)?)?.spread)
 }
 
 /// The spread nearest the view centre and the centre in that spread's coordinates.
 pub fn view_centre(app: &DesignApp) -> Option<(SpreadRef, Point)> {
     let st = app.session.active()?;
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let slot = layout.slots.get(current_slot(app, &layout)?)?;
     let v = app.view()?;
     let r = app.canvas_rect?;
@@ -104,14 +96,14 @@ pub fn drop_point(app: &DesignApp, screen: Option<Pos2>) -> Option<(SpreadRef, P
     let rect = app.canvas_rect?;
     let Some(pos) = screen.filter(|p| rect.contains(*p)) else { return view_centre(app) };
     let st = app.session.active()?;
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     layout.spread_at(Xf::new(rect, app.view()?).to_canvas(pos))
 }
 
 /// Absolute page index under the view centre.
 pub fn current_page(app: &DesignApp) -> Option<usize> {
     let st = app.session.active()?;
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let i = current_slot(app, &layout)?;
     let slot = layout.slots.get(i)?;
     let SpreadRef::Doc(si) = slot.spread else { return None };
@@ -125,7 +117,7 @@ pub fn current_page(app: &DesignApp) -> Option<usize> {
 /// The Page tool selection, or the page in view, without crossing canvas modes.
 pub fn page_target(app: &DesignApp) -> Option<(SpreadRef, usize)> {
     let st = app.session.active()?;
-    let selected = CanvasLayout::new(&st.doc, st.editing_parents).selected_page(&st.doc, &st.selection);
+    let selected = super::canvas_layout(app, st).0.selected_page(&st.doc, &st.selection);
     if st.editing_parents && st.selection.parent_page.is_some() {
         return selected;
     }
@@ -136,7 +128,7 @@ pub fn page_target(app: &DesignApp) -> Option<(SpreadRef, usize)> {
 /// commands that act "on the page I am working on" should go.
 pub fn current_spread_page(app: &DesignApp) -> Option<(SpreadRef, usize)> {
     let st = app.session.active()?;
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let i = current_slot(app, &layout)?;
     let slot = layout.slots.get(i)?;
     let v = app.view()?;
@@ -228,7 +220,7 @@ pub fn go_to_spread_rect(app: &mut DesignApp, spread: SpreadRef, r: DRect) {
 
 fn centre_spread_rect(app: &mut DesignApp, spread: SpreadRef, r: DRect) {
     let Some(st) = app.session.active() else { return };
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let Some(b) = layout.slot(spread).map(|s| s.xf.transform_rect_bbox(r)) else { return };
     let Some(rect) = app.canvas_rect else { return };
     if let Some(v) = app.view_mut() {
@@ -300,7 +292,7 @@ pub fn go_through_history(app: &mut DesignApp, step: isize) {
 /// Presentation: the spread in view, centred and as large as `rect` allows.
 pub(super) fn present_fit(app: &mut DesignApp, rect: Rect) {
     let Some(st) = app.session.active() else { return };
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let Some(b) = current_slot(app, &layout).and_then(|i| layout.slots.get(i)).map(|s| s.bounds) else { return };
     if b.width() <= 0.0 || b.height() <= 0.0 {
         return;
@@ -330,7 +322,7 @@ pub fn step_spread(app: &mut DesignApp, delta: isize) {
 /// The slot in view and the one `delta` spreads after (or before) it, stopping at the ends.
 fn spread_step(app: &DesignApp, delta: isize) -> Option<(usize, usize)> {
     let st = app.session.active()?;
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let cur = current_slot(app, &layout)?;
     Some((cur, cur.saturating_add_signed(delta).min(layout.slots.len().saturating_sub(1))))
 }
@@ -338,7 +330,7 @@ fn spread_step(app: &DesignApp, delta: isize) -> Option<(usize, usize)> {
 fn centre_spread(app: &mut DesignApp, delta: isize) {
     let Some((_, to)) = spread_step(app, delta) else { return };
     let Some(st) = app.session.active() else { return };
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let Some(b) = layout.slots.get(to).map(|s| s.bounds) else { return };
     let Some(rect) = app.canvas_rect else { return };
     if let Some(v) = app.view_mut() {

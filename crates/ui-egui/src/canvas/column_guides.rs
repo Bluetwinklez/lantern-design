@@ -33,7 +33,7 @@ pub(super) fn column_guide_at(app: &DesignApp, xf: &Xf, p: Pos2) -> Option<(Spre
     if st.doc.settings.column_guides_locked {
         return None;
     }
-    let layout = CanvasLayout::new(&st.doc, st.editing_parents);
+    let layout = super::canvas_layout(app, st).0;
     let (r, sp) = layout.spread_at(xf.to_canvas(p))?;
     let tol = 3.0 / xf.zoom.max(1e-9);
     let hit = st.doc.spread(r)?.pages.iter().enumerate().find_map(|(pi, pg)| {
@@ -60,7 +60,7 @@ pub(super) fn column_guide_at(app: &DesignApp, xf: &Xf, p: Pos2) -> Option<(Spre
 /// Whether spread `r`'s x axis runs across the screen (the spread view is not turned a quarter).
 pub(super) fn spread_x_across(app: &DesignApp, r: SpreadRef) -> bool {
     app.session.active().is_none_or(|st| {
-        let [a, b, ..] = CanvasLayout::new(&st.doc, st.editing_parents).xf(r).as_coeffs();
+        let [a, b, ..] = super::canvas_layout(app, st).0.xf(r).as_coeffs();
         a.abs() >= b.abs()
     })
 }
@@ -158,7 +158,7 @@ pub(super) fn column_guide_drag(app: &mut DesignApp, ui: &mut egui::Ui, resp: &e
             .session
             .active()
             .filter(|st| st.interaction.is_none())
-            .map(|st| (st.uid, CanvasLayout::new(&st.doc, st.editing_parents).to_spread(spread, xf.to_canvas(o)).x))
+            .map(|st| (st.uid, super::canvas_layout(app, st).0.to_spread(spread, xf.to_canvas(o)).x))
         && app.session.begin_interaction("Move Column Guide").is_ok()
     {
         drag = Some(ColumnDrag { doc, spread, page, gutter, grab: slot_x - left, last: None });
@@ -176,7 +176,7 @@ pub(super) fn column_guide_drag(app: &mut DesignApp, ui: &mut egui::Ui, resp: &e
         return true;
     }
     if let Some(p) = latest
-        && let Some(x) = app.session.active().map(|st| CanvasLayout::new(&st.doc, st.editing_parents).to_spread(g.spread, xf.to_canvas(p)).x)
+        && let Some(x) = app.session.active().map(|st| super::canvas_layout(app, st).0.to_spread(g.spread, xf.to_canvas(p)).x)
         && x.is_finite()
     {
         let want = snap_gutter(app, &g, x - g.grab, shift, xf.zoom);

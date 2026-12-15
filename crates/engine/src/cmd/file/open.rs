@@ -100,9 +100,8 @@ pub struct ReadDocument {
 enum ReadContent {
     /// A Lantern Design document (or one with an InDesign extension), its repair warnings, and the
     /// links found for the background check.
-    Native { doc: Box<Document>, warnings: Vec<String>, links: crate::cmd::native_links::Opened },
-    /// An IDML or InDesign file's bytes, imported when installed.
-    Interchange(Vec<u8>),
+    Native { state: Box<DocState>, warnings: Vec<String>, checks: usize, faces: usize },
+    Interchange(crate::cmd::interchange::PreparedInterchange),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -110,6 +109,15 @@ impl ReadDocument {
     /// The file the document was read from.
     pub fn path(&self) -> &str {
         &self.path
+    }
+
+    /// Inspect the prepared document's font use before handing it to the UI.
+    pub fn font_rows(&self) -> Vec<Value> {
+        let doc = match &self.content {
+            ReadContent::Native { state, .. } => &state.doc,
+            ReadContent::Interchange(prepared) => &prepared.state.doc,
+        };
+        crate::cmd::fonts::list(doc)
     }
 }
 
@@ -120,6 +128,9 @@ impl ReadDocument {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_document(path: &str, cancel: &std::sync::atomic::AtomicBool) -> Result<ReadDocument> {
     let cancelled = || cancel.load(std::sync::atomic::Ordering::Relaxed).then(|| EngineError::Other(format!("{path}: opening cancelled")));
+    if let Some(e) = cancelled() {
+        return Err(e);
+    }
     let bytes = crate::io::read_file(path).map_err(EngineError::Other)?;
     if let Some(e) = cancelled() {
         return Err(e);
@@ -131,12 +142,16 @@ pub fn read_document(path: &str, cancel: &std::sync::atomic::AtomicBool) -> Resu
         matches!(lantern_file_formats::detect("", &bytes), Some(lantern_file_formats::Format::LanternDesign | lantern_file_formats::Format::LanternDesignJson));
     let legacy = (format == Some(lantern_file_formats::Format::Indd) && !native).then(|| load_bytes(&bytes).ok()).flatten();
     if format == Some(lantern_file_formats::Format::Idml) || (!native && format == Some(lantern_file_formats::Format::Indd) && legacy.is_none()) {
-        return Ok(ReadDocument { path: path.to_string(), content: ReadContent::Interchange(bytes) });
+        let prepared = crate::cmd::interchange::prepare_idml_file(bytes, path)?;
+        if let Some(e) = cancelled() {
+            return Err(e);
+        }
+        return Ok(ReadDocument { path: path.to_string(), content: ReadContent::Interchange(prepared) });
     }
     if !native && legacy.is_none() {
         return Err(bad("file.open", format!("{path}: not a Lantern Design or IDML file")));
     }
-    let (mut d, warnings) = match legacy {
+    let (mut d, mut warnings) = match legacy {
         Some(loaded) => loaded,
         None => load_bytes(&bytes)?,
     };
@@ -148,7 +163,17 @@ pub fn read_document(path: &str, cancel: &std::sync::atomic::AtomicBool) -> Resu
     crate::cmd::interchange::resolve_packaged_links(&mut d, Some(file));
     crate::cmd::datamerge::resolve_sources_on_open(&mut d, Some(file));
     let links = crate::cmd::native_links::resolve(&mut d, Some(file), true);
-    Ok(ReadDocument { path: path.to_string(), content: ReadContent::Native { doc: Box::new(d), warnings, links } })
+    let (fonts, faces, font_warnings) = load_document_fonts(&mut d, path);
+    warnings.extend(font_warnings);
+    warnings.extend(crate::cmd::style::grep_style_warnings(&d));
+    if let Some(e) = cancelled() {
+        return Err(e);
+    }
+    let mut state = DocState::new(d, Some(path.to_string()));
+    state.fonts = fonts;
+    state.prepare_anchored_items();
+    let checks = crate::cmd::native_links::start(&mut state, links);
+    Ok(ReadDocument { path: path.to_string(), content: ReadContent::Native { state: Box::new(state), warnings, checks, faces } })
 }
 
 /// Open the document [`read_document`] read as the active document, with its fonts and the
@@ -158,16 +183,9 @@ pub fn read_document(path: &str, cancel: &std::sync::atomic::AtomicBool) -> Resu
 fn install_document(s: &mut Session, read: ReadDocument) -> Result<Value> {
     let ReadDocument { path, content } = read;
     let r = match content {
-        ReadContent::Interchange(bytes) => crate::cmd::interchange::open_idml_file(s, bytes, &path)?,
-        ReadContent::Native { doc, mut warnings, links } => {
-            let mut d = *doc;
-            let (fonts, faces, font_warnings) = load_document_fonts(&mut d, &path);
-            warnings.extend(font_warnings);
-            warnings.extend(crate::cmd::style::grep_style_warnings(&d));
-            let mut st = DocState::new(d, Some(path.clone()));
-            st.fonts = fonts;
-            let checks = crate::cmd::native_links::start(&mut st, links);
-            let i = s.add_document(st);
+        ReadContent::Interchange(prepared) => prepared.install(s, Some(&path)),
+        ReadContent::Native { state, warnings, checks, faces } => {
+            let i = s.add_prepared_document(*state);
             json!({"index": i, "documentFonts": faces, "warnings": warnings, "linkChecks": checks})
         }
     };

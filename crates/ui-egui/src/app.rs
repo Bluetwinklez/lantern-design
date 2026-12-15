@@ -22,6 +22,10 @@ mod input;
 mod keys;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod opening;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod placing_pdf;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod saving;
 mod quit;
 mod screenshot;
 mod view;
@@ -31,17 +35,20 @@ pub(crate) use files::browser_import_tests;
 pub use files::opens_as_document;
 
 impl DesignApp {
-    /// Start the background font scan, establish the monotonic timing origin, and initialize document, view, input, screenshot, dialog and control state.
+    /// Establish the monotonic timing origin and initialize document, view, input and dialog state.
     pub fn new(session: Session, services: Services) -> Self {
-        // The font menus and the first file opened need the installed fonts: catalog them now.
-        lantern_design_fonts::FontDb::global().scan_in_background();
         // The app owns the monotonic origin for recovery timing and frame pacing; `now_ms` itself
         // is process-global so screenshot deadlines stay comparable across hosts.
         let now = now_ms() / 1000.0;
         #[cfg(not(target_arch = "wasm32"))]
         let dialog_wake = std::sync::Arc::new(std::sync::OnceLock::new());
         DesignApp {
+            layer_items: Default::default(),
             pending_pdf: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            inspecting_pdf: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            prepared_pdf: None,
             pending_pdf_rest: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             file_dialogs: file_dialogs::new_dialogs(dialog_wake.clone()),
@@ -137,6 +144,10 @@ impl DesignApp {
             waiting_save: None,
             #[cfg(not(target_arch = "wasm32"))]
             opening: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            saving: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            exporting: None,
             cursors: cursors::Images::default(),
             live_preview: LivePreview::default(),
             updates_rt: updates_ui::Runtime::default(),
