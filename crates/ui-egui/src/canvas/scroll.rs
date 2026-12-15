@@ -250,7 +250,7 @@ mod scrollbar_tests {
         let rect = app.canvas_rect.unwrap();
         let st = app.session.active().unwrap();
         let xf = Xf::new(rect, app.view().unwrap());
-        let cb = xf.rect(super::canvas_layout(app, st).0.pasteboard);
+        let cb = xf.rect(crate::canvas::canvas_layout(app, st).0.pasteboard);
         let outer = Rect::from_min_max(rect.min, rect.max + vec2(SCROLLBAR, SCROLLBAR));
         scrollbar_rects(outer, rect, cb, vertical)
     }
