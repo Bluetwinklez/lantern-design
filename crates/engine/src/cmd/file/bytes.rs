@@ -81,25 +81,14 @@ fn preview_png(d: &Document, cache: &crate::Cache) -> Option<Vec<u8>> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn stream_to_path(d: &Document, path: &str, cache: &crate::Cache) -> Result<u64> {
     let png = preview_png(d, cache);
-    let mut bytes = 0;
     crate::io::write_file_with(path, |file| {
         #[cfg(test)]
         if FAIL_TO_BYTES.with(std::cell::Cell::get) {
             return Err(std::io::Error::other("could not write the document: injected failure"));
         }
-        lantern_design_format::write(file, d, png.as_deref())
-            .map_err(|e| std::io::Error::other(format!("could not write the document: {e}")))?;
-        bytes = file.metadata()?.len();
-        if bytes > crate::io::MAX_FILE_BYTES {
-            return Err(std::io::Error::other(format!(
-                "could not write the document: encoded file is longer than {} bytes",
-                crate::io::MAX_FILE_BYTES
-            )));
-        }
-        Ok(())
+        lantern_design_format::write(file, d, png.as_deref()).map_err(|e| std::io::Error::other(format!("could not write the document: {e}")))
     })
-    .map_err(EngineError::Other)?;
-    Ok(bytes)
+    .map_err(EngineError::Other)
 }
 
 /// The bytes a save to `path` writes: an IDML package (images embedded) for a `.idml` name, else

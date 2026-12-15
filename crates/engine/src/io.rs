@@ -176,16 +176,24 @@ pub fn write_file(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), String> {
     written.map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Stream a file into the same confined, atomic replacement used by byte writes.
+/// Stream into a checked atomic replacement and return its length. Reject a file longer than
+/// [`MAX_FILE_BYTES`] before replacing the destination, so [`read_file`] can open it again.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn write_file_with(
-    path: impl AsRef<Path>,
-    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> Result<(), String> {
+pub(crate) fn write_file_with(path: impl AsRef<Path>, fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> Result<u64, String> {
     let path = path.as_ref();
     touch(path);
     crate::file_access::check_write(path)?;
-    crate::atomic::write_atomic_with(path, fill).map_err(|e| format!("{}: {e}", path.display()))
+    let mut bytes = 0;
+    crate::atomic::write_atomic_with(path, |file| {
+        fill(file)?;
+        bytes = file.metadata()?.len();
+        if bytes > MAX_FILE_BYTES {
+            return Err(std::io::Error::other(format!("could not write the document: encoded file is longer than {MAX_FILE_BYTES} bytes")));
+        }
+        Ok(())
+    })
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(bytes)
 }
 
 /// Atomically replace the file at `path` with the contents of `staged`, a private temporary file

@@ -105,7 +105,9 @@ mod tests {
         let (rotated, _) = cache.get(&doc, false);
         assert!(!Arc::ptr_eq(&first, &rotated));
         assert_eq!(rotated.slots[0].rotation, 1);
-        Arc::make_mut(&mut doc).settings.pasteboard.0 += 1000.0;
+        // Horizontal padding is at least the spread width in CanvasLayout::new.
+        let widest_spread = rotated.slots.iter().map(|slot| slot.bounds.width()).fold(0.0, f64::max);
+        Arc::make_mut(&mut doc).settings.pasteboard.0 = widest_spread + 100.0;
         let (padded, _) = cache.get(&doc, false);
         assert_ne!(rotated.pasteboard, padded.pasteboard);
         assert!(!Arc::ptr_eq(&padded, &cache.get(&doc, true).0));
