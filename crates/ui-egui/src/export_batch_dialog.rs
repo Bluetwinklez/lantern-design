@@ -533,10 +533,17 @@ mod tests {
         let imported = job.versions.last().unwrap();
         assert_eq!(imported, &ExportVersion { name: "proof".into(), ..version });
 
+        // Keep only the imported version, so its Export button is the one on screen (the last of
+        // four rows can lie below the dialog's visible area, where a click doesn't reach it).
+        let mut only = job.clone();
+        only.versions = vec![imported.clone()];
+        h.state_mut().app.ui.dialog.as_mut().unwrap().fields.insert("job".into(), json!(only));
+        h.run_steps(3);
         h.state_mut().app.answer_dialogs(answer_with(Some(target.to_string_lossy().into_owned())));
-        h.get_all_by_label(EXPORT_SETTINGS).last().unwrap().click();
+        h.get_by_label(EXPORT_SETTINGS).click();
         h.run_steps(2);
         h.state_mut().app.settle_dialogs();
+        assert!(target.is_file(), "the export picker's answer wrote {}", target.display());
         let result = h.state_mut().app.run("file.readPdfSettings", json!({"path": target.to_string_lossy()})).unwrap();
         assert_eq!(result["version"]["bleed"], true);
         assert_eq!(result["version"]["spreads"], true);
