@@ -53,9 +53,18 @@
           <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Lantern Design" Description="Lantern Design page layout and publishing" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="LanternDesignIcon.ico" IconIndex="0" />
         </File>
 
-        <!-- .designcraft: Lantern Design's own format; Lantern Design is its default app. -->
+        <ProgId Id="LanternDesign.LDesign" Description="Lantern Design Document" Icon="LanternDesignExe" IconIndex="0">
+          <Extension Id="ldesign" ContentType="application/x-lantern-design">
+            <Verb Id="open" Command="Open" TargetFile="LanternDesignExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+
+        <!-- Preserve the ProgId used by existing file associations. -->
         <ProgId Id="LanternDesign.Document" Description="Lantern Design Document" Icon="LanternDesignExe" IconIndex="0">
           <Extension Id="designcraft" ContentType="application/x-designcraft">
+            <Verb Id="open" Command="Open" TargetFile="LanternDesignExe" Argument="&quot;%1&quot;" />
+          </Extension>
+          <Extension Id="dcdoc">
             <Verb Id="open" Command="Open" TargetFile="LanternDesignExe" Argument="&quot;%1&quot;" />
           </Extension>
         </ProgId>
@@ -67,7 +76,9 @@
         <!-- "Open with" app list and the Run dialog (Win+R "lantern-design"). -->
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-design.exe" Name="FriendlyAppName" Value="Lantern Design" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-design.exe\shell\open\command" Value="&quot;[#LanternDesignExe]&quot; &quot;%1&quot;" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-design.exe\SupportedTypes" Name=".ldesign" Value="" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-design.exe\SupportedTypes" Name=".designcraft" Value="" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-design.exe\SupportedTypes" Name=".dcdoc" Value="" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-design.exe\SupportedTypes" Name=".idml" Value="" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\lantern-design.exe" Value="[#LanternDesignExe]" Type="string" />
       <RegistryValue Root="HKMU" Key="Software\Lantern Design" Name="InstallDir" Value="[INSTALLFOLDER]" Type="string" />

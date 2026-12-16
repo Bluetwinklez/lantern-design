@@ -1,5 +1,5 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
-//! Load Styles: the paragraph and character styles of another document (`.designcraft` or IDML)
+//! Load Styles: the paragraph and character styles of another document (`.ldesign` or IDML)
 //! come into this one, with the styles, swatches and lists they name.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -20,7 +20,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Load Styles…",
             [],
             None,
-            "{path | base64, name?: the file's name (`.idml` reads IDML), paragraph?: [name], character?: [name], conflicts?: redefine|useExisting|autoRename} — paragraph and character styles of another document (.designcraft or .idml): all of a kind, or the named ones (`[]`: none). The styles, swatches and lists they name come along where this document has none. A style this document defines differently under the same name takes the loaded definition (redefine, the default), stays as it is (useExisting), or the loaded one gets a new name (autoRename) → {paragraph: {added, replaced, renamed: {name: new name}}, character: {…}, swatches: [name]}",
+            "{path | base64, name?: the file's name (`.idml` reads IDML), paragraph?: [name], character?: [name], conflicts?: redefine|useExisting|autoRename} — paragraph and character styles of another document (.ldesign or .idml): all of a kind, or the named ones (`[]`: none). The styles, swatches and lists they name come along where this document has none. A style this document defines differently under the same name takes the loaded definition (redefine, the default), stays as it is (useExisting), or the loaded one gets a new name (autoRename) → {paragraph: {added, replaced, renamed: {name: new name}}, character: {…}, swatches: [name]}",
             has_doc,
             load
         ),
@@ -86,7 +86,7 @@ fn source(p: &Value, id: &str) -> Result<Document> {
         (Some(path), None) => (crate::io::read_file(path).map_err(|e| bad(id, e))?, path.to_string()),
         _ => return Err(bad(id, "give `path` or `base64`")),
     };
-    if lantern_file_formats::detect(&name, &bytes) == Some(lantern_file_formats::Format::Idml) {
+    if super::detect_format(&name, &bytes) == Some(lantern_file_formats::Format::Idml) {
         lantern_design_idml::import_idml(&bytes).map_err(|e| bad(id, e.to_string()))
     } else {
         super::file::from_bytes(&bytes).map_err(|e| bad(id, e.to_string()))

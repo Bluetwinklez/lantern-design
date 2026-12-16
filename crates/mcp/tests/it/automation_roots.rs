@@ -22,7 +22,7 @@ const PNG: &[u8] = &[
     0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-/// A `.designcraft` file of `pages` pages with `text` in a frame on the first, made outside any roots.
+/// A `.ldesign` file of `pages` pages with `text` in a frame on the first, made outside any roots.
 fn lantern_design_file(path: &Path, pages: u32, text: &str) {
     let mut s = Session::new();
     s.execute("file.new", &json!({"pages": pages})).unwrap();
@@ -42,7 +42,7 @@ fn confined(tag: &str, read: bool, write: bool) -> (Server, PathBuf) {
     }
     for (dir, text) in [("in", "Inside text"), ("outside", SECRET), ("in2", "Sibling")] {
         let dir = base.join(dir);
-        lantern_design_file(&dir.join("doc.designcraft"), if dir.ends_with("in") { 1 } else { 3 }, text);
+        lantern_design_file(&dir.join("doc.ldesign"), if dir.ends_with("in") { 1 } else { 3 }, text);
         std::fs::write(dir.join("pic.png"), PNG).unwrap();
         std::fs::write(dir.join("data.csv"), format!("name,city\n{text},Oslo\n")).unwrap();
         std::fs::write(dir.join("swatches.ase"), b"not a swatch file").unwrap();
@@ -112,11 +112,11 @@ fn outside_names(base: &Path) -> Vec<String> {
 fn documents_open_only_from_inside_the_read_root() {
     let (mut server, base) = confined("open", true, true);
     let sep = std::path::MAIN_SEPARATOR;
-    ok(&mut server, "open_document", json!({"path": s(&base.join("in/doc.designcraft"))}));
+    ok(&mut server, "open_document", json!({"path": s(&base.join("in/doc.ldesign"))}));
     assert_eq!(pages(&mut server), 1, "the file inside the root is the open document");
 
-    let escape = format!("{}{sep}..{sep}outside{sep}doc.designcraft", s(&base.join("in")));
-    let paths = [s(&base.join("outside/doc.designcraft")), escape, s(&base.join("in2/doc.designcraft")), s(&base.join("out/new.designcraft"))];
+    let escape = format!("{}{sep}..{sep}outside{sep}doc.ldesign", s(&base.join("in")));
+    let paths = [s(&base.join("outside/doc.ldesign")), escape, s(&base.join("in2/doc.ldesign")), s(&base.join("out/new.ldesign"))];
     for path in paths {
         let (error, text) = call(&mut server, "open_document", json!({"path": path}));
         assert!(error && text.contains("outside the read root"), "{path}: {text}");
@@ -167,7 +167,7 @@ fn every_command_that_reads_a_path_is_refused_outside_the_read_root() {
     let (error, text) = call(&mut server, "place_image", json!({"path": outside("pic.png")}));
     assert!(error && text.contains("outside the read root") && !text.contains(SECRET), "{text}");
     // The control-channel method behind `open_document`.
-    let (error, text) = call(&mut server, "execute", json!({"command": "app.open", "params": {"path": outside("doc.designcraft")}}));
+    let (error, text) = call(&mut server, "execute", json!({"command": "app.open", "params": {"path": outside("doc.ldesign")}}));
     assert!(error && !text.contains(SECRET), "app.open: {text}");
     assert_eq!(ok(&mut server, "inspect_document", json!({})), before, "the refused reads changed nothing");
     assert_eq!(run_ok(&mut server, "data.source.select", json!({"path": inside("data.csv")}))["records"], 1);
@@ -194,10 +194,10 @@ fn files_named_inside_a_document_are_read_through_the_roots_too() {
     std::fs::write(base.join("outside/linked.png"), PNG).unwrap();
     s.execute("file.place", &json!({"path": self::s(&base.join("outside/linked.png")), "x": 36, "y": 36, "width": 72})).unwrap();
     s.execute("data.source.select", &json!({"path": self::s(&base.join("outside/data.csv"))})).unwrap();
-    s.execute("file.save", &json!({"path": self::s(&base.join("in/linked.designcraft"))})).unwrap();
+    s.execute("file.save", &json!({"path": self::s(&base.join("in/linked.ldesign"))})).unwrap();
     assert_eq!(s.execute("links.list", &json!({})).unwrap()[0]["status"], "ok");
 
-    ok(&mut server, "open_document", json!({"path": self::s(&base.join("in/linked.designcraft"))}));
+    ok(&mut server, "open_document", json!({"path": self::s(&base.join("in/linked.ldesign"))}));
     let links = run_ok(&mut server, "links.list", json!({}));
     assert_eq!(links[0]["status"], "missing", "a link outside the read root reads as a file that isn't there: {links}");
     refused(&mut server, "data.source.update", json!({}), "outside the read root");
@@ -239,8 +239,8 @@ fn every_writing_command_is_refused_outside_the_write_root() {
         ("file.recovery.save", "dir"),
     ];
     // A book with a chapter to export, so `book.exportPdf` gets as far as its path.
-    run_ok(&mut server, "book.new", json!({"path": inside("first.dcbook")}));
-    run_ok(&mut server, "book.add", json!({"path": s(&base.join("in/doc.designcraft"))}));
+    run_ok(&mut server, "book.new", json!({"path": inside("first.ldesignbook")}));
+    run_ok(&mut server, "book.add", json!({"path": s(&base.join("in/doc.ldesign"))}));
     for (command, key) in &writes {
         let target = if *key == "dir" { outside("folder") } else { outside(&format!("out-{command}")) };
         refused(&mut server, command, json!({*key: target}), "outside the write root");
@@ -257,15 +257,15 @@ fn every_writing_command_is_refused_outside_the_write_root() {
     // A sibling folder with the same prefix, `..` out of the root, and the read root.
     let sep = std::path::MAIN_SEPARATOR;
     for path in [
-        s(&base.join("out2/x.designcraft")),
-        format!("{}{sep}..{sep}outside{sep}x.designcraft", s(&base.join("out"))),
-        s(&base.join("in/x.designcraft")),
+        s(&base.join("out2/x.ldesign")),
+        format!("{}{sep}..{sep}outside{sep}x.ldesign", s(&base.join("out"))),
+        s(&base.join("in/x.ldesign")),
     ] {
         let (error, text) = call(&mut server, "save_document", json!({"path": path}));
         assert!(error && text.contains("outside the write root"), "{path}: {text}");
     }
     assert_eq!(outside_names(&base), fixtures, "nothing was written outside beside the files made at the start");
-    assert!(!base.join("out2").exists() && !base.join("in/x.designcraft").exists());
+    assert!(!base.join("out2").exists() && !base.join("in/x.ldesign").exists());
 
     // Inside the write root every one of them works, and the files appear.
     for (command, key) in &writes {
@@ -277,7 +277,7 @@ fn every_writing_command_is_refused_outside_the_write_root() {
         assert!(base.join("out").join(format!("{tool}.png")).exists(), "{tool}");
     }
     for file in
-        ["out-file.save.designcraft", "out-file.exportPdf", "out-file.exportIdml", "out-book.exportPdf", "out-swatch.save", "out-snippet.export"]
+        ["out-file.save.ldesign", "out-file.exportPdf", "out-file.exportIdml", "out-book.exportPdf", "out-swatch.save", "out-snippet.export.ldesign"]
     {
         assert!(base.join("out").join(file).exists(), "{file}");
     }
@@ -288,7 +288,7 @@ fn every_writing_command_is_refused_outside_the_write_root() {
 #[test]
 fn one_root_grants_only_its_own_access() {
     let (mut read_only, base) = confined("read-only", true, false);
-    ok(&mut read_only, "open_document", json!({"path": s(&base.join("in/doc.designcraft"))}));
+    ok(&mut read_only, "open_document", json!({"path": s(&base.join("in/doc.ldesign"))}));
     run_ok(&mut read_only, "select.firstAbove", json!({}));
     for (command, key) in [("file.save", "path"), ("file.exportPdf", "path"), ("file.package", "dir"), ("file.exportText", "path")] {
         refused(&mut read_only, command, json!({key: s(&base.join("out/x"))}), "write authority is absent");
@@ -307,12 +307,12 @@ fn one_root_grants_only_its_own_access() {
     for (command, key) in
         [("file.open", "path"), ("file.place", "path"), ("swatch.load", "path"), ("data.source.select", "path"), ("file.recovery.list", "dir")]
     {
-        refused(&mut write_only, command, json!({key: s(&base.join("in/doc.designcraft"))}), "read authority is absent");
+        refused(&mut write_only, command, json!({key: s(&base.join("in/doc.ldesign"))}), "read authority is absent");
     }
     let (error, text) = call(&mut write_only, "place_image", json!({"path": s(&base.join("in/pic.png"))}));
     assert!(error && text.contains("read authority is absent"), "{text}");
-    ok(&mut write_only, "save_document", json!({"path": s(&base.join("out/x.designcraft"))}));
-    assert!(base.join("out/x.designcraft").exists());
+    ok(&mut write_only, "save_document", json!({"path": s(&base.join("out/x.ldesign"))}));
+    assert!(base.join("out/x.ldesign").exists());
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -320,16 +320,16 @@ fn one_root_grants_only_its_own_access() {
 #[test]
 fn links_out_of_a_root_are_refused() {
     let (mut server, base) = confined("links", true, true);
-    std::os::unix::fs::symlink(base.join("outside/doc.designcraft"), base.join("in/leak.designcraft")).unwrap();
+    std::os::unix::fs::symlink(base.join("outside/doc.ldesign"), base.join("in/leak.ldesign")).unwrap();
     std::os::unix::fs::symlink(base.join("outside/data.csv"), base.join("in/leak.csv")).unwrap();
     std::os::unix::fs::symlink(base.join("outside"), base.join("out/away")).unwrap();
-    std::os::unix::fs::symlink(base.join("outside/gone.designcraft"), base.join("out/dangling.designcraft")).unwrap();
-    refused(&mut server, "file.open", json!({"path": s(&base.join("in/leak.designcraft"))}), "outside the read root");
+    std::os::unix::fs::symlink(base.join("outside/gone.ldesign"), base.join("out/dangling.ldesign")).unwrap();
+    refused(&mut server, "file.open", json!({"path": s(&base.join("in/leak.ldesign"))}), "outside the read root");
     refused(&mut server, "data.source.select", json!({"path": s(&base.join("in/leak.csv"))}), "outside the read root");
-    refused(&mut server, "file.saveAs", json!({"path": s(&base.join("out/away/x.designcraft"))}), "outside the write root");
+    refused(&mut server, "file.saveAs", json!({"path": s(&base.join("out/away/x.ldesign"))}), "outside the write root");
     refused(&mut server, "file.exportPdf", json!({"path": s(&base.join("out/away/x.pdf"))}), "outside the write root");
-    refused(&mut server, "file.saveAs", json!({"path": s(&base.join("out/dangling.designcraft"))}), "a link that leads nowhere");
-    assert!(!base.join("outside/x.designcraft").exists() && !base.join("outside/x.pdf").exists() && !base.join("outside/gone.designcraft").exists());
+    refused(&mut server, "file.saveAs", json!({"path": s(&base.join("out/dangling.ldesign"))}), "a link that leads nowhere");
+    assert!(!base.join("outside/x.ldesign").exists() && !base.join("outside/x.pdf").exists() && !base.join("outside/gone.ldesign").exists());
     assert_eq!(pages(&mut server), 1, "nothing from the file the link led to reached the session");
     let _ = std::fs::remove_dir_all(base);
 }
@@ -339,12 +339,12 @@ fn without_roots_nothing_is_confined() {
     let base = std::env::temp_dir().join(format!("dc-mcp-roots-none-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
-    lantern_design_file(&base.join("a.designcraft"), 3, "Anywhere");
+    lantern_design_file(&base.join("a.ldesign"), 3, "Anywhere");
     let mut server = Server::new(Box::new(Headless::with_document().with_automation_roots(AutomationRoots::new(&[], &[]).unwrap())));
-    ok(&mut server, "open_document", json!({"path": s(&base.join("a.designcraft"))}));
+    ok(&mut server, "open_document", json!({"path": s(&base.join("a.ldesign"))}));
     assert_eq!(pages(&mut server), 3);
-    ok(&mut server, "save_document", json!({"path": s(&base.join("b.designcraft"))}));
+    ok(&mut server, "save_document", json!({"path": s(&base.join("b.ldesign"))}));
     ok(&mut server, "export_png", json!({"path": s(&base.join("b.png"))}));
-    assert!(base.join("b.designcraft").exists() && base.join("b.png").exists());
+    assert!(base.join("b.ldesign").exists() && base.join("b.png").exists());
     let _ = std::fs::remove_dir_all(base);
 }

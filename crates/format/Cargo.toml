@@ -10,9 +10,11 @@ description = "Lantern Design native file format: zip with document.json and emb
 workspace = true
 
 [dependencies]
+lantern-document-bundle = { workspace = true }
 lantern-lantern-design-format = { workspace = true }
 lantern-design-doc = { workspace = true }
 
-[dev-dependencies]
 serde_json = { workspace = true }
+
+[dev-dependencies]
 zip = { workspace = true }

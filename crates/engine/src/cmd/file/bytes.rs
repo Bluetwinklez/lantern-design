@@ -2,8 +2,9 @@
 #[cfg(test)]
 use super::FAIL_TO_BYTES;
 use super::{Document, EngineError, Result};
+use lantern_file_formats::Format;
 
-/// The document as `.designcraft` bytes, or an error when it can't be written; never an empty file.
+/// The document as `.ldesign` bytes, or an error when it can't be written; never an empty file.
 pub fn to_bytes(d: &Document) -> Result<Vec<u8>> {
     save_bytes(d, None)
 }
@@ -17,23 +18,44 @@ fn save_bytes(d: &Document, preview: Option<&[u8]>) -> Result<Vec<u8>> {
     lantern_design_format::save_with_preview(d, preview).map_err(|e| EngineError::Other(format!("could not write the document: {e}")))
 }
 
-/// `path` ending in `.designcraft`: the extension is added when it is missing or another one, so
-/// the file opens from the file manager. A path without a file name is left for the write to fail.
-pub fn with_document_extension(path: &str) -> String {
-    let p = std::path::Path::new(path);
-    let ext = p.extension().and_then(std::ffi::OsStr::to_str);
-    if p.file_name().is_none() || ext.is_some_and(|e| lantern_file_formats::from_extension(e) == Some(lantern_file_formats::Format::LanternDesign)) {
-        return path.to_string();
-    }
-    format!("{path}.{}", lantern_design_format::EXTENSION)
+/// Whether an extension is a native document extension, including the legacy aliases.
+pub fn is_native_extension(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case(lantern_design_format::EXTENSION) || lantern_file_formats::from_extension(ext) == Some(Format::LanternDesign)
 }
 
-/// `name` without a trailing `.designcraft` (any case): the title of a document opened from bytes
-/// under its file name. Save, Save As and the File Name variable add the extension back, so a title
-/// that kept it would name the file `Brochure.lantern-design.designcraft`. A bare `.designcraft` stays.
-pub(super) fn without_native_extension(name: &str) -> &str {
+/// Detect formats using the app's current native markers as well as the shared format table.
+pub fn detect_format(name: &str, bytes: &[u8]) -> Option<Format> {
+    if lantern_design_format::starts_lantern_design(bytes) {
+        return Some(Format::LanternDesign);
+    }
+    lantern_file_formats::detect(name, bytes).or_else(|| {
+        let ext = std::path::Path::new(name).extension()?.to_str()?;
+        is_native_extension(ext).then_some(Format::LanternDesign)
+    })
+}
+
+/// The native save path, replacing a legacy extension or appending the current one.
+pub fn with_document_extension(path: &str) -> String {
+    with_native_extension(path, lantern_design_format::EXTENSION, is_native_extension)
+}
+
+/// Add a native suffix, replacing a legacy suffix recognized by the caller.
+pub fn with_native_extension(path: &str, extension: &str, matches_extension: impl FnOnce(&str) -> bool) -> String {
+    let p = std::path::Path::new(path);
+    let ext = p.extension().and_then(std::ffi::OsStr::to_str);
+    if p.file_name().is_none() || ext.is_some_and(|e| e.eq_ignore_ascii_case(extension)) {
+        return path.to_string();
+    }
+    if ext.is_some_and(matches_extension) {
+        return p.with_extension(extension).to_string_lossy().into_owned();
+    }
+    format!("{path}.{extension}")
+}
+
+/// Strip a native suffix, of any case, from the title of a document opened from bytes.
+pub fn without_native_extension(name: &str) -> &str {
     match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() && lantern_file_formats::from_extension(ext) == Some(lantern_file_formats::Format::LanternDesign) => stem,
+        Some((stem, ext)) if !stem.is_empty() && is_native_extension(ext) => stem,
         _ => name,
     }
 }
@@ -43,7 +65,7 @@ pub(super) fn without_native_extension(name: &str) -> &str {
 /// `mimetype` entry, as both formats write them.
 pub fn is_document(bytes: &[u8]) -> bool {
     matches!(
-        lantern_file_formats::detect("", bytes),
+        detect_format("", bytes),
         Some(lantern_file_formats::Format::LanternDesign | lantern_file_formats::Format::LanternDesignJson | lantern_file_formats::Format::Idml)
     )
 }
@@ -114,8 +136,7 @@ pub fn bytes_for_path(d: &Document, path: &str, cache: &crate::Cache, allow_loss
 }
 
 /// The path a save writes to: a `.idml` name as given (written as IDML, see [`bytes_for_path`]),
-/// any other with the `.designcraft` extension added when it lacks it
-/// ([`with_document_extension`]).
+/// any other name normalized to `.ldesign` by [`with_document_extension`].
 pub fn with_save_extension(path: &str) -> String {
     match crate::SaveFormat::of_path(path) {
         crate::SaveFormat::Idml => path.to_string(),
@@ -127,7 +148,7 @@ pub fn from_bytes(b: &[u8]) -> Result<Document> {
     load_bytes(b).map(|(d, _)| d)
 }
 
-/// Read `.designcraft` bytes and repair what a hand-edited file can get wrong without failing the
+/// Read `.ldesign` bytes and repair what a hand-edited file can get wrong without failing the
 /// open, with a warning for each repair.
 pub(super) fn load_bytes(b: &[u8]) -> Result<(Document, Vec<String>)> {
     let mut d = lantern_design_format::load(b).map_err(|e| EngineError::Other(e.to_string()))?;
@@ -169,11 +190,62 @@ mod extension_tests {
 
     #[test]
     fn the_document_extension_is_added_when_missing_or_different() {
-        assert_eq!(with_document_extension("/a/Brochure"), "/a/Brochure.designcraft");
-        assert_eq!(with_document_extension("/a/Brochure.idml"), "/a/Brochure.idml.designcraft");
-        assert_eq!(with_document_extension("/a/v1.2 Brochure"), "/a/v1.2 Brochure.designcraft");
-        assert_eq!(with_document_extension("/a/Brochure.DesignCraft"), "/a/Brochure.DesignCraft");
+        assert_eq!(with_document_extension("/a/Brochure"), "/a/Brochure.ldesign");
+        assert_eq!(with_document_extension("/a/Brochure.idml"), "/a/Brochure.idml.ldesign");
+        assert_eq!(with_document_extension("/a/v1.2 Brochure"), "/a/v1.2 Brochure.ldesign");
+        assert_eq!(with_document_extension("/a/Brochure.DesignCraft"), "/a/Brochure.ldesign");
+        assert_eq!(with_document_extension("/a/Brochure.dcdoc"), "/a/Brochure.ldesign");
+        assert_eq!(with_document_extension("/a/Brochure.LDESIGN"), "/a/Brochure.LDESIGN");
         assert_eq!(with_document_extension("/a/.."), "/a/..");
+    }
+
+    #[test]
+    fn legacy_document_opens_and_saves_with_lantern_markers() {
+        use std::io::{Cursor, Read, Write};
+
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("Brochure.designcraft");
+        let lantern = dir.path().join("Brochure.ldesign");
+        let mut session = Session::new();
+        session.execute("file.new", &json!({"pages": 3})).unwrap();
+
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("mimetype", stored).unwrap();
+        zip.write_all(b"application/vnd.designcraft+zip").unwrap();
+        zip.start_file("meta.json", stored).unwrap();
+        zip.write_all(br#"{"format":"designcraft","version":2}"#).unwrap();
+        zip.start_file("document.json", stored).unwrap();
+        serde_json::to_writer(&mut zip, session.doc().unwrap().doc.as_ref()).unwrap();
+        let legacy_bytes = zip.finish().unwrap().into_inner();
+        std::fs::write(&legacy, &legacy_bytes).unwrap();
+        assert!(is_document(&legacy_bytes[..128]));
+
+        let mut session = Session::new();
+        session.execute("file.open", &json!({"path": legacy})).unwrap();
+        assert_eq!(session.doc().unwrap().doc.page_count(), 3);
+
+        let saved_as = session.execute("file.saveAs", &json!({"path": legacy})).unwrap();
+        assert_eq!(saved_as["path"], json!(lantern));
+        assert_eq!(std::fs::read(&legacy).unwrap(), legacy_bytes);
+        let bytes = std::fs::read(&lantern).unwrap();
+        assert!(is_document(&bytes[..128]));
+        let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let mut mime = String::new();
+        zip.by_index(0).unwrap().read_to_string(&mut mime).unwrap();
+        assert_eq!(mime, "application/x-lantern-design");
+        let meta: serde_json::Value = serde_json::from_reader(zip.by_name("meta.json").unwrap()).unwrap();
+        assert_eq!(meta["format"], "lantern-design");
+
+        let mut reopened = Session::new();
+        reopened.execute("file.open", &json!({"path": lantern})).unwrap();
+        assert_eq!(reopened.doc().unwrap().doc.page_count(), 3);
+
+        // Plain Save on the original targets that file, even when its new-style sibling exists.
+        reopened.execute("file.open", &json!({"path": legacy})).unwrap();
+        assert_eq!(reopened.execute("file.save", &json!({})).unwrap()["path"], json!(legacy));
+        assert!(lantern_design_format::starts_lantern_design(&std::fs::read(&legacy).unwrap()));
+        assert_eq!(std::fs::read(&lantern).unwrap(), bytes);
     }
 
     #[test]
@@ -185,13 +257,13 @@ mod extension_tests {
         s.execute("file.new", &json!({})).unwrap();
 
         let bare = dir.join("Brochure");
-        let written = dir.join("Brochure.designcraft");
+        let written = dir.join("Brochure.ldesign");
         let r = s.execute("file.saveAs", &json!({"path": bare.to_string_lossy()})).unwrap();
         assert_eq!(r["path"], json!(written.to_string_lossy()), "{r}");
         assert!(written.is_file() && !bare.exists());
         assert_eq!(s.doc().unwrap().path.as_deref(), written.to_str());
         let r = s.execute("file.saveACopy", &json!({"path": dir.join("Copy").to_string_lossy()})).unwrap();
-        assert_eq!(r["path"], json!(dir.join("Copy.designcraft").to_string_lossy()), "{r}");
+        assert_eq!(r["path"], json!(dir.join("Copy.ldesign").to_string_lossy()), "{r}");
 
         // A native file without the extension opens, and Save writes back to that same file.
         std::fs::rename(&written, &bare).unwrap();

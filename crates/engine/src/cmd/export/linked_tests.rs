@@ -108,7 +108,7 @@ fn a_package_copies_a_linked_file_from_disk_and_links_to_the_copy() {
         .unwrap()
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .find(|p| p.extension().is_some_and(|e| e == "designcraft"))
+        .find(|p| p.extension().is_some_and(|e| e == "ldesign"))
         .unwrap();
     std::fs::remove_file(&file).unwrap();
     let mut t = Session::new();
@@ -125,7 +125,7 @@ fn opening_a_document_with_a_linked_alpha_wrap_image_reads_no_original() {
     let (mut s, _) = linked_session(&file, &png(64, 64, true));
     let image = s.doc().unwrap().doc.spreads[0].items[0].id.0;
     s.execute("object.textWrap", &json!({"ids": [image], "mode": "contour", "contour": "alphaChannel"})).unwrap();
-    let path = dir.0.join("doc.designcraft");
+    let path = dir.0.join("doc.ldesign");
     s.execute("file.save", &json!({"path": path.to_string_lossy()})).unwrap();
     let mut t = Session::new();
     t.execute("file.open", &json!({"path": path.to_string_lossy()})).unwrap();

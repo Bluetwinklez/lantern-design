@@ -8,16 +8,15 @@ use super::{DesignApp, ScreenMode, Value, json};
 use crate::app::file_dialogs::{Bound, with_path};
 
 /// A path the save dialog returned, with `ext` (the Save documents as format) added unless the name
-/// already ends in `.idml` or `.designcraft`: "Brochure" and "Issue 3.1" save as "Brochure.idml"
-/// and "Issue 3.1.idml". A name with one of those is kept as typed; its extension decides the
-/// format (see `file.save`).
+/// already ends in `.idml` or `.ldesign`: "Brochure" and "Issue 3.1" save as "Brochure.idml"
+/// and "Issue 3.1.idml". A typed native suffix selects the native format and is normalized.
 pub(crate) fn with_save_extension(path: &str, ext: &str) -> String {
-    // Only the two save extensions count as typed: "Issue 3.1" is a name with a dot in it.
-    let typed = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("idml") || e.eq_ignore_ascii_case(lantern_design_engine::SaveFormat::LanternDesign.extension()));
-    if typed { path.to_string() } else { format!("{path}.{ext}") }
+    let typed = std::path::Path::new(path).extension().and_then(|e| e.to_str());
+    match typed {
+        Some(e) if e.eq_ignore_ascii_case("idml") => path.to_string(),
+        Some(e) if lantern_design_engine::cmd::is_native_extension(e) => lantern_design_engine::cmd::with_document_extension(path),
+        _ => format!("{path}.{ext}"),
+    }
 }
 
 /// Type › Tabs: float the Tabs panel (placed above the selected text frame) or close it.

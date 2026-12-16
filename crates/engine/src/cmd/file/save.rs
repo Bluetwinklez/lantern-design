@@ -51,6 +51,7 @@ impl SaveRequest {
         } else {
             let path = str_param(p, "path")
                 .map(with_save_extension)
+                // An in-place Save keeps the opened path, including legacy names.
                 .or_else(|| st.path.clone())
                 .ok_or_else(|| bad("file.save", "missing `path` (document has never been saved)"))?;
             (path, false)
@@ -178,7 +179,7 @@ mod snapshot_tests {
     #[test]
     fn stale_save_writes_the_snapshot_without_marking_new_edits_saved() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("snapshot.designcraft");
+        let path = dir.path().join("snapshot.ldesign");
         let params = json!({"path": path.to_str().unwrap()});
         let mut session = Session::new();
         session.execute("file.new", &json!({})).unwrap();
@@ -241,7 +242,7 @@ pub(super) fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let bytes = crate::io::read_file(&path).map_err(EngineError::Other)?;
-        let mut d = if lantern_file_formats::detect(&path, &bytes) == Some(lantern_file_formats::Format::Idml) {
+        let mut d = if super::bytes::detect_format(&path, &bytes) == Some(lantern_file_formats::Format::Idml) {
             crate::cmd::interchange::import_idml_confined(&bytes, Some(std::path::Path::new(&path))).map_err(|e| EngineError::Other(e.to_string()))?
         } else {
             from_bytes(&bytes)?
@@ -282,7 +283,7 @@ mod save_tests {
         let dir = std::env::temp_dir().join(format!("dc-save-atomic-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("doc.designcraft");
+        let path = dir.join("doc.ldesign");
         std::fs::write(&path, vec![b'x'; 1 << 20]).unwrap();
         let mut s = Session::new();
         s.execute("file.new", &json!({})).unwrap();
@@ -292,9 +293,9 @@ mod save_tests {
         let saved = super::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert!(saved.stories.values().any(|st| st.text == "Saved whole"));
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
-        assert_eq!(names, ["doc.designcraft"], "no temporary file is left");
+        assert_eq!(names, ["doc.ldesign"], "no temporary file is left");
         // A folder that doesn't exist: an error naming the path.
-        let missing = dir.join("missing").join("doc.designcraft");
+        let missing = dir.join("missing").join("doc.ldesign");
         let e = s.execute("file.save", &json!({"path": missing.to_string_lossy()})).unwrap_err();
         assert!(e.to_string().contains("missing"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -307,7 +308,7 @@ mod save_tests {
         let dir = std::env::temp_dir().join(format!("dc-save-fails-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("doc.designcraft");
+        let path = dir.join("doc.ldesign");
         let recovery = dir.join("recovery");
         let mut s = Session::new();
         s.execute("file.new", &json!({})).unwrap();
@@ -320,8 +321,8 @@ mod save_tests {
 
         FAIL_TO_BYTES.with(|f| f.set(true));
         let save = s.execute("file.save", &json!({}));
-        let copy = s.execute("file.saveACopy", &json!({"path": dir.join("copy.designcraft").to_string_lossy()}));
-        let save_as = s.execute("file.saveAs", &json!({"path": dir.join("other.designcraft").to_string_lossy()}));
+        let copy = s.execute("file.saveACopy", &json!({"path": dir.join("copy.ldesign").to_string_lossy()}));
+        let save_as = s.execute("file.saveAs", &json!({"path": dir.join("other.ldesign").to_string_lossy()}));
         let serialized = s.execute("file.serialize", &json!({}));
         FAIL_TO_BYTES.with(|f| f.set(false));
 
@@ -329,9 +330,9 @@ mod save_tests {
         assert!(e.to_string().contains("could not write the document"), "{e}");
         assert!(copy.is_err() && serialized.is_err(), "no empty copy and no empty download");
         assert_eq!(std::fs::read(&path).unwrap(), before, "the saved file is untouched");
-        assert!(!dir.join("copy.designcraft").exists());
-        assert!(save_as.is_err() && !dir.join("other.designcraft").exists());
-        assert!(!s.prefs.recent_files.iter().any(|p| p.ends_with("other.designcraft")), "a failed Save As isn't a recent file");
+        assert!(!dir.join("copy.ldesign").exists());
+        assert!(save_as.is_err() && !dir.join("other.ldesign").exists());
+        assert!(!s.prefs.recent_files.iter().any(|p| p.ends_with("other.ldesign")), "a failed Save As isn't a recent file");
         assert!(s.doc().unwrap().is_dirty(), "the document still has unsaved changes");
         assert!(checkpoint.exists(), "the recovery checkpoint stays");
         let _ = std::fs::remove_dir_all(&dir);
@@ -351,7 +352,7 @@ mod save_tests {
         let dir = std::env::temp_dir().join(format!("dc-save-non-finite-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("doc.designcraft");
+        let path = dir.join("doc.ldesign");
         s.execute("file.save", &json!({"path": path.to_string_lossy()})).unwrap();
         let before = std::fs::read(&path).unwrap();
         let id = lantern_design_doc::ItemId(s.execute("frame.create", &json!({"rect": [36, 36, 300, 200]})).unwrap()["id"].as_u64().unwrap());

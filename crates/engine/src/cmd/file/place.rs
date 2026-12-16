@@ -85,8 +85,11 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("file.place", "the frame is locked"));
     }
     // A page of another layout (IDML or Lantern Design): its objects, as one group.
-    let format = lantern_file_formats::detect(&name, &bytes);
-    if matches!(format, Some(lantern_file_formats::Format::Idml | lantern_file_formats::Format::LanternDesign)) {
+    let format = super::bytes::detect_format(&name, &bytes);
+    if matches!(
+        format,
+        Some(lantern_file_formats::Format::Idml | lantern_file_formats::Format::LanternDesign | lantern_file_formats::Format::LanternDesignJson)
+    ) {
         return place_layout_page(s, p, &bytes, format);
     }
     // Keep the EPS source for link comparison; rendering uses its preview at the bounding box size.
@@ -1103,7 +1106,7 @@ pub(super) mod image_place_tests {
             assert!((size.0 - ew).abs() < 1e-6 && (size.1 - eh).abs() < 1e-6, "{ppm:?}: {size:?}");
 
             let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("placed.designcraft");
+            let path = dir.path().join("placed.ldesign");
             session.execute("file.save", &json!({"path": path.to_string_lossy()})).unwrap();
             let mut reopened = Session::new();
             reopened.execute("file.open", &json!({"path": path.to_string_lossy()})).unwrap();

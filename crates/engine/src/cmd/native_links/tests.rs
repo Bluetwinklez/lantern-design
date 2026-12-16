@@ -58,7 +58,7 @@ fn link_to(s: &mut Session, id: AssetId, file: &Path, linked: bool) {
     }
 }
 
-/// A saved document at `dir/doc.designcraft` linking to `dir/links/art.png` → its asset.
+/// A saved document at `dir/doc.ldesign` linking to `dir/links/art.png` → its asset.
 fn saved_linked(dir: &Dir) -> (PathBuf, AssetId) {
     let image = dir.link("art.png");
     std::fs::write(&image, png(30)).unwrap();
@@ -67,7 +67,7 @@ fn saved_linked(dir: &Dir) -> (PathBuf, AssetId) {
     s.execute("file.new", &json!({})).unwrap();
     let id = place(&mut s, &png(30));
     link_to(&mut s, id, &image, true);
-    let doc = dir.0.join("doc.designcraft");
+    let doc = dir.0.join("doc.ldesign");
     s.execute("file.save", &json!({"path": doc.to_string_lossy()})).unwrap();
     (doc, id)
 }
@@ -135,7 +135,7 @@ fn a_moved_folder_finds_its_files_by_relative_path() {
     let moved = Dir(dir.0.with_file_name(format!("{}-moved", dir.0.file_name().unwrap().to_string_lossy())));
     let _ = std::fs::remove_dir_all(&moved.0);
     std::fs::rename(&dir.0, &moved.0).unwrap();
-    let s = open(&moved.0.join("doc.designcraft"));
+    let s = open(&moved.0.join("doc.ldesign"));
     let a = asset(&s, id);
     assert_eq!(status(&s, id), Some(LinkStatus::Ok));
     assert_eq!(a.link.as_deref(), Some(moved.link("art.png").to_string_lossy().as_ref()), "the file found is the link now");
@@ -149,17 +149,17 @@ fn the_absolute_file_wins_and_otherwise_the_one_with_the_bytes() {
     let (_, id) = saved_linked(&dir);
     // A copy of the folder: both paths hold the bytes, the copy under a new time.
     let copy = Dir::new("both-copy");
-    std::fs::copy(dir.0.join("doc.designcraft"), copy.0.join("doc.designcraft")).unwrap();
+    std::fs::copy(dir.0.join("doc.ldesign"), copy.0.join("doc.ldesign")).unwrap();
     std::fs::copy(dir.link("art.png"), copy.link("art.png")).unwrap();
     age(&copy.link("art.png"), 50);
-    let s = open(&copy.0.join("doc.designcraft"));
+    let s = open(&copy.0.join("doc.ldesign"));
     assert_eq!(status(&s, id), Some(LinkStatus::Ok));
     assert_eq!(asset(&s, id).link.as_deref(), Some(dir.link("art.png").to_string_lossy().as_ref()), "the absolute path is tried first");
 
     // The original changes (same size): the copy holds the bytes, found by its hash.
     flip_a_byte(&dir.link("art.png"));
     age(&dir.link("art.png"), 10);
-    let mut s = opened(&copy.0.join("doc.designcraft"));
+    let mut s = opened(&copy.0.join("doc.ldesign"));
     assert_eq!(status(&s, id), Some(LinkStatus::Checking));
     wait(&mut s);
     let a = asset(&s, id);
@@ -220,7 +220,7 @@ fn migration_links_confirmed_images_and_drops_the_copy_only_after_confirmation()
     let (a, b) = (place(&mut s, &png(30)), place(&mut s, &png(31)));
     link_to(&mut s, a, &same, false);
     link_to(&mut s, b, &changed, false);
-    let doc = dir.0.join("doc.designcraft");
+    let doc = dir.0.join("doc.ldesign");
     s.execute("file.save", &json!({"path": doc.to_string_lossy()})).unwrap();
     assert_eq!(stored_assets(&doc).len(), 2, "a document as saved before linked storage");
     // One file changes since (same size, other bytes).
@@ -264,7 +264,7 @@ fn byte_opened_and_recovered_documents_are_not_migrated_and_recovery_holds_no_or
     link_to(&mut s, legacy, &image, false);
     let bytes = s.execute("file.serialize", &json!({})).unwrap();
     let mut t = Session::new();
-    let r = t.execute("file.openBytes", &json!({"name": "doc.designcraft", "base64": bytes["base64"]})).unwrap();
+    let r = t.execute("file.openBytes", &json!({"name": "doc.ldesign", "base64": bytes["base64"]})).unwrap();
     assert_eq!(r["linkChecks"], 0, "{r}");
 
     let (doc, id) = saved_linked(&dir);
@@ -291,7 +291,7 @@ fn save_a_copy_with_embedded_links_is_portable() {
     let dir = Dir::new("portable");
     let (doc, id) = saved_linked(&dir);
     let mut s = open(&doc);
-    let copy = dir.0.join("copy.designcraft");
+    let copy = dir.0.join("copy.ldesign");
     s.execute("file.saveACopy", &json!({"path": copy.to_string_lossy(), "embedLinks": true})).unwrap();
     assert_eq!(stored_assets(&copy), [format!("assets/{}.png", id.0)]);
     assert!(asset(&s, id).data.is_linked(), "the document itself stays linked");
@@ -374,7 +374,7 @@ fn recovery_keeps_images_not_yet_saved_as_links() {
     s.execute("file.new", &json!({})).unwrap();
     let id = place(&mut s, &png(30));
     link_to(&mut s, id, &image, false);
-    let doc = dir.0.join("doc.designcraft");
+    let doc = dir.0.join("doc.ldesign");
     s.execute("file.save", &json!({"path": doc.to_string_lossy()})).unwrap();
     let mut s = open(&doc);
     assert_eq!(asset(&s, id).storage, Storage::Linked, "found identical to its file, to be saved as a link");

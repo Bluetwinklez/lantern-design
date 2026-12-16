@@ -92,7 +92,7 @@ fn merging_grouped_artwork_survives_ungroup_undo_redo_and_native_reopen() {
     assert_eq!(s.doc().unwrap().doc, after_ungroup);
 
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("merged-artwork.designcraft");
+    let path = dir.path().join("merged-artwork.ldesign");
     s.execute("file.saveAs", &json!({"path": path})).unwrap();
     let mut reopened = Session::new();
     reopened.execute("file.open", &json!({"path": path})).unwrap();

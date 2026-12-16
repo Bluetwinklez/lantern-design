@@ -1,11 +1,11 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 #[cfg(not(target_arch = "wasm32"))]
 use super::EngineError;
-use super::bytes::{base64_encode, from_bytes, to_bytes};
+use super::bytes::{base64_encode, from_bytes, to_bytes, with_document_extension};
 use super::place::read_source;
 use super::{ItemId, Rect, Result, Selection, Session, Value, bad, json, str_param};
 
-/// The selection as `.designcraft` snippet bytes.
+/// The selection as `.ldesign` snippet bytes.
 pub(crate) fn snippet_bytes(s: &mut Session) -> Result<Vec<u8>> {
     to_bytes(&crate::cmd::edit::clip_doc(s)?)
 }
@@ -15,8 +15,9 @@ pub(super) fn snippet_export(s: &mut Session, p: &Value) -> Result<Value> {
     let bytes = to_bytes(&d)?;
     match str_param(p, "path") {
         Some(path) => {
+            let path = with_document_extension(path);
             #[cfg(not(target_arch = "wasm32"))]
-            crate::io::write_file(path, &bytes).map_err(EngineError::Other)?;
+            crate::io::write_file(&path, &bytes).map_err(EngineError::Other)?;
             Ok(json!({"path": path, "bytes": bytes.len(), "items": d.spreads.first().map(|s| s.items.len()).unwrap_or(0)}))
         }
         None => Ok(json!({"base64": base64_encode(&bytes), "bytes": bytes.len()})),

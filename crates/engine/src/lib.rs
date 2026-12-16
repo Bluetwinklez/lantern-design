@@ -359,9 +359,9 @@ impl Prefs {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SaveFormat {
-    /// Lantern Design's own `.designcraft` package.
+    /// Lantern Design's own `.ldesign` package.
     #[default]
-    #[serde(rename = "designcraft")]
+    #[serde(rename = "ldesign", alias = "designcraft", alias = "dcdoc", alias = "lantern-design")]
     LanternDesign,
     /// InDesign Markup (`.idml`), with the images embedded.
     Idml,
@@ -371,7 +371,7 @@ impl SaveFormat {
     /// The file extension, without its dot.
     pub fn extension(self) -> &'static str {
         match self {
-            SaveFormat::LanternDesign => "designcraft",
+            SaveFormat::LanternDesign => lantern_design_format::EXTENSION,
             SaveFormat::Idml => "idml",
         }
     }

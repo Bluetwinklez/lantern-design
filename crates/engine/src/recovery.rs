@@ -1867,7 +1867,7 @@ mod file_tests {
     fn revert_and_save_a_copy() {
         let dir = std::env::temp_dir().join(format!("dc-revert-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (a, copy) = (dir.join("a.designcraft"), dir.join("copy.designcraft"));
+        let (a, copy) = (dir.join("a.ldesign"), dir.join("copy.ldesign"));
         let mut s = Session::new();
         s.execute("file.new", &json!({})).unwrap();
         assert!(s.execute("file.revert", &json!({})).is_err(), "never saved");

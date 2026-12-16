@@ -400,15 +400,15 @@ const GRAPHICS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", 
 fn open_filters(purpose: &str) -> &'static [OpenFilter] {
     match purpose {
         "swatches" => &[OpenFilter { name: "Swatch Exchange (ASE)", extensions: &["ase"] }],
-        "script" => &[OpenFilter { name: "Script", extensions: &["dcscript", "txt", "json"] }],
-        "shortcuts" => &[OpenFilter { name: "Shortcut set (JSON, InDesign text)", extensions: &["json", "txt"] }],
+        "script" => &[OpenFilter { name: "Lantern Design Script", extensions: &["ldesignscript", "dcscript", "dcs", "txt", "json"] }],
+        "shortcuts" => &[OpenFilter { name: "Shortcut set (JSON, text)", extensions: &["json", "txt"] }],
         "icc" => &[OpenFilter { name: "ICC profile", extensions: &["icc", "icm"] }],
         "coverImage" => &[OpenFilter { name: "Cover image (PNG, JPEG)", extensions: &["png", "jpg", "jpeg"] }],
-        "book" => &[OpenFilter { name: "Book", extensions: &["dcbook"] }],
+        "book" => &[OpenFilter { name: "Lantern Design Book", extensions: &["ldesignbook", "dcbook"] }],
         "joboptions" => &[OpenFilter { name: "PDF Settings", extensions: &["joboptions"] }],
         "xml" => &[OpenFilter { name: "XML", extensions: &["xml"] }],
         "dtd" => &[OpenFilter { name: "DTD", extensions: &["dtd"] }],
-        "library" => &[OpenFilter { name: "Object Library", extensions: &["dclib"] }],
+        "library" => &[OpenFilter { name: "Lantern Design Object Library", extensions: &["ldesignlib", "dclib"] }],
         "relink" => &[OpenFilter { name: "Graphics", extensions: GRAPHICS }],
         "dataMerge" => &[OpenFilter { name: "Data Merge", extensions: &["csv", "tsv", "tab", "txt", "xlsx", "json"] }],
         "place" => &[
@@ -434,7 +434,9 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
                     "md",
                     "xlsx",
                     "idml",
+                    "ldesign",
                     "designcraft",
+                    "dcdoc",
                     "mp4",
                     "m4v",
                     "mov",
@@ -446,14 +448,14 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
                 ],
             },
             OpenFilter { name: "Graphics", extensions: GRAPHICS },
-            OpenFilter { name: "Text (Word, RTF, plain, Excel)", extensions: &["docx", "rtf", "txt", "md", "xlsx"] },
+            OpenFilter { name: "Text and spreadsheets (DOCX, RTF, TXT, XLSX)", extensions: &["docx", "rtf", "txt", "md", "xlsx"] },
             OpenFilter { name: "Video and sound", extensions: &["mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "ogg"] },
         ],
         _ => &[
-            OpenFilter { name: "Lantern Design, IDML or InDesign", extensions: &["designcraft", "idml", "indd", "indt"] },
-            OpenFilter { name: "Lantern Design", extensions: &["designcraft"] },
-            OpenFilter { name: "InDesign Markup (IDML)", extensions: &["idml"] },
-            OpenFilter { name: "InDesign document or template (INDD, INDT)", extensions: &["indd", "indt"] },
+            OpenFilter { name: "Lantern Design and layout interchange", extensions: &["ldesign", "designcraft", "dcdoc", "idml", "indd", "indt"] },
+            OpenFilter { name: "Lantern Design", extensions: &["ldesign", "designcraft", "dcdoc"] },
+            OpenFilter { name: "Layout interchange (IDML)", extensions: &["idml"] },
+            OpenFilter { name: "Layout document or template (INDD, INDT)", extensions: &["indd", "indt"] },
             // Files saved without an extension; `file.open` tells the formats apart by content.
             OpenFilter { name: "All files", extensions: &[ALL_FILES] },
         ],
@@ -465,7 +467,7 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
 #[cfg(not(target_arch = "wasm32"))]
 const ALL_FILES: &str = if cfg!(target_os = "macos") { "public.data" } else { "*" };
 
-/// The extension of the file name a save dialog suggests (`Brochure.designcraft`), if it has one.
+/// The extension of the file name a save dialog suggests (`Brochure.ldesign`), if it has one.
 /// The dialog filters on it, so the macOS and Windows dialogs add it to a name typed without it.
 #[cfg(not(target_arch = "wasm32"))]
 fn suggested_extension(name: &str) -> Option<&str> {
@@ -473,17 +475,25 @@ fn suggested_extension(name: &str) -> Option<&str> {
 }
 
 /// The file a save dialog's answer writes: `picked` with the suggested extension added when it has
-/// none (Linux dialogs don't add it). A document keeps a typed `.idml` or `.designcraft` (its
+/// none (Linux dialogs don't add it). A document keeps a typed `.idml` or `.ldesign` (its
 /// extension decides the format `file.save` writes) and otherwise gets the suggested one, so
 /// "Issue 3.1" saves as "Issue 3.1.idml" with IDML chosen (Preferences › Save documents as).
 #[cfg(not(target_arch = "wasm32"))]
 fn picked_save_path(picked: std::path::PathBuf, ext: Option<&str>) -> std::path::PathBuf {
     let Some(ext) = ext else { return picked };
-    if ext.eq_ignore_ascii_case("designcraft") || ext.eq_ignore_ascii_case("idml") {
+    if lantern_design_engine::cmd::is_native_extension(ext) || ext.eq_ignore_ascii_case("idml") {
         if picked.file_name().is_none() {
             return picked;
         }
         return crate::menus::run::with_save_extension(&picked.to_string_lossy(), ext).into();
+    }
+    let legacy = match ext {
+        "ldesignbook" => Some("dcbook"),
+        "ldesignlib" => Some("dclib"),
+        _ => None,
+    };
+    if let Some(legacy) = legacy {
+        return lantern_design_engine::cmd::with_native_extension(&picked.to_string_lossy(), ext, |e| e.eq_ignore_ascii_case(legacy)).into();
     }
     if picked.extension().is_some() || picked.file_name().is_none() {
         return picked;
@@ -582,7 +592,7 @@ mod tests {
         assert!(place.len() > 1, "the place dialog keeps a filter for each kind of file");
         assert!(place.iter().any(|filter| filter.extensions.contains(&"png")));
         let documents = open_filters("");
-        for ext in ["designcraft", "idml", "indd", "indt"] {
+        for ext in ["ldesign", "designcraft", "dcdoc", "idml", "indd", "indt"] {
             assert!(documents.first().is_some_and(|filter| filter.extensions.contains(&ext)), "{ext} is missing from the first Open filter");
         }
         assert!(documents.last().is_some_and(|filter| filter.extensions == [ALL_FILES]), "files without an extension can be picked");
@@ -591,9 +601,9 @@ mod tests {
     #[test]
     fn save_dialog_answers_get_the_suggested_extension() {
         let save = |picked: &str, name: &str| picked_save_path(PathBuf::from(picked), suggested_extension(name));
-        assert_eq!(save("/d/Brochure", "Untitled.designcraft"), PathBuf::from("/d/Brochure.designcraft"));
-        assert_eq!(save("/d/Brochure.idml", "Untitled.designcraft"), PathBuf::from("/d/Brochure.idml"), "a typed .idml is written as IDML");
-        assert_eq!(save("/d/Brochure.designcraft", "Untitled.designcraft"), PathBuf::from("/d/Brochure.designcraft"));
+        assert_eq!(save("/d/Brochure", "Untitled.ldesign"), PathBuf::from("/d/Brochure.ldesign"));
+        assert_eq!(save("/d/Brochure.idml", "Untitled.ldesign"), PathBuf::from("/d/Brochure.idml"), "a typed .idml is written as IDML");
+        assert_eq!(save("/d/Brochure.ldesign", "Untitled.ldesign"), PathBuf::from("/d/Brochure.ldesign"));
         assert_eq!(save("/d/Brochure", "Untitled.pdf"), PathBuf::from("/d/Brochure.pdf"));
         assert_eq!(save("/d/Brochure.txt", "Untitled.rtf"), PathBuf::from("/d/Brochure.txt"), "another export format is kept");
         assert_eq!(save("/d/Package", "Untitled 1.2 Folder"), PathBuf::from("/d/Package"), "a folder has no extension");
@@ -633,7 +643,7 @@ mod tests {
     #[test]
     fn an_answer_waits_for_a_dialog_opened_after_the_asking() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("Held.designcraft");
+        let path = dir.path().join("Held.ldesign");
         let mut source = crate::DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
         source.run("file.new", serde_json::json!({})).unwrap();
         source.run("file.saveAs", serde_json::json!({"path": path.to_string_lossy()})).unwrap();
@@ -657,7 +667,7 @@ mod tests {
     #[test]
     fn file_open_without_a_path_opens_the_chosen_document_when_the_dialog_answers() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("Chosen.designcraft");
+        let path = dir.path().join("Chosen.ldesign");
         let mut source = crate::DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
         source.run("file.new", serde_json::json!({})).unwrap();
         source.run("file.saveAs", serde_json::json!({"path": path.to_string_lossy()})).unwrap();

@@ -947,7 +947,7 @@ mod tests {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let dir = tempfile::tempdir().unwrap();
-            app.run("file.saveAs", json!({"path": dir.path().join("revert.designcraft")})).unwrap();
+            app.run("file.saveAs", json!({"path": dir.path().join("revert.ldesign")})).unwrap();
             app.run("frame.create", json!({"rect": [72, 72, 144, 144], "content": "graphic"})).unwrap();
             edit(&mut app);
             app.run("file.revert", json!({})).unwrap();

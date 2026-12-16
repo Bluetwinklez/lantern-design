@@ -42,7 +42,19 @@
     [
       "-1",
       "Software\\Classes\\Applications\\lantern-design.exe\\SupportedTypes",
+      ".ldesign",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-design.exe\\SupportedTypes",
       ".designcraft",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-design.exe\\SupportedTypes",
+      ".dcdoc",
       ""
     ],
     [

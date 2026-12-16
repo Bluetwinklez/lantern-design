@@ -109,7 +109,7 @@ fn relocated_packages_rebind_embedded_image_links_on_open() {
     s.execute("file.package", &json!({"dir": original.to_string_lossy(), "idml": true, "pdf": false})).unwrap();
     std::fs::rename(&original, &moved).unwrap();
     let expected = std::path::absolute(moved.join("Links").join("owned.png")).unwrap();
-    for (command, extension) in [("file.open", "designcraft"), ("file.openIdml", "idml")] {
+    for (command, extension) in [("file.open", "ldesign"), ("file.openIdml", "idml")] {
         let mut opened = Session::new();
         opened.execute(command, &json!({"path": moved.join(format!("OwnedPackage.{extension}")).to_string_lossy()})).unwrap();
         let asset = opened.doc().unwrap().doc.assets.values().next().unwrap();
@@ -192,7 +192,7 @@ fn package_report_names_placed_pdf_layer_choices() {
     let report = r["report"].as_str().unwrap();
     assert!(report.contains("Placed PDF layers"), "{report}");
     // The Lantern Design copy keeps the choice; only the linked IDML copy shows file defaults.
-    let packed = super::super::from_bytes(&std::fs::read(dir.join("LayeredPackage.designcraft")).unwrap()).unwrap();
+    let packed = super::super::from_bytes(&std::fs::read(dir.join("LayeredPackage.ldesign")).unwrap()).unwrap();
     let item = packed.item(lantern_design_doc::ItemId(id.as_u64().unwrap())).unwrap();
     assert_eq!(item.pdf_hidden_layers, vec!["Red".to_string()]);
     assert!(item.has_pdf_layer_override());
@@ -268,7 +268,7 @@ fn package_leaves_missing_links_missing() {
     assert!(!r["files"].to_string().contains("gone.svg"), "{}", r["files"]);
     let report = r["report"].as_str().unwrap();
     assert!(report.contains("gone.svg (missing)"), "{report}");
-    for (command, extension) in [("file.open", "designcraft"), ("file.openIdml", "idml")] {
+    for (command, extension) in [("file.open", "ldesign"), ("file.openIdml", "idml")] {
         let mut opened = Session::new();
         opened.execute(command, &json!({"path": out.join(format!("TwoLinks.{extension}")).to_string_lossy()})).unwrap();
         // The open checks linked files in the background.
@@ -291,7 +291,7 @@ fn package_documents_hold_relative_links_only() {
     s.execute("file.new", &json!({"title": "RelativePackage", "width": 72, "height": 72})).unwrap();
     s.execute("file.place", &json!({"base64": super::super::base64_encode(&png), "name": "owned.png", "x": 5, "y": 5, "width": 16})).unwrap();
     s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": true, "pdf": false})).unwrap();
-    let packed = super::super::from_bytes(&std::fs::read(dir.join("RelativePackage.designcraft")).unwrap()).unwrap();
+    let packed = super::super::from_bytes(&std::fs::read(dir.join("RelativePackage.ldesign")).unwrap()).unwrap();
     let link = packed.assets.values().next().unwrap().link.clone().unwrap();
     assert_eq!(link, "Links/owned.png");
     assert!(!link.contains(&folder));
@@ -322,7 +322,7 @@ fn package_writes_document_links_and_report() {
     let out = dir.join("Pkg");
     let r = s.execute("file.package", &json!({"dir": out.to_string_lossy(), "pdf": true, "instructions": "Print on matte."})).unwrap();
     let files: Vec<String> = r["files"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect();
-    assert!(files.iter().any(|f| f.ends_with(".designcraft")));
+    assert!(files.iter().any(|f| f.ends_with(".ldesign")));
     assert!(files.iter().any(|f| f.ends_with(".idml")));
     assert!(files.iter().any(|f| f.ends_with(".pdf")));
     assert!(out.join("Links").join("logo.svg").exists());
@@ -331,7 +331,7 @@ fn package_writes_document_links_and_report() {
     assert!(report.find("Print on matte.") < report.find("Package report:"), "the instructions come first: {report}");
     assert!(report.contains("Preflight:"), "{report}");
     // The packaged document links to its Links folder.
-    let doc_file = files.iter().find(|f| f.ends_with(".designcraft")).unwrap();
+    let doc_file = files.iter().find(|f| f.ends_with(".ldesign")).unwrap();
     let packed = super::super::from_bytes(&std::fs::read(doc_file).unwrap()).unwrap();
     let link = packed.assets.values().next().unwrap().link.clone().unwrap();
     assert!(link.contains("Links"), "{link}");
@@ -376,7 +376,7 @@ fn package_copies_the_fonts_their_licences_allow() {
         s.execute("text.select", &json!({"story": r["story"], "anchor": a, "focus": b})).unwrap();
         s.execute("type.char", &json!({"fontFamily": family, "fontStyle": "Regular"})).unwrap();
     }
-    let src = dir.join("src").join("Fonts.designcraft");
+    let src = dir.join("src").join("Fonts.ldesign");
     s.execute("file.save", &json!({"path": src.to_string_lossy()})).unwrap();
     let mut s = Session::new();
     assert_eq!(s.execute("file.open", &json!({"path": src.to_string_lossy()})).unwrap()["documentFonts"], 2);
@@ -434,7 +434,7 @@ fn package_copies_the_fallback_fonts_that_draw_text() {
     let r = s.execute("frame.create", &json!({"rect": [72, 72, 400, 300], "content": "text", "text": text})).unwrap();
     s.execute("text.select", &json!({"story": r["story"], "anchor": 0, "focus": text.len()})).unwrap();
     s.execute("type.char", &json!({"fontFamily": NAMED, "fontStyle": "Regular"})).unwrap();
-    let src = dir.join("src").join("Fallback.designcraft");
+    let src = dir.join("src").join("Fallback.ldesign");
     // Written without File › Save's preview: drawing it before the document's fonts load would
     // pull in a system font that covers these characters (Unifont CSUR does) and draws them
     // ahead of the document's own fonts in this process.
@@ -576,7 +576,7 @@ fn package_uses_portable_names_inside_the_selected_directory() {
     let r = s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": false})).unwrap();
     let files = r["files"].as_array().unwrap();
     assert!(files.iter().all(|path| Path::new(path.as_str().unwrap()).starts_with(&dir)));
-    assert!(dir.join("Annual_ Review.designcraft").is_file());
+    assert!(dir.join("Annual_ Review.ldesign").is_file());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -585,7 +585,7 @@ fn package_overwrites_existing_regular_outputs() {
     let dir = std::env::temp_dir().join(format!("dc-package-overwrite-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let document = dir.join("Annual.designcraft");
+    let document = dir.join("Annual.ldesign");
     std::fs::write(&document, b"previous package").unwrap();
     #[cfg(unix)]
     {
@@ -616,7 +616,7 @@ fn package_accepts_a_relative_destination() {
     let mut s = Session::new();
     s.execute("file.new", &json!({"title": "Relative"})).unwrap();
     s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": false})).unwrap();
-    assert!(dir.join("Relative.designcraft").is_file());
+    assert!(dir.join("Relative.ldesign").is_file());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -636,7 +636,7 @@ fn package_refuses_redirected_destinations() {
     let redirected_root = base.join("redirected-package");
     symlink(&outside, &redirected_root).unwrap();
     assert!(s.execute("file.package", &json!({"dir": redirected_root.to_string_lossy(), "idml": false})).is_err());
-    assert!(!outside.join("Annual.designcraft").exists());
+    assert!(!outside.join("Annual.ldesign").exists());
     std::fs::remove_file(&redirected_root).unwrap();
 
     // A linked folder above the package is followed, as `/tmp` is on macOS.
@@ -644,20 +644,20 @@ fn package_refuses_redirected_destinations() {
     symlink(&outside, &linked_parent).unwrap();
     let nested_package = linked_parent.join("nested").join("Package");
     s.execute("file.package", &json!({"dir": nested_package.to_string_lossy(), "idml": false})).unwrap();
-    assert!(outside.join("nested").join("Package").join("Annual.designcraft").is_file());
+    assert!(outside.join("nested").join("Package").join("Annual.ldesign").is_file());
     std::fs::remove_file(&linked_parent).unwrap();
 
     let package = base.join("Package");
     std::fs::create_dir_all(&package).unwrap();
     symlink(&outside, package.join("Links")).unwrap();
     assert!(s.execute("file.package", &json!({"dir": package.to_string_lossy(), "idml": false})).is_err());
-    assert!(!outside.join("Annual.designcraft").exists());
+    assert!(!outside.join("Annual.ldesign").exists());
     std::fs::remove_file(package.join("Links")).unwrap();
     std::fs::create_dir(package.join("Links")).unwrap();
 
-    let kept = outside.join("kept.designcraft");
+    let kept = outside.join("kept.ldesign");
     std::fs::write(&kept, b"kept").unwrap();
-    symlink(&kept, package.join("Annual.designcraft")).unwrap();
+    symlink(&kept, package.join("Annual.ldesign")).unwrap();
     assert!(s.execute("file.package", &json!({"dir": package.to_string_lossy(), "idml": false})).is_err());
     assert_eq!(std::fs::read(&kept).unwrap(), b"kept");
     let _ = std::fs::remove_dir_all(&base);
@@ -683,7 +683,7 @@ fn package_refuses_windows_directory_redirects() {
     let mut s = Session::new();
     s.execute("file.new", &json!({"title": "Annual"})).unwrap();
     assert!(s.execute("file.package", &json!({"dir": redirected.to_string_lossy(), "idml": false})).is_err());
-    assert!(!outside.join("Annual.designcraft").exists());
+    assert!(!outside.join("Annual.ldesign").exists());
     std::fs::remove_dir(&redirected).unwrap();
     let _ = std::fs::remove_dir_all(&base);
 }

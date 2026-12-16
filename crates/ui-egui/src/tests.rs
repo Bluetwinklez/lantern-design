@@ -99,11 +99,11 @@ fn save_dialogs_start_beside_the_document_or_in_the_last_folder() {
     };
 
     app.run("file.new", json!({})).unwrap();
-    let untitled = format!("{}.designcraft", app.session.active().unwrap().doc.title);
+    let untitled = format!("{}.ldesign", app.session.active().unwrap().doc.title);
     save_dialog(&mut app);
     assert_eq!(last(&asked), untitled, "never saved, nothing remembered: the system's own folder");
 
-    let saved = home.path().join("Brochure.designcraft");
+    let saved = home.path().join("Brochure.ldesign");
     *answer.borrow_mut() = Some(saved.to_string_lossy().to_string());
     save_dialog(&mut app);
     assert_eq!(app.session.active().unwrap().path.as_deref(), Some(&*saved.to_string_lossy()));
@@ -115,7 +115,7 @@ fn save_dialogs_start_beside_the_document_or_in_the_last_folder() {
     assert_eq!(last(&asked), home.path().join("Report.pdf").to_string_lossy(), "a saved document exports beside itself");
 
     app.run("file.new", json!({})).unwrap();
-    let untitled = format!("{}.designcraft", app.session.active().unwrap().doc.title);
+    let untitled = format!("{}.ldesign", app.session.active().unwrap().doc.title);
     save_dialog(&mut app);
     assert_eq!(last(&asked), elsewhere.path().join(untitled).to_string_lossy(), "a new document starts in the last folder used");
 }
@@ -177,7 +177,7 @@ fn the_recovery_timer_writes_off_the_interface_thread() {
     assert!(!app.recovery_writing, "the frame after the write took its result");
     assert!(entry.exists(), "the timer's background write published the document");
     // The checkpoint is the document's: saving it removes the recovery entry.
-    let saved = dir.path().join("saved.designcraft");
+    let saved = dir.path().join("saved.ldesign");
     app.run("file.saveAs", json!({"path": saved.to_string_lossy()})).unwrap();
     assert!(!dir.path().join(format!("{uid}.designcraft")).exists());
 }
@@ -212,7 +212,7 @@ fn closing_without_saving_discards_the_document() {
 #[test]
 fn closing_with_save_writes_the_file_then_closes() {
     let mut app = app_with_unsaved_document();
-    let path = std::env::temp_dir().join(format!("lantern-design-close-test-{}.designcraft", std::process::id()));
+    let path = std::env::temp_dir().join(format!("lantern-design-close-test-{}.ldesign", std::process::id()));
     app.run("file.saveAs", json!({"path": path})).unwrap();
     let saved = std::fs::metadata(&path).unwrap().len();
     app.run("frame.create", json!({"rect": [200, 200, 300, 300]})).unwrap();
@@ -418,7 +418,7 @@ fn repeated_native_quit_requests_save_and_discard_only_after_all_answers() {
     second_unsaved_document(&mut app);
     let uids: Vec<_> = app.session.documents().iter().map(|d| d.uid).collect();
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("saved.designcraft");
+    let path = directory.path().join("saved.ldesign");
     let chosen = path.to_string_lossy().to_string();
     app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(chosen.clone())));
     app.session.recovery_dir = Some(directory.path().join("recovery"));
@@ -481,7 +481,7 @@ fn quitting_save_failure_after_discard_keeps_documents_and_can_retry() {
     let path = std::env::temp_dir()
         .join(format!("lantern-design-quit-missing-{}-{}", std::process::id(), app.session.active().unwrap().uid))
         .join("missing")
-        .join("document.designcraft");
+        .join("document.ldesign");
     assert!(!path.parent().unwrap().exists());
     let picked = path.to_string_lossy().to_string();
     app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(picked.clone())));
@@ -536,7 +536,7 @@ fn quitting_save_then_later_cancel_keeps_saved_document_open() {
     let mut app = app_with_unsaved_document();
     second_unsaved_document(&mut app);
     let first = app.session.documents()[0].uid;
-    let path = std::env::temp_dir().join(format!("lantern-design-quit-save-{}-{first}.designcraft", std::process::id()));
+    let path = std::env::temp_dir().join(format!("lantern-design-quit-save-{}-{first}.ldesign", std::process::id()));
     let picked = path.to_string_lossy().to_string();
     app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(picked.clone())));
     quit_frame(&mut app, &ctx, true);
@@ -590,7 +590,7 @@ fn quitting_pending_save_uses_dialog_uid_after_tab_switch() {
     let mut app = app_with_unsaved_document();
     second_unsaved_document(&mut app);
     let first = app.session.documents()[0].uid;
-    let path = std::env::temp_dir().join(format!("lantern-design-quit-uid-{}-{first}.designcraft", std::process::id()));
+    let path = std::env::temp_dir().join(format!("lantern-design-quit-uid-{}-{first}.ldesign", std::process::id()));
     let picked = path.to_string_lossy().to_string();
     app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(picked.clone())));
     quit_frame(&mut app, &ctx, true);
@@ -712,7 +712,7 @@ fn opening_missing_fonts_offers_repeated_replacement_and_keeps_errors_visible() 
         f.over.font_family = Some("Unavailable Test Family".into());
         f.over.font_style = Some("Regular".into());
     });
-    let path = std::env::temp_dir().join(format!("lantern-design-font-open-{}.designcraft", std::process::id()));
+    let path = std::env::temp_dir().join(format!("lantern-design-font-open-{}.ldesign", std::process::id()));
     app.run("file.save", json!({"path":path})).unwrap();
     app.run("file.open", json!({"path":path})).unwrap();
     let dialog = app.ui.dialog.as_mut().unwrap();
@@ -795,7 +795,7 @@ fn alert(app: &DesignApp) -> (String, String) {
 
 #[test]
 fn dropped_documents_open_and_the_rest_is_placed() {
-    for name in ["a.designcraft", "B.IDML", "c.indd", "D.INDT"] {
+    for name in ["a.ldesign", "a.designcraft", "a.dcdoc", "B.IDML", "c.indd", "D.INDT"] {
         assert!(opens_as_document(name), "{name}");
     }
     for name in ["a.png", "b.pdf", "idml.txt", "c.idml.zip", "e.indd.zip"] {
@@ -1264,7 +1264,7 @@ fn a_mixed_drop_keeps_its_order() {
     let (mut app, frame, inside, outside) = app_with_drop_frame();
     let mut other = DesignApp::new(Session::new(), Services::default());
     other.run("file.new", json!({})).unwrap();
-    let document = std::env::temp_dir().join(format!("lantern-design-ui-{}-drop-mixed.designcraft", std::process::id()));
+    let document = std::env::temp_dir().join(format!("lantern-design-ui-{}-drop-mixed.ldesign", std::process::id()));
     other.run("file.saveAs", json!({"path": document})).unwrap();
     let image = dropped_png("drop-mixed");
     let text = std::env::temp_dir().join(format!("lantern-design-ui-{}-drop-mixed.txt", std::process::id()));
@@ -1848,7 +1848,7 @@ fn a_document_switch_before_the_ui_pass_drops_the_pending_batch() {
 #[cfg(not(target_arch = "wasm32"))]
 fn prepare_revert(app: &mut DesignApp) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    app.run("file.saveAs", json!({"path": dir.path().join("revert.designcraft")})).unwrap();
+    app.run("file.saveAs", json!({"path": dir.path().join("revert.ldesign")})).unwrap();
     app.run("frame.create", json!({"rect": [72, 72, 144, 144], "content": "text", "text": "unsaved"})).unwrap();
     assert!(app.session.active().unwrap().is_dirty());
     dir
@@ -2013,7 +2013,7 @@ fn design_host_order_native_revert_precedes_the_deferred_os_open() {
     let (mut app, ctx, _writes) = screenshot_app();
     let dir = prepare_revert(&mut app);
     let original = app.session.active().unwrap().uid;
-    let path = dir.path().join("incoming.designcraft");
+    let path = dir.path().join("incoming.ldesign");
     std::fs::write(&path, document_with_a_frame()).unwrap();
     app.open_documents_later([path.to_string_lossy().to_string()]);
     app.control_synthetic.push(egui::Event::PointerMoved(egui::pos2(10.0, 10.0)));
@@ -2085,7 +2085,7 @@ fn design_host_order_arriving_native_event_blocks_an_os_open_without_synthetic_i
     let (mut app, ctx, _writes) = screenshot_app();
     let dir = prepare_revert(&mut app);
     let original = app.session.active().unwrap().uid;
-    let path = dir.path().join("incoming.designcraft");
+    let path = dir.path().join("incoming.ldesign");
     std::fs::write(&path, document_with_a_frame()).unwrap();
     app.open_documents_later([path.to_string_lossy().to_string()]);
     let mut actions = std::collections::VecDeque::from([("file.revert".to_owned(), json!({}))]);
@@ -2144,7 +2144,7 @@ fn design_host_order_inbox_open_must_not_receive_a_pending_shortcut() {
     let (mut app, ctx, _writes) = screenshot_app();
     app.services.inbox = Some(Inbox::default());
     let request = app.import_request("open");
-    let file = ImportedFile { request, name: "incoming.designcraft".into(), bytes: document_with_a_frame() };
+    let file = ImportedFile { request, name: "incoming.ldesign".into(), bytes: document_with_a_frame() };
     app.services.inbox.as_ref().unwrap().lock().unwrap().push(file);
     app.control_synthetic.extend(command_key(egui::Key::A));
     run_host_frame(&mut app, &ctx, visible_raw());
@@ -2159,7 +2159,7 @@ fn design_host_order_inbox_open_must_not_receive_a_pending_shortcut() {
 fn design_host_order_os_document_must_not_receive_a_pending_shortcut() {
     let (mut app, ctx, _writes) = screenshot_app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("incoming.designcraft");
+    let path = dir.path().join("incoming.ldesign");
     std::fs::write(&path, document_with_a_frame()).unwrap();
     app.open_documents_later([path.to_string_lossy().to_string()]);
     app.control_synthetic.extend(command_key(egui::Key::A));
@@ -2177,7 +2177,7 @@ fn design_host_order_inbox_delivery_waits_for_a_settled_batch_then_runs() {
     let (mut app, ctx, _writes) = screenshot_app();
     app.services.inbox = Some(Inbox::default());
     let request = app.import_request("open");
-    let file = ImportedFile { request, name: "incoming.designcraft".into(), bytes: document_with_a_frame() };
+    let file = ImportedFile { request, name: "incoming.ldesign".into(), bytes: document_with_a_frame() };
     app.services.inbox.as_ref().unwrap().lock().unwrap().push(file);
     app.control_synthetic.push(egui::Event::PointerMoved(egui::pos2(10.0, 10.0)));
     run_host_frame(&mut app, &ctx, visible_raw());
@@ -2192,7 +2192,7 @@ fn design_host_order_inbox_delivery_waits_for_a_settled_batch_then_runs() {
 fn design_host_order_os_document_waits_for_a_settled_batch_then_runs() {
     let (mut app, ctx, _writes) = screenshot_app();
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("incoming.designcraft");
+    let path = dir.path().join("incoming.ldesign");
     std::fs::write(&path, document_with_a_frame()).unwrap();
     app.open_documents_later([path.to_string_lossy().to_string()]);
     app.control_synthetic.push(egui::Event::PointerMoved(egui::pos2(10.0, 10.0)));
@@ -2533,7 +2533,7 @@ fn a_save_waits_for_the_checks_of_linked_files() {
     let dir = tempfile::tempdir().unwrap();
     let image = dir.path().join("art.png");
     std::fs::write(&image, lantern_design_render::Rendered { width: 10, height: 10, pixels: vec![200; 400] }.to_png()).unwrap();
-    let doc = dir.path().join("doc.designcraft");
+    let doc = dir.path().join("doc.ldesign");
     let mut first = DesignApp::new(Session::new(), Services::default());
     first.run("file.new", json!({})).unwrap();
     first.run("file.place", json!({"path": image.to_string_lossy()})).unwrap();
@@ -2541,7 +2541,7 @@ fn a_save_waits_for_the_checks_of_linked_files() {
 
     let reopened = |dir: &std::path::Path| {
         let mut app = DesignApp::new(Session::new(), Services::default());
-        app.run("file.open", json!({"path": dir.join("doc.designcraft").to_string_lossy()})).unwrap();
+        app.run("file.open", json!({"path": dir.join("doc.ldesign").to_string_lossy()})).unwrap();
         assert!(app.session.active().unwrap().links.checking(), "the open checks its linked file in the background");
         app.run("frame.create", json!({"rect": [36, 36, 136, 136]})).unwrap();
         app

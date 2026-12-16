@@ -8,7 +8,7 @@
 //! Differences from the desktop app:
 //! - no TCP control channel (browsers can't listen on sockets);
 //! - File → Open / Place use the browser file picker; bytes arrive asynchronously through
-//!   `Services::inbox` (`.designcraft` → `file.openBytes`, images → `file.place`);
+//!   `Services::inbox` (`.ldesign` → `file.openBytes`, images → `file.place`);
 //! - Save and Export trigger a browser download (Save in the format Preferences › File Handling
 //!   chooses);
 //! - the Preferences dialog's settings live in the browser's local storage (`prefs_store`), as

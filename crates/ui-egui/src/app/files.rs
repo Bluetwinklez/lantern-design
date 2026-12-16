@@ -322,7 +322,7 @@ impl DesignApp {
 
     /// Imports `file`; a placed one is added to the place cursor when `append`.
     fn import_file(&mut self, file: ImportedFile, append: bool) -> Result<Value, String> {
-        let format = lantern_file_formats::detect(&file.name, &file.bytes);
+        let format = lantern_design_engine::cmd::detect_format(&file.name, &file.bytes);
         if let Some(kind) = file.request.purpose.strip_prefix("styles") {
             self.activate_import_target(&file.request)?;
             let mut params = json!({"name": file.name, "base64": lantern_design_engine::cmd::base64_encode(&file.bytes)});
@@ -343,7 +343,7 @@ impl DesignApp {
         if place || format == Some(lantern_file_formats::Format::Ase) || file.request.purpose == "swatches" {
             self.activate_import_target(&file.request)?;
         }
-        if place && lantern_file_formats::detect(&file.name, &file.bytes) == Some(lantern_file_formats::Format::Pdf) {
+        if place && format == Some(lantern_file_formats::Format::Pdf) {
             let pages = lantern_design_render::pdf_page_count(&file.bytes).unwrap_or(1);
             if pages > 1 {
                 self.ui.dialog = Some(dialogs::Dialog::new(
@@ -702,7 +702,7 @@ pub(crate) fn is_cursor_image(name: &str) -> bool {
 /// IDML, and InDesign documents and templates (converted to IDML on open).
 pub fn opens_as_document(name: &str) -> bool {
     matches!(
-        lantern_file_formats::detect(name, &[]),
+        lantern_design_engine::cmd::detect_format(name, &[]),
         Some(lantern_file_formats::Format::LanternDesign | lantern_file_formats::Format::Idml | lantern_file_formats::Format::Indd)
     )
 }
@@ -796,7 +796,7 @@ mod import_warning_tests {
         let story = d.story_mut(sid).unwrap();
         story.format_chars(0..6, |f| f.over.font_family = Some("Unavailable Test Family".into()));
         story.paras[0].para.grep_styles = Some(vec![lantern_design_doc::GrepStyle { style: "Keep".into(), pattern: "[a-".into() }]);
-        let path = std::env::temp_dir().join(format!("lantern-design-font-warning-{}.designcraft", std::process::id()));
+        let path = std::env::temp_dir().join(format!("lantern-design-font-warning-{}.ldesign", std::process::id()));
         app.run("file.save", json!({"path": path})).unwrap();
         let result = app.open_file("file.open", json!({"path": path}));
         std::fs::remove_file(&path).unwrap();

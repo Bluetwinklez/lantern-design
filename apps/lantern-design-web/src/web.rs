@@ -8,7 +8,7 @@ use lantern_design_engine::Session;
 use lantern_design_ui_egui::{DesignApp, ImportRequest, ImportedFile, Inbox, Services};
 use wasm_bindgen::JsCast as _;
 
-const DOC_EXTS: &[&str] = &["designcraft", "idml", "indd", "indt"];
+const DOC_EXTS: &[&str] = &["ldesign", "designcraft", "dcdoc", "idml", "indd", "indt"];
 const IMAGE_EXTS: &[&str] = &[
     "png",
     "jpg",
@@ -28,7 +28,9 @@ const IMAGE_EXTS: &[&str] = &[
     "md",
     "xlsx",
     "idml",
+    "ldesign",
     "designcraft",
+    "dcdoc",
 ];
 /// Graphics a relink reads (the image and vector formats placing accepts).
 const GRAPHIC_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp", "psd", "svg", "pdf", "ai"];
@@ -462,7 +464,7 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
             let dialog = if request.purpose == "swatches" {
                 rfd::AsyncFileDialog::new().add_filter("Swatch Exchange (ASE)", &["ase"])
             } else if request.purpose == "shortcuts" {
-                rfd::AsyncFileDialog::new().add_filter("Shortcut set (JSON, InDesign text)", &["json", "txt"])
+                rfd::AsyncFileDialog::new().add_filter("Shortcut set (JSON, text)", &["json", "txt"])
             } else if request.purpose == "joboptions" {
                 rfd::AsyncFileDialog::new().add_filter("JOBOPTIONS", &["joboptions"])
             } else if request.purpose.starts_with("relink") {
@@ -470,7 +472,7 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
             } else if request.purpose == "place" {
                 rfd::AsyncFileDialog::new().add_filter("Graphics", IMAGE_EXTS)
             } else {
-                rfd::AsyncFileDialog::new().add_filter("Lantern Design, IDML or InDesign", DOC_EXTS)
+                rfd::AsyncFileDialog::new().add_filter("Lantern Design and layout interchange", DOC_EXTS)
             };
             // Relink to Folder: the browser's folder picker hands over every graphic in the
             // chosen folder; they arrive together, to relink in one step.

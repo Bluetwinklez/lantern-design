@@ -308,7 +308,7 @@ fn a_file_found_unchanged_by_its_bytes_is_remembered_with_the_document() {
     s.execute("file.new", &json!({})).unwrap();
     let aid = AssetId(s.execute("file.place", &json!({"path": path.to_string_lossy()})).unwrap()["asset"].as_u64().unwrap());
     crate::cmd::native_links::wait(&mut s);
-    s.execute("file.saveAs", &json!({"path": dir.join("doc.designcraft").to_string_lossy()})).unwrap();
+    s.execute("file.saveAs", &json!({"path": dir.join("doc.ldesign").to_string_lossy()})).unwrap();
     assert!(!s.doc().unwrap().is_dirty());
     set_age(&path, 60);
     let file = crate::cmd::datamerge::fingerprint_of(&path).unwrap();
@@ -849,7 +849,7 @@ fn placing_leaves_the_proxy_and_hash_to_the_background() {
     assert!(s.doc().unwrap().links.checking(), "the background job is running");
     let key = a.data.key();
 
-    let early = dir.0.join("early.designcraft");
+    let early = dir.0.join("early.ldesign");
     s.execute("file.saveACopy", &json!({"path": early.to_string_lossy()})).unwrap();
     let mut t = Session::new();
     t.execute("file.open", &json!({"path": early.to_string_lossy()})).unwrap();
@@ -886,7 +886,7 @@ fn immediate_save_preserves_a_link_without_a_trustworthy_timestamp() {
     let mut s = Session::new();
     s.execute("file.new", &json!({})).unwrap();
     let id = AssetId(s.execute("file.place", &json!({"path": path.to_string_lossy()})).unwrap()["asset"].as_u64().unwrap());
-    let doc = dir.0.join("doc.designcraft");
+    let doc = dir.0.join("doc.ldesign");
     s.execute("file.save", &json!({"path": doc.to_string_lossy()})).unwrap();
 
     let reopen = |path: &Path| {
@@ -903,7 +903,7 @@ fn immediate_save_preserves_a_link_without_a_trustworthy_timestamp() {
 
     // Saving a copy after the disk file changes must not adopt its replacement as the original.
     write_art(&later_bytes);
-    let copy = dir.0.join("copy.designcraft");
+    let copy = dir.0.join("copy.ldesign");
     s.execute("file.saveACopy", &json!({"path": copy.to_string_lossy()})).unwrap();
     assert_eq!(row(&mut reopen(&copy), id)["status"], "modified", "same size and timestamp do not prove identity");
     write_art(&placed_bytes);
@@ -932,7 +932,7 @@ fn a_save_right_after_placing_writes_no_copy_of_the_file() {
     let mut s = Session::new();
     s.execute("file.new", &json!({})).unwrap();
     s.execute("file.place", &json!({"path": path.to_string_lossy()})).unwrap();
-    let doc = dir.0.join("doc.designcraft");
+    let doc = dir.0.join("doc.ldesign");
     s.execute("file.save", &json!({"path": doc.to_string_lossy()})).unwrap();
     let saved = std::fs::metadata(&doc).unwrap().len();
     assert!(saved < bytes.len() as u64, "saved {saved} bytes for a {} byte photo", bytes.len());

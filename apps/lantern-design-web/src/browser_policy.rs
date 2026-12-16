@@ -13,7 +13,7 @@ pub(crate) fn mime_for(name: &str) -> &'static str {
         Some("png") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("pdf") => "application/pdf",
-        Some("designcraft") => lantern_design_format::MIME,
+        Some(ext) if lantern_design_engine::cmd::is_native_extension(ext) => lantern_design_format::MIME,
         Some("idml") => "application/vnd.adobe.indesign-idml-package",
         _ => "application/octet-stream",
     }
@@ -53,7 +53,7 @@ mod tests {
     #[test]
     fn download_mime_matches_native_package_and_existing_exports() {
         for (name, expected) in [
-            ("Quarterly.designcraft", lantern_design_format::MIME),
+            ("Quarterly.ldesign", lantern_design_format::MIME),
             ("日本語.multi.DEsignCraft", lantern_design_format::MIME),
             ("page.pdf", "application/pdf"),
             ("page.png", "image/png"),

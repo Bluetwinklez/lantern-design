@@ -3,11 +3,15 @@
      manifests). Both formats are zip files, so they are matched by extension: zip magic would
      claim every archive. -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-  <mime-type type="application/x-designcraft">
+  <mime-type type="application/x-lantern-design">
+    <alias type="application/x-designcraft"/>
+    <alias type="application/vnd.designcraft+zip"/>
     <comment>Lantern Design document</comment>
     <sub-class-of type="application/zip"/>
     <generic-icon name="io.github.bluetwinklez.lantern-design"/>
+    <glob pattern="*.ldesign"/>
     <glob pattern="*.designcraft"/>
+    <glob pattern="*.dcdoc"/>
   </mime-type>
   <mime-type type="application/vnd.adobe.indesign-idml-package">
     <comment>IDML document</comment>

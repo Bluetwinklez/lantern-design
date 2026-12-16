@@ -239,7 +239,7 @@ fn measure(doc: &Document, runs: usize) -> Result<Vec<Row>, String> {
     let mut bytes = vec![];
     row(
         &mut rows,
-        format!("save .designcraft ({} pages)", doc.page_count()),
+        format!("save .ldesign ({} pages)", doc.page_count()),
         median_ms(runs.min(3), || match lantern_design_format::save(doc) {
             Ok(b) => bytes = b,
             Err(e) => failed = Some(format!("save: {e}")),
@@ -251,7 +251,7 @@ fn measure(doc: &Document, runs: usize) -> Result<Vec<Row>, String> {
             failed = Some(format!("open: {e}"));
         }
     });
-    row(&mut rows, "open .designcraft", open_ms, Some(300.0));
+    row(&mut rows, "open .ldesign", open_ms, Some(300.0));
     let n = doc.page_count().min(100);
     let pdf = lantern_design_pdf::PdfOptions { pages: Some((0..n).collect()), ..Default::default() };
     row(

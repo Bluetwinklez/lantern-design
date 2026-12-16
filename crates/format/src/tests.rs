@@ -53,7 +53,7 @@ fn save_uncompacted(d: &Document) -> Vec<u8> {
     let mut z = zip::ZipWriter::new(&mut buf);
     let opts = zip::write::SimpleFileOptions::default();
     z.start_file("mimetype", opts).unwrap();
-    z.write_all(MIME.as_bytes()).unwrap();
+    z.write_all(lantern_lantern_design_format::MIME.as_bytes()).unwrap();
     z.start_file("document.json", opts).unwrap();
     z.write_all(&serde_json::to_vec(d).unwrap()).unwrap();
     for (id, a) in &d.assets {

@@ -85,7 +85,7 @@
     <dict>
       <key>CFBundleTypeName</key>
       <string>IDML Document</string>
-      <!-- Opens as a new, unsaved document; saving writes a .designcraft file. -->
+      <!-- Opens as a new, unsaved document; saving writes a .ldesign file. -->
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -112,7 +112,7 @@
          for the same reason as above. -->
     <dict>
       <key>CFBundleTypeName</key>
-      <string>InDesign Document</string>
+      <string>Layout Document or Template (INDD, INDT)</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>LSHandlerRank</key>
@@ -141,9 +141,13 @@
       <key>UTTypeTagSpecification</key>
       <dict>
         <key>public.filename-extension</key>
-        <array><string>designcraft</string></array>
+        <array><string>ldesign</string><string>designcraft</string><string>dcdoc</string></array>
         <key>public.mime-type</key>
-        <array><string>application/x-designcraft</string></array>
+        <array>
+          <string>application/x-lantern-design</string>
+          <string>application/x-designcraft</string>
+          <string>application/vnd.designcraft+zip</string>
+        </array>
       </dict>
     </dict>
   </array>

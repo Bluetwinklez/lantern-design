@@ -2883,7 +2883,7 @@ fn preferences(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog, max_he
                     ui.horizontal(|ui| {
                         crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Save documents as:"));
                         let cur = d.s("saveFormat");
-                        let formats = [("designcraft", "Lantern Design (.designcraft)"), ("idml", "InDesign Markup (.idml)")];
+                        let formats = [("ldesign", "Lantern Design (.ldesign)"), ("idml", "Layout interchange (.idml)")];
                         let shown = formats.iter().find(|(v, _)| *v == cur).map_or(formats[0].1, |(_, l)| l);
                         lantern_ui::ComboBox::from_id_salt("pref_save_format")
                             .selected_text(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, shown)))
@@ -5531,7 +5531,7 @@ fn confirm_part4(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 prefs["rtlFeatures"] = json!(d.b("rtlFeatures"));
             }
             // Save documents as (File Handling): only a format the dialog shows.
-            if let Some(format) = Some(d.s("saveFormat")).filter(|f| f == "designcraft" || f == "idml") {
+            if let Some(format) = Some(d.s("saveFormat")).filter(|f| f == "ldesign" || f == "idml") {
                 prefs["saveFormat"] = json!(format);
             }
             // No document open: the Units & Increments new documents start with, saved with the

@@ -212,14 +212,14 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "open_document",
             "Open document",
-            "Open a .designcraft file as a new, active document.",
+            "Open a .ldesign file as a new, active document.",
             obj(json!({"path": string("File path")}), &["path"]),
             false,
         ),
         tool(
             "save_document",
             "Save document",
-            "Save the active document in the native .designcraft format.",
+            "Save the active document in the native .ldesign format.",
             obj(json!({"path": string("Destination (default: the document's current path)")}), &[]),
             false,
         ),

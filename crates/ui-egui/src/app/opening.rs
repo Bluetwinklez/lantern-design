@@ -150,7 +150,7 @@ mod tests {
         let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
         let mut sends = Vec::new();
         for title in ["First", "Second"] {
-            let path = dir.path().join(format!("{title}.designcraft")).to_string_lossy().into_owned();
+            let path = dir.path().join(format!("{title}.ldesign")).to_string_lossy().into_owned();
             let mut writer = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
             writer.run("file.new", json!({"title": title})).unwrap();
             writer.run("file.saveAs", json!({"path": path})).unwrap();

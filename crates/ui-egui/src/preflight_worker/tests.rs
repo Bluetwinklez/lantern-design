@@ -78,7 +78,7 @@ fn a_new_save_path_or_font_reload_is_checked_again() {
     assert!(super::issues(&mut app, &ctx).is_some());
     assert_eq!(app.preflight.inline_checks, 1);
     let dir = tempfile::tempdir().unwrap();
-    app.run("file.saveAs", json!({"path": dir.path().join("a.designcraft").to_string_lossy()})).unwrap();
+    app.run("file.saveAs", json!({"path": dir.path().join("a.ldesign").to_string_lossy()})).unwrap();
     assert!(super::issues(&mut app, &ctx).is_some());
     assert_eq!(app.preflight.inline_checks, 2, "saved under a path");
     app.session.cache = Arc::new(lantern_design_compose::Cache::new());

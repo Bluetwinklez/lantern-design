@@ -69,7 +69,7 @@ fn a_layer_used_only_by_a_grouped_object_is_kept() {
     assert!(dark_coverage(&s) >= baseline * 3 / 4, "the large grouped rectangle must still draw");
 
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("delete-unused.designcraft");
+    let path = dir.path().join("delete-unused.ldesign");
     s.execute("file.saveAs", &json!({"path": path})).unwrap();
     let mut reopened = Session::new();
     reopened.execute("file.open", &json!({"path": path})).unwrap();

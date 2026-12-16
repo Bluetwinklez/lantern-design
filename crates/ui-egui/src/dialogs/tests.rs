@@ -762,7 +762,7 @@ fn diagonal_lines_dialog_is_refused_after_its_document_is_reverted() {
     let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
     let tid = table_document_for_diagonals(&mut app);
     let dir = tempfile::tempdir().unwrap();
-    app.run("file.saveAs", json!({"path": dir.path().join("diagonal.designcraft")})).unwrap();
+    app.run("file.saveAs", json!({"path": dir.path().join("diagonal.ldesign")})).unwrap();
     app.run("table.setCell", json!({"row": 1, "col": 1, "text": "unsaved"})).unwrap();
     app.run("app.diagonalLinesDialog", json!({})).unwrap();
     app.ui.dialog.as_mut().unwrap().fields.insert("lines".into(), json!("crossed"));
@@ -1601,7 +1601,7 @@ fn justification_dialog_sets_auto_leading_and_single_word_justification() {
 
     // Saved and opened again, natively and through IDML.
     let native = app.run("file.serialize", json!({})).unwrap();
-    app.run("file.openBytes", json!({"name": "justify.designcraft", "base64": native["base64"]})).unwrap();
+    app.run("file.openBytes", json!({"name": "justify.ldesign", "base64": native["base64"]})).unwrap();
     assert_eq!(both(&mut app, &story, 0), (json!(1.5), json!("center")));
     let idml = app.run("file.exportIdml", json!({})).unwrap();
     app.run("file.openBytes", json!({"name": "justify.idml", "base64": idml["base64"]})).unwrap();
@@ -1961,7 +1961,7 @@ fn text_frame_options_from_the_type_tool_are_refused_after_revert() {
     let mut app = crate::DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({})).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    app.run("file.saveAs", json!({"path": dir.path().join("revert.designcraft")})).unwrap();
+    app.run("file.saveAs", json!({"path": dir.path().join("revert.ldesign")})).unwrap();
     let a = app.run("frame.create", json!({"rect": [36, 36, 300, 120], "content": "text", "text": "Unsaved"})).unwrap();
     app.run("text.select", json!({"story": a["story"], "anchor": 1})).unwrap();
     let mut d = Dialog::new("textFrameOptions", json!({}));
@@ -3062,7 +3062,7 @@ fn find_scope_dialog_buttons_retain_nonempty_hits_and_change_all() {
     assert_eq!(app.session.doc().unwrap().doc.story(sid).unwrap().text, "red red | red");
     app.run("edit.redo", json!({})).unwrap();
     let native = app.run("file.serialize", json!({})).unwrap();
-    app.run("file.openBytes", json!({"name": "scope.designcraft", "base64": native["base64"]})).unwrap();
+    app.run("file.openBytes", json!({"name": "scope.ldesign", "base64": native["base64"]})).unwrap();
     assert_eq!(app.session.doc().unwrap().doc.story(sid).unwrap().text, "blue blue | red");
 }
 
@@ -3175,7 +3175,7 @@ fn find_scope_dialog_word_reselection_limits_count_and_change_buttons() {
 #[test]
 fn find_scope_dialog_failed_native_drop_alert_releases_bounds() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("broken.designcraft");
+    let path = directory.path().join("broken.ldesign");
     std::fs::write(&path, b"not a native document").unwrap();
     for dismissal in ["OK", "Escape", "control"] {
         let (mut app, ctx, screen, sid) = scope_dialog();
@@ -6029,8 +6029,8 @@ fn toc_bookmarks_checkbox_sets_and_reopens_the_persisted_option() {
 fn layout_dialogs_generate_and_reopen_with_book_scope() {
     let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
     let dir = tempfile::tempdir().unwrap();
-    let chapter = dir.path().join("chapter.designcraft");
-    let book = dir.path().join("guide.dcbook");
+    let chapter = dir.path().join("chapter.ldesign");
+    let book = dir.path().join("guide.ldesignbook");
     app.run("file.newSample", json!({})).unwrap();
     app.run("file.saveAs", json!({"path": chapter.to_string_lossy()})).unwrap();
     app.run("book.new", json!({"path": book.to_string_lossy()})).unwrap();

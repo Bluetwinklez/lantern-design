@@ -30,7 +30,7 @@ fn nest_groups(session: &mut Session, mut group: Value) {
 #[test]
 fn a_document_with_a_placed_image_saves_and_reopens_with_its_image_bytes() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("placed.designcraft");
+    let path = dir.path().join("placed.ldesign");
     let mut session = Session::new();
     session.execute("file.new", &json!({})).unwrap();
     let png = lantern_design_render::Rendered { width: 4, height: 3, pixels: vec![200; 4 * 3 * 4] }.to_png();
@@ -50,7 +50,7 @@ fn a_document_with_a_placed_image_saves_and_reopens_with_its_image_bytes() {
 #[test]
 fn nested_group_save_is_readable_or_preserves_the_good_file_and_dirty_edits() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("nested.designcraft");
+    let path = dir.path().join("nested.ldesign");
     let (mut session, root) = document_with_text();
     session.execute("file.saveAs", &json!({"path": path})).unwrap();
     let good_bytes = std::fs::read(&path).unwrap();

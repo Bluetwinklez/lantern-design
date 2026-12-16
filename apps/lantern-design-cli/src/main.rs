@@ -2,7 +2,7 @@
 //! Headless Lantern Design.
 //!
 //! ```text
-//! lantern-design-cli run [--in FILE.designcraft|FILE.idml | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--outline-text] [--export OUT.png|.jpg|.pdf|.designcraft|.idml|.epub|.pptx|.html|.rtf|.txt] [--all-pages DIR]
+//! lantern-design-cli run [--in FILE.ldesign|FILE.idml | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--outline-text] [--export OUT.png|.jpg|.pdf|.ldesign|.idml|.epub|.pptx|.html|.rtf|.txt] [--all-pages DIR]
 //!                                      # --page, --scale, --pdf-options and --outline-text apply to the exports that follow them
 //!                                      # .rtf and .txt hold the story being edited or of the selected frame
 //! lantern-design-cli commands [FILTER]   # list commands (JSON), optionally only ids/labels/menus containing FILTER
@@ -17,7 +17,7 @@
 //! lantern-design-cli bench FILE [--runs N]  # the same measurements on one document
 //! lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a|ua] [--ua]   # the built-in PDF/X-4 or PDF/X-1a checks (default:
 //!                                      # the file's own GTS_PDFXVersion), or the PDF/UA-1 checks with --ua
-//! lantern-design-cli thumbnail FILE.designcraft OUT.png [SIZE]   # the file's first-page preview, fitted to SIZE
+//! lantern-design-cli thumbnail FILE.ldesign OUT.png [SIZE]   # the file's first-page preview, fitted to SIZE
 //!                                      # (the freedesktop thumbnailer for Linux file managers)
 //! lantern-design-cli links                   # Releases, GitHub, issues and Lantern links
 //! lantern-design-cli --version               # print the version
@@ -43,7 +43,7 @@ use lantern_design_engine::Session;
 use serde_json::{Value, json};
 
 /// The usage block. Shared by `--help` (stdout, success) and an unknown command (stderr, failure).
-const USAGE: &str = "usage: lantern-design-cli run [--in FILE | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--outline-text] [--export OUT] [--all-pages DIR]\n         (--page, --scale, --pdf-options and --outline-text apply to the exports that follow them)\n       lantern-design-cli commands [FILTER]\n       lantern-design-cli describe COMMAND\n       lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]\n       lantern-design-cli app [--port PORT] COMMAND [JSON] | --method METHOD [JSON]\n       lantern-design-cli mcp [--connect PORT] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]...\n         the roots confine every file the agent's commands read (open, placed images, data sources, libraries) and\n         write (save, export, package) to those folders, links followed. Each may be given more than once; a kind\n         left out grants none of its access.\n         They run the in-process server, so they conflict with --connect (a running app is not confined by them).\n       lantern-design-cli perf [--pages N] [--frames N] [--chars N] [--images N] [--runs N] [--strict]\n       lantern-design-cli bench FILE [--runs N]\n       lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a|ua] [--ua]  # built-in PDF/X checks (including visible unembedded fonts; the standard defaults to the file's own), or PDF/UA-1 with --ua\n       lantern-design-cli thumbnail FILE.designcraft OUT.png [SIZE]  # the saved first-page preview, at most SIZE px\n       lantern-design-cli links\n       lantern-design-cli --version";
+const USAGE: &str = "usage: lantern-design-cli run [--in FILE | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--outline-text] [--export OUT] [--all-pages DIR]\n         (--page, --scale, --pdf-options and --outline-text apply to the exports that follow them)\n       lantern-design-cli commands [FILTER]\n       lantern-design-cli describe COMMAND\n       lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]\n       lantern-design-cli app [--port PORT] COMMAND [JSON] | --method METHOD [JSON]\n       lantern-design-cli mcp [--connect PORT] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]...\n         the roots confine every file the agent's commands read (open, placed images, data sources, libraries) and\n         write (save, export, package) to those folders, links followed. Each may be given more than once; a kind\n         left out grants none of its access.\n         They run the in-process server, so they conflict with --connect (a running app is not confined by them).\n       lantern-design-cli perf [--pages N] [--frames N] [--chars N] [--images N] [--runs N] [--strict]\n       lantern-design-cli bench FILE [--runs N]\n       lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a|ua] [--ua]  # built-in PDF/X checks (including visible unembedded fonts; the standard defaults to the file's own), or PDF/UA-1 with --ua\n       lantern-design-cli thumbnail FILE.ldesign OUT.png [SIZE]  # the saved first-page preview, at most SIZE px\n       lantern-design-cli links\n       lantern-design-cli --version";
 
 /// `script --help`: the script syntax, otherwise only in `describe script.run` and docs/agents.md.
 const SCRIPT_HELP: &str = r#"usage: lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]
@@ -71,8 +71,8 @@ Most commands ignore parameters they do not know instead of rejecting them: chec
 with `lantern-design-cli describe COMMAND`.
 
 Options:
-  --in FILE / --sample   open a document (.designcraft or .idml) or the sample first
-  --save OUT             save as .designcraft after the script succeeds
+  --in FILE / --sample   open a document (.ldesign, .designcraft, .dcdoc or .idml) or the sample first
+  --save OUT             save as .ldesign after the script succeeds
   --export OUT           export after the script succeeds (.pdf, .idml, .epub, .pptx, .png, .jpg); repeatable
   --keep-going           run every step, recording failures as {"error": ...} results
 
@@ -310,12 +310,12 @@ fn validate_pdf(args: &[String]) -> Result<(), String> {
     if valid { Ok(()) } else { Err(format!("{path} failed {name} validation")) }
 }
 
-/// `thumbnail FILE OUT [SIZE]`: the first-page preview saved in a `.designcraft` file, as a PNG
+/// `thumbnail FILE OUT [SIZE]`: the first-page preview saved in a `.ldesign` file, as a PNG
 /// whose longer side is at most SIZE pixels (never enlarged). It is the freedesktop thumbnailer
 /// (`packaging/linux/io.github.bluetwinklez.lantern-design.thumbnailer`), so it only reads the preview: a file
 /// without one fails, and the file manager keeps the file type's icon.
 fn thumbnail(args: &[String]) -> Result<(), String> {
-    const USAGE: &str = "usage: lantern-design-cli thumbnail FILE.designcraft OUT.png [SIZE]";
+    const USAGE: &str = "usage: lantern-design-cli thumbnail FILE.ldesign OUT.png [SIZE]";
     let [input, out, rest @ ..] = args else { return Err(USAGE.into()) };
     let size = match rest {
         [] => None,
@@ -478,7 +478,7 @@ impl Export {
         Ok(match ext.as_deref() {
             None | Some("png" | "jpg" | "jpeg") => Export::Image,
             Some("pdf") => Export::Pdf,
-            Some("designcraft") => Export::Document,
+            Some(ext) if lantern_design_engine::cmd::is_native_extension(ext) => Export::Document,
             Some("idml") => Export::Command("file.exportIdml"),
             Some("epub") => Export::Command("file.exportEpub"),
             Some("pptx") => Export::Pptx,
@@ -486,7 +486,7 @@ impl Export {
             // The story being edited or of the selected frame.
             Some("rtf" | "txt") => Export::Command("file.exportText"),
             Some(_) => {
-                return Err(format!("--export {out}: unknown file type (.png, .jpg, .pdf, .designcraft, .idml, .epub, .pptx, .html, .rtf, .txt)"));
+                return Err(format!("--export {out}: unknown file type (.png, .jpg, .pdf, .ldesign, .idml, .epub, .pptx, .html, .rtf, .txt)"));
             }
         })
     }

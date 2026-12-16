@@ -1,6 +1,6 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! Object Library: a file of reusable objects (each a snippet: items with their stories, styles,
-//! swatches and images). New, open, add the selection, place, remove; saved as `.dclib` JSON.
+//! swatches and images). New, open, add the selection, place, remove; saved as `.ldesignlib` JSON.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,7 +13,7 @@ use crate::{Result, Session};
 pub struct LibraryItem {
     pub name: String,
     pub description: String,
-    /// A `.designcraft` snippet, base64.
+    /// A `.ldesign` snippet, base64.
     pub snippet: String,
 }
 
@@ -47,7 +47,9 @@ fn no_library() -> crate::EngineError {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(noundo "library.new", "New Library", ["File", "New"], None, "{path?} — an empty Object Library (saved to `path` when given)", always, |s, p| {
-            let lib = Library { path: str_param(p, "path").map(str::to_string), items: vec![] };
+            let path = str_param(p, "path")
+                .map(|path| super::with_native_extension(path, "ldesignlib", |ext| ext.eq_ignore_ascii_case("dclib")));
+            let lib = Library { path, items: vec![] };
             lib.save()?;
             s.library = Some(lib);
             ok()
@@ -176,10 +178,14 @@ mod tests {
     fn library_round_trip() {
         let dir = std::env::temp_dir().join(format!("dc-lib-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("brand.dclib").to_string_lossy().to_string();
+        let path = dir.join("brand.ldesignlib");
+        let legacy = dir.join("brand.dclib");
+        std::fs::write(&legacy, br#"{"items":[]}"#).unwrap();
         let mut s = Session::new();
         s.execute("file.new", &json!({})).unwrap();
-        s.execute("library.new", &json!({"path": path})).unwrap();
+        assert_eq!(s.execute("library.open", &json!({"path": legacy})).unwrap()["items"], 0);
+        s.execute("library.new", &json!({"path": legacy})).unwrap();
+        assert_eq!(std::fs::read(&legacy).unwrap(), br#"{"items":[]}"#);
         let r = s.execute("frame.create", &json!({"rect": [72, 72, 172, 122], "content": "text", "text": "Logo", "caret": false})).unwrap();
         s.execute("library.add", &json!({"name": "Logo block"})).unwrap();
         // A fresh session opens the saved library and places the item into another document.

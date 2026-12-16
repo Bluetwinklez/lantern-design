@@ -8,19 +8,36 @@ use std::hash::BuildHasher;
 use std::sync::Arc;
 
 use lantern_design_doc::{AssetData, AssetId, Document, LinkedSource, Storage};
-#[cfg(test)]
 use serde_json::Value;
 #[cfg(test)]
 use std::collections::HashSet;
 
-pub use lantern_lantern_design_format::{
-    EXTENSION, Error as FormatError, MAX_PREVIEW_BYTES, MIME, PREVIEW, VERSION, is_lantern_design, read_preview, starts_lantern_design,
+pub use lantern_lantern_design_format::{Error as FormatError, MAX_PREVIEW_BYTES, PREVIEW, VERSION, is_lantern_design, read_preview};
+
+pub const EXTENSION: &str = "ldesign";
+pub const MIME: &str = "application/x-lantern-design";
+
+const BUNDLE: lantern_document_bundle::Spec<'static> = lantern_document_bundle::Spec {
+    mimetype_entry: "mimetype",
+    mimetype: MIME,
+    metadata_entry: "meta.json",
+    document_entry: "document.json",
+    preview_entry: PREVIEW,
+    assets_directory: "assets",
+    proxies_directory: lantern_lantern_design_format::PROXIES_DIRECTORY,
+    format_name: "lantern-design",
+    legacy_assets_field: Some("assetData"),
 };
+
+/// Whether the ZIP starts with either native format's stored mimetype entry.
+pub fn starts_lantern_design(bytes: &[u8]) -> bool {
+    lantern_document_bundle::starts_with_mimetype(bytes, BUNDLE) || lantern_lantern_design_format::starts_lantern_design(bytes)
+}
 
 #[cfg(test)]
 mod tests;
 
-/// Serialize a Lantern Design document to `.designcraft` bytes.
+/// Serialize a Lantern Design document to `.ldesign` bytes.
 pub fn save(doc: &Document) -> Result<Vec<u8>, FormatError> {
     save_with_preview(doc, None)
 }
@@ -58,7 +75,12 @@ pub fn write<W: std::io::Write + std::io::Seek>(out: &mut W, doc: &Document, pre
     }
     let assets = owned_assets.iter().map(|(id, mime, data)| lantern_lantern_design_format::Asset { id, mime, data }).collect::<Vec<_>>();
     let proxies = owned_proxies.iter().map(|(id, mime, data)| lantern_lantern_design_format::Asset { id, mime, data }).collect::<Vec<_>>();
-    lantern_lantern_design_format::write_to(out, &compact, concat!("Lantern Design ", env!("CARGO_PKG_VERSION")), preview, &assets, &proxies)
+    // Use the shared codec's schema version and the shared ZIP writer with Lantern's markers.
+    let value = serde_json::to_value(&compact).map_err(|error| FormatError::Io(error.to_string()))?;
+    let version = lantern_lantern_design_format::required_version(&value, &assets);
+    let json = serde_json::to_vec_pretty(&value).map_err(|error| FormatError::Io(error.to_string()))?;
+    lantern_document_bundle::write_to(out, &json, version, concat!("Lantern Design ", env!("CARGO_PKG_VERSION")), preview, &assets, &proxies, BUNDLE)
+        .map_err(Into::into)
 }
 
 /// The shared writer accepts deeper JSON than its bounded reader. Check the actual encoding,
@@ -86,8 +108,9 @@ fn required_version(doc: &Document) -> u32 {
     lantern_lantern_design_format::required_version(&value, &assets)
 }
 
-/// Read `.designcraft` bytes (ZIP, or legacy single JSON).
+/// Read `.ldesign` bytes (ZIP, or legacy single JSON).
 pub fn load(bytes: &[u8]) -> Result<Document, FormatError> {
+    // Both ZIP markers use the same layout. The shared reader reads its entries by name.
     let loaded = lantern_lantern_design_format::load::<Document>(bytes)?;
     let mut doc = loaded.document;
     let fingerprint = std::collections::hash_map::RandomState::new();

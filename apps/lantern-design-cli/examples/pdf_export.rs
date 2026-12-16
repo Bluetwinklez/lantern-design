@@ -45,7 +45,7 @@ fn main() -> Result<(), String> {
         builder.mode(0o700);
     }
     builder.create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let file = dir.join("stress.designcraft");
+    let file = dir.join("stress.ldesign");
     let keep = out.is_some();
     let pdf = out.map_or_else(|| dir.join("stress.pdf"), std::path::PathBuf::from);
     std::fs::write(&file, bytes).map_err(|e| e.to_string())?;

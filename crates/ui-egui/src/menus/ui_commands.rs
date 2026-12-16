@@ -32,7 +32,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "app.loadParagraphStyles",
         "Load Paragraph Styles…",
         None,
-        "{} — pick a document (.designcraft or .idml) and choose which of its paragraph styles to load (style.load)",
+        "{} — pick a document (.ldesign or .idml) and choose which of its paragraph styles to load (style.load)",
     ),
     ("app.loadCharacterStyles", "Load Character Styles…", None, "{} — the same for its character styles"),
     ("app.loadTextStyles", "Load All Text Styles…", None, "{} — the same for its paragraph and character styles"),
