@@ -26,6 +26,18 @@ fn saved_preferences_preserve_valid_layouts_and_hidden_origins() {
 }
 
 #[test]
+fn workspace_lock_is_saved_in_preferences_and_defaults_to_unlocked() {
+    let mut app = DesignApp::new(lantern_design_engine::Session::new(), Default::default());
+    app.ui = load(json!({}));
+    assert!(!app.ui.workspace_locked);
+
+    app.run("window.workspace.lock", json!({})).unwrap();
+    let saved = serde_json::to_value(&app.ui).unwrap();
+    assert_eq!(saved["workspaceLocked"], true);
+    assert!(load(saved).workspace_locked);
+}
+
+#[test]
 fn future_layouts_recover_independently_without_resetting_preferences_or_workspaces() {
     let original = populated();
     for field in ["docking", "dockingHidden"] {

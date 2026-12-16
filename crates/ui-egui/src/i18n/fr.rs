@@ -2,21 +2,6 @@
 //! French translations of the strings the shared table in `i18n.rs` has no row for,
 //! written from the English source using ordinary French desktop-publishing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
-    ("Lock Workspace", "Verrouiller l’espace de travail"),
-    ("Workspace is locked.", "L’espace de travail est verrouillé."),
-    ("Filter Records", "Filtrer les enregistrements"),
-    ("Sort Records", "Trier les enregistrements"),
-    ("Contains", "Contient"),
-    ("Regular Expression", "Expression régulière"),
-    ("Descending", "Décroissant"),
-    ("Value", "Valeur"),
-    ("Invalid record filter or sort.", "Filtre ou tri des enregistrements non valide."),
-    ("Record Count", "Nombre d’enregistrements"),
-    ("Convert All Text to Outlines", "Convertir tout le texte en tracés"),
-    (
-        "Outlined text cannot be searched, copied, or read by assistive technology.",
-        "Le texte vectorisé ne peut être ni recherché, ni copié, ni lu par les technologies d’assistance.",
-    ),
     ("% of all commits", "% de tous les commits"),
     ("(any)", "(quelconque)"),
     ("(unchanged)", "(inchangé)"),

@@ -99,9 +99,6 @@ pub struct SavedWorkspace {
     /// Custom panel membership and placement; absent in older workspace files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docking: Option<lantern_ui::docking::Layout<String>>,
-    /// Protect the panel arrangement against moves, floating and closing panels.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub workspace_locked: bool,
     #[serde(default, skip_serializing_if = "HiddenPanels::is_empty")]
     pub docking_hidden: HiddenPanels,
     /// The workspace's own iconic column (see [`UiState::icon_groups`]).
@@ -321,6 +318,9 @@ pub struct UiState {
     /// (`panel_docking::default_layout`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docking: Option<lantern_ui::docking::Layout<String>>,
+    /// Protect the panel arrangement against moves, floating and closing panels.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_locked: bool,
     #[serde(default, skip_serializing_if = "HiddenPanels::is_empty")]
     pub docking_hidden: HiddenPanels,
     /// The panel (or the canvas) last clicked or selected in the docking layout, while the panel
