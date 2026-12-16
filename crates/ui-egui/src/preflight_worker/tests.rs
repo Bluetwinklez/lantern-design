@@ -334,6 +334,31 @@ fn the_first_check_shows_as_checking() {
     assert!(h.query_by_label("No errors").is_none());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn preflight_panel_shows_a_heading_warning_in_the_interface_language() {
+    let mut app = crate::DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+    app.ui.language = "de".into();
+    app.ui.dock_tab = "properties".into();
+    app.run("file.new", json!({"pages": 1})).unwrap();
+    app.run("style.paragraph.create", json!({"name": "Opening"})).unwrap();
+    app.run("style.exportTag", json!({"style": "Opening", "tag": "h2"})).unwrap();
+    let frame = app.run("frame.create", json!({"rect": [72, 72, 400, 300], "content": "text", "text": "Opening"})).unwrap();
+    app.run("text.select", json!({"story": frame["story"], "anchor": 0, "focus": 0})).unwrap();
+    app.run("style.paragraph.apply", json!({"name": "Opening"})).unwrap();
+    app.run("edit.deselectAll", json!({})).unwrap();
+
+    super::start_worker(&mut app, &egui::Context::default());
+    let mut h = test_window::open(app, vec2(1200.0, 700.0));
+    h.state_mut().app.run("window.panel", json!({"panel": "preflight"})).unwrap();
+    h.run_steps(1);
+    if !found(&h.state().app).is_some_and(|(_, current)| current) {
+        wait_for_worker(&mut h.state_mut().app);
+    }
+    h.run_steps(1);
+    assert!(h.query_by_label("⚠  Die erste Überschrift sollte Ebene 1 verwenden.").is_some());
+}
+
 /// Waiting for a worker that ended before it answered fails the test instead of leaving it
 /// waiting.
 #[cfg(not(target_arch = "wasm32"))]

@@ -3,6 +3,16 @@
 //! are welcome. Terminology follows common Polish DTP usage
 //! (rozkładówka, łam, strona wzorcowa, obszar informacyjny) and the sibling Lantern catalogs.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "Importuj ustawienia PDF…"),
+    ("Export PDF Settings…", "Eksportuj ustawienia PDF…"),
+    ("Could not import PDF settings.", "Nie udało się zaimportować ustawień PDF."),
+    ("Could not export PDF settings.", "Nie udało się wyeksportować ustawień PDF."),
+    ("Imported supported PDF settings.", "Zaimportowano obsługiwane ustawienia PDF."),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "Przenosi znaczniki drukarskie, spad dokumentu, rozkładówki i obsługiwane standardy PDF."),
+    ("PDF Settings", "Ustawienia PDF"),
+    ("Include Book", "Uwzględnij książkę"),
+    ("The first heading should use heading level 1.", "Pierwszy nagłówek powinien mieć poziom 1."),
+    ("This heading skips a level.", "Ten nagłówek pomija poziom."),
     ("Lock Workspace", "Zablokuj obszar roboczy"),
     ("Workspace is locked.", "Obszar roboczy jest zablokowany."),
     ("Filter Records", "Filtruj rekordy"),

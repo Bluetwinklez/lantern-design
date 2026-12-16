@@ -1176,6 +1176,9 @@ pub struct Toc {
     pub entries: Vec<TocEntry>,
     #[serde(default)]
     pub page_numbers: bool,
+    /// Collect headings from all chapters of the open book.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_book: bool,
     /// Paragraph style of the title; `None` is the generated "TOC Title" style.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_style: Option<String>,

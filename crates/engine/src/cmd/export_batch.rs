@@ -10,11 +10,13 @@ use serde_json::{Value, json};
 use super::{CommandSpec, bad, cmd, has_doc, ok, str_param};
 use crate::{EngineError, Result, Session};
 
+mod joboptions;
+
 const ID: &str = "file.exportBatch";
 /// The most files one export writes.
 const MAX_FILES: usize = 5_000;
 /// The most versions in a job.
-const MAX_VERSIONS: usize = 24;
+pub const MAX_VERSIONS: usize = 24;
 /// The most pixels in one exported image (the limit EPUB page images have: an RGBA buffer of
 /// about 320 MB before encoding).
 const MAX_PIXELS: f64 = 8.0e7;
@@ -172,6 +174,10 @@ pub fn builtin_presets() -> Vec<ExportPreset> {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
+        cmd!(query "file.readPdfSettings", "Import PDF Settings…", [], None,
+            "{path?, text?} — read one PDF version from a .joboptions file or its text → {version}", super::always, |_, p| read_pdf_settings(p)),
+        cmd!(noundo "file.writePdfSettings", "Export PDF Settings…", [], None,
+            "{version, path?} — write the supported settings of one PDF version → {path} or {text}", super::always, |_, p| write_pdf_settings(p)),
         cmd!(noundo "file.exportBatch", "Export Layouts and Versions…", ["File"], None,
             "{job?: {layouts?: [layout names] (default all), combine?: bool (PDF: all the layouts in one file), fileName?: \"{document} - {layout}\" (also {version}, {date}), versions: [{name, format: pdf|png|jpeg, bleed?, marks?: {crop?, bleed?, pageInfo?}, standard?: none|x4|a2b, spreads?, compressImages?, outlineText?, ppi?: 150, quality?: 85}], folders?: bool (default true: a folder per version)}, preset?: name (instead of or under `job`), dir?: folder to write into, dryRun?: bool (list the files only), date?: \"YYYY-MM-DD\" (for {date})} → {files: [{path, version, layout, pages, bytes, base64? (no dir)}], warnings}",
             has_doc, export_batch),
@@ -193,6 +199,56 @@ pub fn specs() -> Vec<CommandSpec> {
             ok()
         }),
     ]
+}
+
+fn read_pdf_settings(p: &Value) -> Result<Value> {
+    const CMD: &str = "file.readPdfSettings";
+    let version = if let Some(text) = str_param(p, "text") {
+        pdf_settings_version(text.as_bytes(), "PDF")
+    } else if let Some(path) = str_param(p, "path") {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !crate::io::is_file(path) {
+                return Err(bad(CMD, "Select a PDF settings file."));
+            }
+            let bytes = crate::io::read_capped(path, joboptions::MAX_BYTES as u64).map_err(|e| EngineError::Other(e.to_string()))?;
+            pdf_settings_version(&bytes, path)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = path;
+            return Err(bad(CMD, "Select a PDF settings file."));
+        }
+    } else {
+        return Err(bad(CMD, "Select a PDF settings file."));
+    }?;
+    Ok(json!({"version": version}))
+}
+
+/// Decode the settings from an already-selected file, including a browser upload.
+pub fn pdf_settings_version(bytes: &[u8], file_name: &str) -> Result<ExportVersion> {
+    let name = std::path::Path::new(file_name).file_stem().and_then(|s| s.to_str()).map(safe_name).unwrap_or_else(|| "PDF".into());
+    joboptions::decode(bytes, name).map_err(|message| bad("file.readPdfSettings", message))
+}
+
+fn write_pdf_settings(p: &Value) -> Result<Value> {
+    const CMD: &str = "file.writePdfSettings";
+    let version: ExportVersion = serde_json::from_value(p.get("version").ok_or_else(|| bad(CMD, "`version` required"))?.clone())
+        .map_err(|e| bad(CMD, e.to_string()))?;
+    let text = joboptions::encode(&version).map_err(|message| bad(CMD, message))?;
+    if let Some(path) = str_param(p, "path") {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::io::write_file(path, text.as_bytes()).map_err(EngineError::Other)?;
+            return Ok(json!({"path": path}));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = path;
+            return Err(bad(CMD, "Export requires a file system."));
+        }
+    }
+    Ok(json!({"text": text}))
 }
 
 fn save_preset(s: &mut Session, p: &Value) -> Result<Value> {
@@ -233,7 +289,7 @@ fn job_param(cmd: &str, v: &Value) -> Result<ExportJob> {
         v.ppi = v.ppi.clamp(36.0, 1200.0);
         v.quality = v.quality.clamp(1, 100);
         if lantern_design_pdf::Standard::parse(&v.standard).is_none() {
-            return Err(bad(cmd, format!("version `{}`: unknown standard `{}` (none, x4, a2b)", v.name, v.standard)));
+            return Err(bad(cmd, format!("version `{}`: unknown standard `{}` (none, x4, x1a, a2b)", v.name, v.standard)));
         }
     }
     Ok(job)

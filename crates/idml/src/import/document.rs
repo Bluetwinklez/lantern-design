@@ -288,6 +288,6 @@ impl<'r> Importer<'r> {
         let title: String = toc.title.as_deref().unwrap_or("").chars().filter(|c| !matches!(c, '\n' | '\r' | '\u{2029}')).take(1024).collect();
         let title_style = known(toc.title_style.as_deref()).filter(|n| n != "TOC Title");
         let create_bookmarks = toc.create_bookmarks == Some(true);
-        Some(lantern_design_doc::Toc { story, title, entries, page_numbers: true, title_style, create_bookmarks })
+        Some(lantern_design_doc::Toc { story, title, entries, page_numbers: true, include_book: false, title_style, create_bookmarks })
     }
 }

@@ -51,6 +51,9 @@ pub struct IndexRef {
 pub struct IndexSpec {
     pub story: StoryId,
     pub title: String,
+    /// Collect page references from all chapters of the open book.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_book: bool,
     /// Include Index Section Headings (A, B, C…).
     pub section_headings: bool,
     /// Run-in: subtopics follow their topic in one paragraph (else nested paragraphs).
@@ -68,6 +71,7 @@ impl Default for IndexSpec {
         IndexSpec {
             story: StoryId(0),
             title: "Index".into(),
+            include_book: false,
             section_headings: true,
             run_in: false,
             following_topic: "  ".into(),

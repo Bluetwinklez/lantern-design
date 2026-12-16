@@ -463,6 +463,8 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
                 rfd::AsyncFileDialog::new().add_filter("Swatch Exchange (ASE)", &["ase"])
             } else if request.purpose == "shortcuts" {
                 rfd::AsyncFileDialog::new().add_filter("Shortcut set (JSON, InDesign text)", &["json", "txt"])
+            } else if request.purpose == "joboptions" {
+                rfd::AsyncFileDialog::new().add_filter("JOBOPTIONS", &["joboptions"])
             } else if request.purpose.starts_with("relink") {
                 rfd::AsyncFileDialog::new().add_filter("Graphics", GRAPHIC_EXTS)
             } else if request.purpose == "place" {

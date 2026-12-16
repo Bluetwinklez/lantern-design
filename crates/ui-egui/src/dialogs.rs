@@ -9193,6 +9193,14 @@ fn command_form(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     let dim = crate::theme::Tokens::get(ui.ctx()).text_dim;
     egui::Grid::new("cmdform").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
         for f in &fields {
+            if d.id == "cmd:index.generate" && f.key == "includeBook" {
+                if app.session.book.is_some() || d.b("includeBook") {
+                    check(ui, d, "includeBook", crate::i18n::tr(&app.ui.language, INCLUDE_BOOK));
+                    ui.label("");
+                    ui.end_row();
+                }
+                continue;
+            }
             ui.label(crate::rtl::widget(
                 ui,
                 format!("{}{}", crate::i18n::tr(&app.ui.language, &humanize(&f.key)), if f.optional { "" } else { " *" }),
@@ -9239,6 +9247,7 @@ fn drop_unchanged_size(d: &Dialog, p: &mut Map<String, Value>) {
 const STEP_AND_REPEAT: &str = "cmd:edit.stepAndRepeat";
 pub(crate) const CORNER_OPTIONS: &str = "cmd:object.cornerOptions";
 const TOC: &str = "cmd:toc.generate";
+pub(crate) const INCLUDE_BOOK: &str = "Include Book";
 
 /// One included style of the Table of Contents dialog, as `toc.generate` takes it, with the
 /// separator in the dialog's notation (`^t` a tab).
@@ -9316,6 +9325,7 @@ pub fn open_toc(app: &mut DesignApp) {
         "hasToc": toc.is_some(),
         "replace": toc.is_some(),
         "createBookmarks": toc.is_none_or(|t| t.create_bookmarks),
+        "includeBook": toc.is_some_and(|t| t.include_book),
     });
     app.ui.dialog = Some(Dialog::new(TOC, fields));
 }
@@ -9344,7 +9354,11 @@ fn toc_params(app: &DesignApp, d: &Dialog) -> Value {
             e
         })
         .collect();
-    let mut p = json!({"title": d.s("title"), "entries": entries, "replace": d.b("replace"), "createBookmarks": d.b("createBookmarks")});
+    let include_book = d.b("includeBook");
+    let mut p = json!({
+        "title": d.s("title"), "entries": entries, "replace": d.b("replace"),
+        "includeBook": include_book, "createBookmarks": d.b("createBookmarks") && !include_book,
+    });
     let title_style = d.s("titleStyle");
     if !title_style.is_empty() {
         p["titleStyle"] = json!(title_style);
@@ -9533,7 +9547,11 @@ fn toc_dialog(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     }
     ui.add_space(8.0);
     crate::rtl::label(ui, egui::RichText::new(tr("Options")).font(semibold(12.0)));
-    check(ui, d, "createBookmarks", &tr("Create PDF Bookmarks"));
+    if app.session.book.is_some() || d.b("includeBook") {
+        check(ui, d, "includeBook", &tr(INCLUDE_BOOK));
+    }
+    let include_book = d.b("includeBook");
+    ui.add_enabled_ui(!include_book, |ui| check(ui, d, "createBookmarks", &tr("Create PDF Bookmarks")));
     let has_toc = d.b("hasToc");
     ui.add_enabled_ui(has_toc, |ui| check(ui, d, "replace", &tr("Replace Existing Table of Contents")));
     if let Some(st) = d.fields.get("status").and_then(Value::as_str) {

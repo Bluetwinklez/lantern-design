@@ -1,6 +1,76 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 /// English → [German, French, Spanish, Japanese, Simplified Chinese].
 pub(super) const TABLE: &[(&str, [&str; 5])] = &[
+    (
+        "Import PDF Settings…",
+        [
+            "PDF-Einstellungen importieren…",
+            "Importer les paramètres PDF…",
+            "Importar ajustes de PDF…",
+            "PDF設定を読み込む…",
+            "导入 PDF 设置…",
+        ],
+    ),
+    (
+        "Export PDF Settings…",
+        [
+            "PDF-Einstellungen exportieren…",
+            "Exporter les paramètres PDF…",
+            "Exportar ajustes de PDF…",
+            "PDF設定を書き出す…",
+            "导出 PDF 设置…",
+        ],
+    ),
+    (
+        "Could not import PDF settings.",
+        [
+            "PDF-Einstellungen konnten nicht importiert werden.",
+            "Impossible d’importer les paramètres PDF.",
+            "No se pudieron importar los ajustes de PDF.",
+            "PDF設定を読み込めませんでした。",
+            "无法导入 PDF 设置。",
+        ],
+    ),
+    (
+        "Could not export PDF settings.",
+        [
+            "PDF-Einstellungen konnten nicht exportiert werden.",
+            "Impossible d’exporter les paramètres PDF.",
+            "No se pudieron exportar los ajustes de PDF.",
+            "PDF設定を書き出せませんでした。",
+            "无法导出 PDF 设置。",
+        ],
+    ),
+    (
+        "Imported supported PDF settings.",
+        [
+            "Unterstützte PDF-Einstellungen wurden importiert.",
+            "Les paramètres PDF pris en charge ont été importés.",
+            "Se importaron los ajustes de PDF compatibles.",
+            "対応しているPDF設定を読み込みました。",
+            "已导入受支持的 PDF 设置。",
+        ],
+    ),
+    (
+        "Exchange printer marks, document bleed, spreads and supported PDF standards.",
+        [
+            "Überträgt Druckmarken, Dokumentbeschnitt, Druckbögen und unterstützte PDF-Standards.",
+            "Échange les repères d’impression, le fond perdu du document, les planches et les normes PDF prises en charge.",
+            "Intercambia marcas de impresión, sangrado del documento, pliegos y estándares de PDF compatibles.",
+            "印刷マーク、ドキュメントの裁ち落とし、見開き、対応するPDF規格を交換します。",
+            "交换印刷标记、文档出血、跨页和受支持的 PDF 标准。",
+        ],
+    ),
+    (
+        "PDF Settings",
+        [
+            "PDF-Einstellungen",
+            "Paramètres PDF",
+            "Ajustes de PDF",
+            "PDF設定",
+            "PDF 设置",
+        ],
+    ),
     ("Lock Workspace", ["Arbeitsbereich sperren", "Verrouiller l’espace de travail", "Bloquear espacio de trabajo", "ワークスペースをロック", "锁定工作区"]),
     ("Workspace is locked.", ["Der Arbeitsbereich ist gesperrt.", "L’espace de travail est verrouillé.", "El espacio de trabajo está bloqueado.", "ワークスペースはロックされています。", "工作区已锁定。"]),
     ("Filter Records", ["Datensätze filtern", "Filtrer les enregistrements", "Filtrar registros", "レコードを絞り込む", "筛选记录"]),
@@ -11,6 +81,15 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
     ("Value", ["Wert", "Valeur", "Valor", "値", "值"]),
     ("Invalid record filter or sort.", ["Ungültiger Filter oder ungültige Sortierung.", "Filtre ou tri des enregistrements non valide.", "El filtro o la ordenación de registros no es válido.", "レコードのフィルターまたは並べ替えが無効です。", "记录筛选或排序无效。"]),
     ("Record Count", ["Anzahl der Datensätze", "Nombre d’enregistrements", "Número de registros", "レコード数", "记录数"]),
+    ("Include Book", ["Buch einbeziehen", "Inclure le livre", "Incluir libro", "ブックを含める", "包含书籍"]),
+    (
+        "The first heading should use heading level 1.",
+        ["Die erste Überschrift sollte Ebene 1 verwenden.", "Le premier titre devrait être de niveau 1.", "El primer encabezado debe ser de nivel 1.", "最初の見出しはレベル1にしてください。", "首个标题应使用 1 级标题。"],
+    ),
+    (
+        "This heading skips a level.",
+        ["Diese Überschrift überspringt eine Ebene.", "Ce titre saute un niveau.", "Este encabezado se salta un nivel.", "この見出しはレベルを飛ばしています。", "此标题跳过了一个级别。"],
+    ),
     (
         "Graphics without alternative text: {count}",
         [

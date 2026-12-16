@@ -2,6 +2,16 @@
 //! Original Brazilian Portuguese interface translations, written from the English source
 //! using ordinary Brazilian Portuguese computing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "Importar configurações de PDF…"),
+    ("Export PDF Settings…", "Exportar configurações de PDF…"),
+    ("Could not import PDF settings.", "Não foi possível importar as configurações de PDF."),
+    ("Could not export PDF settings.", "Não foi possível exportar as configurações de PDF."),
+    ("Imported supported PDF settings.", "As configurações de PDF compatíveis foram importadas."),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "Transfere marcas de impressão, sangria do documento, páginas espelhadas e padrões de PDF compatíveis."),
+    ("PDF Settings", "Configurações de PDF"),
+    ("Include Book", "Incluir livro"),
+    ("The first heading should use heading level 1.", "O primeiro título deve usar o nível 1."),
+    ("This heading skips a level.", "Este título pula um nível."),
     ("Workspace is locked.", "A área de trabalho está bloqueada."),
     ("Filter Records", "Filtrar registros"),
     ("Sort Records", "Ordenar registros"),

@@ -4,6 +4,16 @@
 //! The translations are our own; counted nouns are genitive plurals because the caption puts the
 //! category before the number ("страниц: 5"), see `count_label`.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "Импортировать настройки PDF…"),
+    ("Export PDF Settings…", "Экспортировать настройки PDF…"),
+    ("Could not import PDF settings.", "Не удалось импортировать настройки PDF."),
+    ("Could not export PDF settings.", "Не удалось экспортировать настройки PDF."),
+    ("Imported supported PDF settings.", "Поддерживаемые настройки PDF импортированы."),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "Переносит печатные метки, выпуск под обрез, развороты и поддерживаемые стандарты PDF."),
+    ("PDF Settings", "Настройки PDF"),
+    ("Include Book", "Включить книгу"),
+    ("The first heading should use heading level 1.", "Первый заголовок должен иметь уровень 1."),
+    ("This heading skips a level.", "Этот заголовок пропускает уровень."),
     ("Lock Workspace", "Заблокировать рабочую среду"),
     ("Workspace is locked.", "Рабочая среда заблокирована."),
     ("Filter Records", "Фильтровать записи"),

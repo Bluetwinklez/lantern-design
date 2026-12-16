@@ -59,6 +59,11 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         crate::dialogs::open_toc(app);
         return;
     }
+    if params.is_null() && id == "index.generate" {
+        let include_book = app.session.active().and_then(|st| st.doc.index.as_ref()).is_some_and(|index| index.include_book);
+        app.ui.dialog = Some(crate::dialogs::Dialog::new("cmd:index.generate", json!({"includeBook": include_book})));
+        return;
+    }
     if params.is_null() && id == "file.print" {
         crate::dialogs::open_print(app);
         return;

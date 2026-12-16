@@ -405,6 +405,7 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
         "icc" => &[OpenFilter { name: "ICC profile", extensions: &["icc", "icm"] }],
         "coverImage" => &[OpenFilter { name: "Cover image (PNG, JPEG)", extensions: &["png", "jpg", "jpeg"] }],
         "book" => &[OpenFilter { name: "Book", extensions: &["dcbook"] }],
+        "joboptions" => &[OpenFilter { name: "PDF Settings", extensions: &["joboptions"] }],
         "xml" => &[OpenFilter { name: "XML", extensions: &["xml"] }],
         "dtd" => &[OpenFilter { name: "DTD", extensions: &["dtd"] }],
         "library" => &[OpenFilter { name: "Object Library", extensions: &["dclib"] }],

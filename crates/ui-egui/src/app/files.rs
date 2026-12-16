@@ -260,6 +260,10 @@ impl DesignApp {
         // Consecutive images for the same document load the place cursor together.
         let mut files = files.into_iter().peekable();
         while let Some(file) = files.next() {
+            if file.request.purpose == "joboptions" {
+                crate::export_batch_dialog::deliver_settings(self, file);
+                continue;
+            }
             if file.request.purpose == "shortcuts" {
                 shortcut_import::import_delivered(self, &file.bytes);
                 continue;

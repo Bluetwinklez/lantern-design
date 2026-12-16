@@ -21,14 +21,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "Table of Contents…",
             ["Layout"],
             None,
-            "{entries: [{style, level?: 1 (1-9), entryStyle?: paragraph style of its entries (default \"TOC Level n\"), pageNumber?: \"after\"|\"before\"|\"none\", separator?: text between entry and number (default a tab), pageNumberStyle?: character style of the page number, separatorStyle?: character style of the separator, sort?: bool (Sort Entries in Alphabetical Order: among their siblings, each with the entries under it)}] | styles: [names] (levels 1, 2, …), title?: \"Contents\", titleStyle?: paragraph style of the title (default \"TOC Title\"), pageNumbers?: true, createBookmarks?: bool (generate PDF bookmarks; keeps the existing setting when omitted, which is off for a new table), replace?: true (regenerate the existing table of contents in place; false makes a new frame), page?: 1-based page for a new frame (its margins), rect?: [x0,y0,x1,y1] (spread coords)} → {story, entries}",
+            "{entries: [{style, level?: 1 (1-9), entryStyle?: paragraph style of its entries (default \"TOC Level n\"), pageNumber?: \"after\"|\"before\"|\"none\", separator?: text between entry and number (default a tab), pageNumberStyle?: character style of the page number, separatorStyle?: character style of the separator, sort?: bool (Sort Entries in Alphabetical Order: among their siblings, each with the entries under it)}] | styles: [names] (levels 1, 2, …), title?: \"Contents\", titleStyle?: paragraph style of the title (default \"TOC Title\"), pageNumbers?: true, includeBook?: bool (all chapters of the open book; default false), createBookmarks?: bool (document TOC only; keeps the existing setting when omitted), replace?: true (regenerate the existing table of contents in place; false makes a new frame), page?: 1-based page for a new frame (its margins), rect?: [x0,y0,x1,y1] (spread coords)} → {story, entries}",
             has_doc,
             generate
         ),
         cmd!("toc.update", "Update Table of Contents", ["Layout"], None, "{} — regenerate the existing table of contents", has_toc, |s, _| {
+            let toc = s.doc()?.doc.toc.clone().ok_or_else(|| bad("toc.update", "no table of contents"))?;
+            let book = collect_book(s, &toc.entries, toc.include_book, "toc.update")?;
             s.edit(|d, _| {
-                let toc = d.toc.clone().ok_or_else(|| bad("toc.update", "no table of contents"))?;
-                let n = fill(d, &toc, None)?;
+                let n = fill(d, &toc, None, book)?;
                 Ok(json!({"story": toc.story.0, "entries": n}))
             })
         }),
@@ -204,6 +205,21 @@ pub fn collect(d: &Document, entries: &[TocEntry], skip: Option<StoryId>) -> Vec
     out
 }
 
+fn collect_book(s: &Session, entries: &[TocEntry], include_book: bool, command: &'static str) -> Result<Option<Vec<Found>>> {
+    if !include_book {
+        return Ok(None);
+    }
+    let mut found = Vec::new();
+    super::book::visit_chapters(s, command, |chapter, offset| {
+        found.extend(collect(chapter, entries, chapter.toc.as_ref().map(|toc| toc.story)).into_iter().map(|mut entry| {
+            entry.key.0 += offset;
+            entry.page = (entry.key.0 + 1).to_string();
+            entry
+        }));
+    })?;
+    Ok(Some(found))
+}
+
 fn ensure_styles(d: &mut Document, levels: u8, width: f64) {
     let mut want = vec![("TOC Title".to_string(), ParaAttrs { space_after: Some(12.0), ..Default::default() }, Some(16.0))];
     for l in 1..=levels.max(1) {
@@ -239,8 +255,8 @@ fn ensure_styles(d: &mut Document, levels: u8, width: f64) {
 }
 
 /// Rewrite the TOC story; returns the number of entries.
-fn fill(d: &mut Document, toc: &Toc, width: Option<f64>) -> Result<usize> {
-    let found = collect(d, &toc.entries, Some(toc.story));
+fn fill(d: &mut Document, toc: &Toc, width: Option<f64>, book: Option<Vec<Found>>) -> Result<usize> {
+    let found = book.unwrap_or_else(|| collect(d, &toc.entries, Some(toc.story)));
     let levels = toc.entries.iter().map(|e| e.level).max().unwrap_or(1);
     let width = width.unwrap_or_else(|| {
         d.story(toc.story).and_then(|st| st.frames.first()).and_then(|f| d.item(*f)).map(|i| i.text_area().width()).unwrap_or(300.0)
@@ -309,7 +325,7 @@ fn fill(d: &mut Document, toc: &Toc, width: Option<f64>) -> Result<usize> {
     d.prune_story_text_ranges(toc.story);
     let insertion = d.bookmarks.iter().position(|b| b.generated_by_toc).unwrap_or(d.bookmarks.len());
     d.bookmarks.retain(|b| !b.generated_by_toc);
-    if toc.create_bookmarks {
+    if toc.create_bookmarks && !toc.include_book {
         d.bookmarks.splice(insertion..insertion, bookmarks(&found));
     }
     Ok(found.len())
@@ -346,6 +362,7 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("toc.generate", format!("style names are at most {MAX_NAME} characters")));
     }
     let page_numbers = p.get("pageNumbers").and_then(Value::as_bool).unwrap_or(true);
+    let include_book = super::book::include_book(p, false, "toc.generate")?;
     let create_bookmarks = match p.get("createBookmarks") {
         Some(v) => v.as_bool().ok_or_else(|| bad("toc.generate", "createBookmarks must be a boolean"))?,
         None => s.doc()?.doc.toc.as_ref().is_some_and(|t| t.create_bookmarks),
@@ -357,6 +374,7 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let page = p.get("page").and_then(Value::as_u64).map_or(Some(0), |n| usize::try_from(n.max(1) - 1).ok());
     let page = page.ok_or_else(|| bad("toc.generate", "no such page"))?;
+    let book = collect_book(s, &entries, include_book, "toc.generate")?;
     s.edit(|d, sel| {
         for e in &entries {
             para_style_exists(d, &e.style)?;
@@ -375,8 +393,10 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
                 (sid, w)
             }
         };
-        let toc = Toc { story, title: title.clone(), entries: entries.clone(), page_numbers, title_style: title_style.clone(), create_bookmarks };
-        let n = fill(d, &toc, width)?;
+        let toc = Toc {
+            story, title, entries, page_numbers, include_book, title_style, create_bookmarks: create_bookmarks && !include_book,
+        };
+        let n = fill(d, &toc, width, book)?;
         d.toc = Some(toc);
         Ok(json!({"story": story.0, "entries": n}))
     })

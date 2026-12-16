@@ -13,7 +13,10 @@ use serde_json::{Value, json};
 use super::{CommandSpec, LinkListChecks, cmd, has_doc};
 use crate::{Result, Session};
 
+mod headings;
 mod white_overprint;
+
+pub use headings::{FIRST_HEADING, SKIPPED_HEADING, heading_issues};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,7 +33,7 @@ pub struct Issue {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![cmd!(query "preflight.run", "Preflight Document", ["Window", "Output", "Preflight"], None,
-        "{minPpi?: 150, accessibility?: false} → issues [{severity, kind, message, item?, page?}]; accessibility adds graphics without alternative text (missingAltText) and a missing document language (noDocumentLanguage)", has_doc, run)]
+        "{minPpi?: 150, accessibility?: false} → issues [{severity, kind, message, item?, page?}]; accessibility also checks alternative text, document language and heading order", has_doc, run)]
 }
 
 fn page_of(d: &Document, sr: SpreadRef, it: &Item, parent: Affine) -> Option<usize> {
@@ -591,6 +594,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         && let Some(st) = s.active()
     {
         issues.extend(accessibility_issues(&st.doc));
+        issues.extend(heading_issues(&st.doc, &s.cache));
     }
     let errors = issues.iter().filter(|i| i.severity == "error").count();
     Ok(json!({"errors": errors, "warnings": issues.len() - errors, "issues": issues}))

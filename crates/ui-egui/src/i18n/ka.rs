@@ -5,6 +5,16 @@
 //! Portuguese, Japanese, Italian and Ukrainian tables has a row here, plus a few labels that only
 //! the code or the command table use.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "PDF-ის პარამეტრების შემოტანა…"),
+    ("Export PDF Settings…", "PDF-ის პარამეტრების გატანა…"),
+    ("Could not import PDF settings.", "PDF-ის პარამეტრების შემოტანა ვერ მოხერხდა."),
+    ("Could not export PDF settings.", "PDF-ის პარამეტრების გატანა ვერ მოხერხდა."),
+    ("Imported supported PDF settings.", "PDF-ის მხარდაჭერილი პარამეტრები შემოტანილია."),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "გადააქვს ბეჭდვის ნიშნები, დოკუმენტის ჩამოსაჭრელი ველები, გაშლები და მხარდაჭერილი PDF სტანდარტები."),
+    ("PDF Settings", "PDF-ის პარამეტრები"),
+    ("Include Book", "წიგნის ჩართვა"),
+    ("The first heading should use heading level 1.", "პირველი სათაური პირველი დონის უნდა იყოს."),
+    ("This heading skips a level.", "ეს სათაური ერთ დონეს ტოვებს."),
     ("Workspace is locked.", "სამუშაო სივრცე ჩაკეტილია."),
     ("Filter Records", "ჩანაწერების გაფილტვრა"),
     ("Sort Records", "ჩანაწერების დალაგება"),

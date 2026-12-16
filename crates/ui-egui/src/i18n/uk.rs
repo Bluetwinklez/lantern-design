@@ -3,6 +3,16 @@
 //! Common phrases are adapted from the MIT OR Apache-2.0 Lantern sibling catalogs
 //! (Lantern Vector, Lantern Photo, Lantern Word and Lantern Deck); see ASSETS.md for pinned sources.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "Імпортувати параметри PDF…"),
+    ("Export PDF Settings…", "Експортувати параметри PDF…"),
+    ("Could not import PDF settings.", "Не вдалося імпортувати параметри PDF."),
+    ("Could not export PDF settings.", "Не вдалося експортувати параметри PDF."),
+    ("Imported supported PDF settings.", "Підтримувані параметри PDF імпортовано."),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "Переносить друкарські мітки, випуск за обріз документа, розвороти та підтримувані стандарти PDF."),
+    ("PDF Settings", "Параметри PDF"),
+    ("Include Book", "Включити книгу"),
+    ("The first heading should use heading level 1.", "Перший заголовок має бути першого рівня."),
+    ("This heading skips a level.", "Цей заголовок пропускає рівень."),
     ("Lock Workspace", "Заблокувати робоче середовище"),
     ("Workspace is locked.", "Робоче середовище заблоковано."),
     ("Filter Records", "Фільтрувати записи"),

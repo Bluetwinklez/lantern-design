@@ -4,6 +4,16 @@
 //! Brazilian Portuguese, Italian and Ukrainian tables has a row here; the German column of the shared
 //! table is carried over and stays the fallback for keys added there after this table.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "PDF-Einstellungen importieren…"),
+    ("Export PDF Settings…", "PDF-Einstellungen exportieren…"),
+    ("Could not import PDF settings.", "PDF-Einstellungen konnten nicht importiert werden."),
+    ("Could not export PDF settings.", "PDF-Einstellungen konnten nicht exportiert werden."),
+    ("Imported supported PDF settings.", "Unterstützte PDF-Einstellungen wurden importiert."),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "Überträgt Druckmarken, Dokumentbeschnitt, Druckbögen und unterstützte PDF-Standards."),
+    ("PDF Settings", "PDF-Einstellungen"),
+    ("Include Book", "Buch einbeziehen"),
+    ("The first heading should use heading level 1.", "Die erste Überschrift sollte Ebene 1 verwenden."),
+    ("This heading skips a level.", "Diese Überschrift überspringt eine Ebene."),
     ("Lock Workspace", "Arbeitsbereich sperren"),
     ("Workspace is locked.", "Der Arbeitsbereich ist gesperrt."),
     ("Filter Records", "Datensätze filtern"),

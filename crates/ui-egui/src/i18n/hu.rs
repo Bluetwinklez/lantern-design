@@ -4,6 +4,16 @@
 //! Further terminology and in-context UI review is welcome.
 //! Uncatalogued keys fall back to English.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "PDF-beállítások importálása…"),
+    ("Export PDF Settings…", "PDF-beállítások exportálása…"),
+    ("Could not import PDF settings.", "A PDF-beállítások importálása sikertelen."),
+    ("Could not export PDF settings.", "A PDF-beállítások exportálása sikertelen."),
+    ("Imported supported PDF settings.", "A támogatott PDF-beállítások importálva."),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "A nyomdai jelek, a dokumentum kifutója, az oldalpárok és a támogatott PDF-szabványok átvitele."),
+    ("PDF Settings", "PDF-beállítások"),
+    ("Include Book", "Könyv belefoglalása"),
+    ("The first heading should use heading level 1.", "Az első címsor legyen 1. szintű."),
+    ("This heading skips a level.", "Ez a címsor kihagy egy szintet."),
     ("Lock Workspace", "Munkaterület zárolása"),
     ("Workspace is locked.", "A munkaterület zárolva van."),
     ("Filter Records", "Rekordok szűrése"),

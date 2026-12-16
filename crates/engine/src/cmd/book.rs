@@ -67,6 +67,68 @@ fn load(path: &str) -> Result<lantern_design_doc::Document> {
     super::file::from_bytes(&bytes).map_err(|e| EngineError::Other(format!("{path}: {e}")))
 }
 
+/// Read the requested scope for generated front or back matter.
+pub(super) fn include_book(p: &Value, default: bool, command: &'static str) -> Result<bool> {
+    match p.get("includeBook") {
+        Some(value) => value.as_bool().ok_or_else(|| bad(command, "includeBook must be a boolean")),
+        None => Ok(default),
+    }
+}
+
+/// Visit the open book in page order, with each chapter's zero-based book page offset.
+/// Use in-memory edits for open chapters and hold only one loaded chapter at a time.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn visit_chapters(
+    s: &Session,
+    command: &'static str,
+    mut visit: impl FnMut(&lantern_design_doc::Document, usize),
+) -> Result<()> {
+    let book = s.book.as_ref().ok_or_else(no_book)?;
+    if book.documents.len() > MAX_BATCH_CHAPTERS {
+        return Err(bad(command, format!("a book supports at most {MAX_BATCH_CHAPTERS} chapters")));
+    }
+    let active = s.doc()?;
+    let active_path = active.path.as_deref().and_then(|p| crate::io::canonicalize(p).ok());
+    let paths: Vec<_> = chapters(book)?
+        .into_iter()
+        .map(|path| {
+            let canonical = crate::io::canonicalize(&path).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+            Ok((path, canonical))
+        })
+        .collect::<Result<_>>()?;
+    if !paths.iter().any(|(_, path)| Some(path) == active_path.as_ref()) {
+        return Err(bad(command, "the active document must be a chapter of the open book"));
+    }
+    let open: HashMap<_, _> = s.docs.iter().filter_map(|st| Some((crate::io::canonicalize(st.path.as_deref()?).ok()?, st))).collect();
+    let mut offset = 0usize;
+    for (path, canonical) in paths {
+        let mut loaded;
+        let _fonts;
+        let doc = if Some(&canonical) == active_path.as_ref() {
+            active.doc.as_ref()
+        } else if let Some(st) = open.get(&canonical) {
+            st.doc.as_ref()
+        } else {
+            loaded = load(&path)?;
+            _fonts = super::file::load_document_fonts(&mut loaded, &path).0;
+            &loaded
+        };
+        let end = offset.checked_add(doc.page_count()).ok_or_else(|| bad(command, "too many pages for continuous numbering"))?;
+        visit(doc, offset);
+        offset = end;
+    }
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn visit_chapters(
+    _: &Session,
+    command: &'static str,
+    _: impl FnMut(&lantern_design_doc::Document, usize),
+) -> Result<()> {
+    Err(bad(command, "books need a file system"))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_BATCH_CHAPTERS: usize = 4096;
 
@@ -465,6 +527,57 @@ mod tests {
         let mut t = Session::new();
         assert_eq!(t.execute("book.open", &json!({"path": p("book.dcbook")})).unwrap()["documents"], 2);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn book_toc_and_index_use_chapter_offsets_and_refresh_in_place() {
+        use lantern_design_doc::StoryId;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let mut s = Session::new();
+        s.execute("book.new", &json!({"path": path("guide.dcbook")})).unwrap();
+        for (name, pages, heading) in [("first.designcraft", 2, "Getting Started"), ("second.designcraft", 1, "Details")] {
+            s.execute("file.new", &json!({"pages": pages, "facingPages": false})).unwrap();
+            s.execute("style.paragraph.create", &json!({"name": "Heading"})).unwrap();
+            let frame = s.execute("frame.create", &json!({"rect": [72, 72, 360, 220], "content": "text", "text": heading})).unwrap();
+            s.execute("text.select", &json!({"story": frame["story"], "anchor": 0, "focus": 0})).unwrap();
+            s.execute("style.paragraph.apply", &json!({"name": "Heading"})).unwrap();
+            s.execute("index.addReference", &json!({"topic": "Guide"})).unwrap();
+            s.execute("file.saveAs", &json!({"path": path(name)})).unwrap();
+            s.execute("book.add", &json!({"path": path(name)})).unwrap();
+            if pages == 2 {
+                s.execute("file.close", &json!({})).unwrap();
+            }
+        }
+        let toc = s.execute("toc.generate", &json!({"styles": ["Heading"], "includeBook": true, "createBookmarks": true})).unwrap();
+        let index = s.execute("index.generate", &json!({"includeBook": true})).unwrap();
+        let text = |s: &Session, result: &serde_json::Value| {
+            s.doc().unwrap().doc.story(StoryId(result["story"].as_u64().unwrap())).unwrap().text.clone()
+        };
+        let check = |s: &Session| {
+            assert_eq!(text(s, &toc), "Contents\nGetting Started\t1\nDetails\t3");
+            assert!(text(s, &index).contains("Guide  1, 3"));
+            let doc = &s.doc().unwrap().doc;
+            assert!(doc.bookmarks.is_empty(), "book offsets are not document bookmark destinations");
+            assert!(doc.toc.as_ref().unwrap().include_book);
+            assert!(doc.index.as_ref().unwrap().include_book);
+        };
+        check(&s);
+        s.execute("file.save", &json!({})).unwrap();
+        s.execute("file.close", &json!({})).unwrap();
+        s.execute("book.close", &json!({})).unwrap();
+        s.execute("book.open", &json!({"path": path("guide.dcbook")})).unwrap();
+        s.execute("file.open", &json!({"path": path("second.designcraft")})).unwrap();
+        assert_eq!(s.execute("toc.update", &json!({})).unwrap()["story"], toc["story"]);
+        assert_eq!(s.execute("index.update", &json!({})).unwrap()["story"], index["story"]);
+        check(&s);
+
+        s.execute("book.close", &json!({})).unwrap();
+        assert!(s.execute("toc.update", &json!({})).is_err());
+        assert!(s.execute("index.update", &json!({})).is_err());
+        check(&s);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

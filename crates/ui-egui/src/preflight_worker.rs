@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use lantern_design_compose::Cache;
 use lantern_design_doc::Document;
 use lantern_design_engine::cmd::LinkListChecks;
-use lantern_design_engine::cmd::preflight::{Issue, check_document};
+use lantern_design_engine::cmd::preflight::{Issue, check_document, heading_issues};
 
 use crate::DesignApp;
 
@@ -179,7 +179,7 @@ fn issues_at(app: &mut DesignApp, ctx: &egui::Context, now: f64) -> Option<Arc<V
         return state.found.iter().find(|f| f.of.uid == of.uid).map(|f| Arc::clone(&f.issues));
     }
     let _ = (ctx, now);
-    let issues = Arc::new(check_document(&doc, &cache, of.path.as_deref().map(std::path::Path::new), MIN_PPI, &mut LinkListChecks::default()));
+    let issues = Arc::new(check_live(&doc, &cache, of.path.as_deref(), &mut LinkListChecks::default()));
     #[cfg(test)]
     {
         state.inline_checks += 1;
@@ -193,6 +193,12 @@ fn issues_at(app: &mut DesignApp, ctx: &egui::Context, now: f64) -> Option<Arc<V
         asked_at: now,
     });
     Some(issues)
+}
+
+fn check_live(doc: &Document, cache: &Cache, path: Option<&str>, links: &mut LinkListChecks) -> Vec<Issue> {
+    let mut issues = check_document(doc, cache, path.map(std::path::Path::new), MIN_PPI, links);
+    issues.extend(heading_issues(doc, cache));
+    issues
 }
 
 /// How long a check that took `took` stays current.
@@ -401,7 +407,7 @@ fn spawn(ctx: egui::Context, live: &Arc<std::sync::atomic::AtomicUsize>) -> Opti
 #[cfg(not(target_arch = "wasm32"))]
 fn check(own: &mut Option<(u64, Cache)>, links: &mut LinkListChecks, job: Job) -> Found {
     let started = Instant::now();
-    let issues = check_document(&job.doc, reader(own, &job), job.of.path.as_deref().map(std::path::Path::new), MIN_PPI, links);
+    let issues = check_live(&job.doc, reader(own, &job), job.of.path.as_deref(), links);
     // The checked state isn't kept alive by its check once the result is sent.
     drop(job.doc);
     Found { of: job.of, issues: Arc::new(issues), took: started.elapsed(), asked_at: 0.0 }

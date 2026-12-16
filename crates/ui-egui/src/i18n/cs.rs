@@ -4,6 +4,16 @@
 //! product's localization was used). Phrases shared with the MIT OR Apache-2.0 Czech catalogs of
 //! the Lantern siblings (Lantern Vector, Lantern Photo) are kept identical; see ASSETS.md for sources.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "Importovat nastavení PDF…"),
+    ("Export PDF Settings…", "Exportovat nastavení PDF…"),
+    ("Could not import PDF settings.", "Nastavení PDF se nepodařilo importovat."),
+    ("Could not export PDF settings.", "Nastavení PDF se nepodařilo exportovat."),
+    ("Imported supported PDF settings.", "Podporovaná nastavení PDF byla importována."),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "Přenáší tiskové značky, spadávku dokumentu, dvojstrany a podporované standardy PDF."),
+    ("PDF Settings", "Nastavení PDF"),
+    ("Include Book", "Zahrnout knihu"),
+    ("The first heading should use heading level 1.", "První nadpis by měl být úrovně 1."),
+    ("This heading skips a level.", "Tento nadpis přeskakuje úroveň."),
     ("Lock Workspace", "Zamknout pracovní plochu"),
     ("Workspace is locked.", "Pracovní plocha je zamknutá."),
     ("Filter Records", "Filtrovat záznamy"),

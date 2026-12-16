@@ -3,7 +3,9 @@
 //! settings, written to a folder of its own) and the file names, see the files it will write,
 //! and keep the setup as a preset.
 
-use lantern_design_engine::cmd::export_batch::{ExportFormat, ExportJob, ExportPreset, ExportVersion, builtin_presets, version_templates};
+use lantern_design_engine::cmd::export_batch::{
+    ExportFormat, ExportJob, ExportPreset, ExportVersion, MAX_VERSIONS, builtin_presets, pdf_settings_version, version_templates,
+};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
@@ -11,6 +13,12 @@ use crate::app::file_dialogs::Bound;
 use crate::dialogs::Dialog;
 
 pub const ID: &str = "exportBatch";
+pub(crate) const IMPORT_SETTINGS: &str = "Import PDF Settings…";
+pub(crate) const EXPORT_SETTINGS: &str = "Export PDF Settings…";
+pub(crate) const READ_SETTINGS_FAILED: &str = "Could not import PDF settings.";
+pub(crate) const WRITE_SETTINGS_FAILED: &str = "Could not export PDF settings.";
+pub(crate) const SETTINGS_IMPORTED: &str = "Imported supported PDF settings.";
+pub(crate) const SETTINGS_SCOPE: &str = "Exchange printer marks, document bleed, spreads and supported PDF standards.";
 /// The most files the preview lists.
 const PREVIEW_ROWS: usize = 200;
 
@@ -228,15 +236,16 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
                     ui.checkbox(&mut v.outline_text, crate::rtl::widget(ui, tr("Convert All Text to Outlines")));
                     ui.checkbox(&mut v.spreads, crate::rtl::widget(ui, tr("Spreads")));
                     lantern_ui::ComboBox::from_id_salt("standard")
-                        .selected_text(match v.standard.as_str() {
+                        .selected_text(tr(match v.standard.as_str() {
                             "x4" => "PDF/X-4",
+                            "x1a" => "PDF/X-1a:2003",
                             "a2b" => "PDF/A-2b",
                             _ => "No standard",
-                        })
+                        }))
                         .width(110.0)
                         .show_ui(ui, |ui| {
-                            for (s, l) in [("none", "No standard"), ("x4", "PDF/X-4"), ("a2b", "PDF/A-2b")] {
-                                if ui.selectable_label(v.standard == s, l).clicked() {
+                            for (s, l) in [("none", "No standard"), ("x4", "PDF/X-4"), ("x1a", "PDF/X-1a:2003"), ("a2b", "PDF/A-2b")] {
+                                if ui.selectable_label(v.standard == s, tr(l)).clicked() {
                                     v.standard = s.into();
                                 }
                             }
@@ -245,6 +254,12 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
                 if v.outline_text {
                     crate::rtl::label(ui, tr(lantern_design_engine::OUTLINED_TEXT_WARNING));
                 }
+            }
+            if v.format == ExportFormat::Pdf
+                && ui.small_button(crate::rtl::widget(ui, tr(EXPORT_SETTINGS))).on_hover_text(tr(SETTINGS_SCOPE)).clicked()
+                && export_settings(app, v.clone()).is_err()
+            {
+                d.fields.insert("status".into(), json!(tr(WRITE_SETTINGS_FAILED)));
             }
         });
     }
@@ -274,6 +289,19 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
             }
         });
         ui.checkbox(&mut job.folders, crate::rtl::widget(ui, tr("Put each version in its own folder")));
+        if ui
+            .add_enabled(job.versions.len() < MAX_VERSIONS, egui::Button::new(crate::rtl::widget(ui, tr(IMPORT_SETTINGS))))
+            .on_hover_text(tr(SETTINGS_SCOPE))
+            .clicked()
+        {
+            let request = app.import_request("joboptions");
+            if let Some(open) = app.services.open_async.as_mut() {
+                d.fields.insert("awaitPdfSettings".into(), json!(true));
+                open(request);
+            } else if app.ask_open("joboptions", Bound::Document, import_settings).is_err() {
+                d.fields.insert("status".into(), json!(tr(READ_SETTINGS_FAILED)));
+            }
+        }
     });
 
     // ---- File names.
@@ -332,6 +360,51 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     }
     d.fields.insert("job".into(), json!(job));
     d.fields.insert("preset".into(), json!(preset));
+}
+
+fn import_settings(app: &mut DesignApp, path: String) -> Result<Value, String> {
+    let result = app.session.execute("file.readPdfSettings", &json!({"path": path}));
+    apply_import(app, result.ok().and_then(|r| serde_json::from_value::<ExportVersion>(r["version"].clone()).ok()));
+    Ok(Value::Null)
+}
+
+/// A picker answer is scoped to the batch dialog and the document from which it was requested.
+pub(crate) fn deliver_settings(app: &mut DesignApp, file: crate::ImportedFile) {
+    if file.request.target != app.session.active().map(|d| d.uid) {
+        return;
+    }
+    let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == ID && d.b("awaitPdfSettings")) else { return };
+    d.fields.remove("awaitPdfSettings");
+    apply_import(app, pdf_settings_version(&file.bytes, &file.name).ok());
+}
+
+fn apply_import(app: &mut DesignApp, version: Option<ExportVersion>) {
+    let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == ID) else { return };
+    let mut job = job_of(d);
+    let label = if let Some(version) = version.filter(|_| job.versions.len() < MAX_VERSIONS) {
+        job.versions.push(version);
+        d.fields.insert("job".into(), json!(job));
+        d.fields.insert("preset".into(), json!(""));
+        SETTINGS_IMPORTED
+    } else {
+        READ_SETTINGS_FAILED
+    };
+    d.fields.insert("status".into(), json!(crate::i18n::tr(&app.ui.language, label)));
+}
+
+fn export_settings(app: &mut DesignApp, version: ExportVersion) -> Result<Value, String> {
+    let name = format!("{}.joboptions", lantern_design_engine::cmd::export_batch::safe_name(&version.name));
+    app.ask_save(&name, Bound::Document, move |app, path| {
+        let failed = crate::i18n::tr(&app.ui.language, WRITE_SETTINGS_FAILED).to_string();
+        if let Some(download) = app.services.download.as_mut() {
+            let result = app.session.execute("file.writePdfSettings", &json!({"version": version})).map_err(|_| failed.clone())?;
+            let text = result["text"].as_str().ok_or_else(|| failed.clone())?;
+            download(&path, text.as_bytes()).map_err(|_| failed)?;
+            Ok(Value::Null)
+        } else {
+            app.session.execute("file.writePdfSettings", &json!({"path": path, "version": version})).map_err(|_| failed)
+        }
+    })
 }
 
 /// The dialog `d` open again, saying `e`.
@@ -436,6 +509,63 @@ mod tests {
         h.run_steps(3);
         assert!(h.query_by_label("Files to export: 3").is_some());
         assert_eq!(job_of(h.state().app.ui.dialog.as_ref().unwrap()).layouts, ["Print"]);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pdf_settings_exchange_uses_the_batch_dialog_file_pickers() {
+        use crate::app::file_dialogs::testing::answer_with;
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("proof.joboptions");
+        let target = dir.path().join("exported.joboptions");
+        let mut app = app();
+        let version = ExportVersion { bleed: true, spreads: true, ..Default::default() };
+        app.run("file.writePdfSettings", json!({"path": source.to_string_lossy(), "version": version})).unwrap();
+        app.run("app.exportBatch", json!({})).unwrap();
+        let mut h = crate::test_window::open(app, egui::vec2(1400.0, 1000.0));
+        h.state_mut().app.answer_dialogs(answer_with(Some(source.to_string_lossy().into_owned())));
+        h.get_by_label(IMPORT_SETTINGS).click();
+        h.run_steps(2);
+        h.state_mut().app.settle_dialogs();
+        h.run_steps(2);
+        let job = job_of(h.state().app.ui.dialog.as_ref().unwrap());
+        let imported = job.versions.last().unwrap();
+        assert_eq!(imported, &ExportVersion { name: "proof".into(), ..version });
+
+        h.state_mut().app.answer_dialogs(answer_with(Some(target.to_string_lossy().into_owned())));
+        h.get_all_by_label(EXPORT_SETTINGS).last().unwrap().click();
+        h.run_steps(2);
+        h.state_mut().app.settle_dialogs();
+        let result = h.state_mut().app.run("file.readPdfSettings", json!({"path": target.to_string_lossy()})).unwrap();
+        assert_eq!(result["version"]["bleed"], true);
+        assert_eq!(result["version"]["spreads"], true);
+    }
+
+    #[test]
+    fn pdf_settings_browser_picker_delivers_to_the_batch_dialog() {
+        let mut app = app();
+        let inbox = crate::services::Inbox::default();
+        app.services.inbox = Some(inbox.clone());
+        let request = Arc::new(Mutex::new(None));
+        let captured = Arc::clone(&request);
+        app.services.open_async = Some(Box::new(move |r| *captured.lock().unwrap() = Some(r)));
+        app.run("app.exportBatch", json!({})).unwrap();
+        let mut h = crate::test_window::open(app, egui::vec2(1400.0, 1000.0));
+        h.get_by_label(IMPORT_SETTINGS).click();
+        h.run_steps(2);
+        let request = request.lock().unwrap().take().unwrap();
+        assert_eq!(request.purpose, "joboptions");
+        inbox.lock().unwrap().push(crate::ImportedFile {
+            request,
+            name: "Press.joboptions".into(),
+            bytes: b"<< /CheckCompliance [/PDFX4:2010] >> setdistillerparams".to_vec(),
+        });
+        h.run_steps(3);
+        let job = job_of(h.state().app.ui.dialog.as_ref().unwrap());
+        let imported = job.versions.last().unwrap();
+        assert_eq!(imported.name, "Press");
+        assert_eq!(imported.standard, "x4");
     }
 
     #[test]

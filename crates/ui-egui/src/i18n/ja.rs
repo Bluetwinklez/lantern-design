@@ -4,6 +4,16 @@
 //! Portuguese tables has a row here; the menu titles and panel names that were already Japanese in the
 //! shared table are carried over unchanged.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "PDF設定を読み込む…"),
+    ("Export PDF Settings…", "PDF設定を書き出す…"),
+    ("Could not import PDF settings.", "PDF設定を読み込めませんでした。"),
+    ("Could not export PDF settings.", "PDF設定を書き出せませんでした。"),
+    ("Imported supported PDF settings.", "対応しているPDF設定を読み込みました。"),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "印刷マーク、ドキュメントの裁ち落とし、見開き、対応するPDF規格を交換します。"),
+    ("PDF Settings", "PDF設定"),
+    ("Include Book", "ブックを含める"),
+    ("The first heading should use heading level 1.", "最初の見出しはレベル1にしてください。"),
+    ("This heading skips a level.", "この見出しはレベルを飛ばしています。"),
     ("Lock Workspace", "ワークスペースをロック"),
     ("Workspace is locked.", "ワークスペースはロックされています。"),
     ("Filter Records", "レコードを絞り込む"),

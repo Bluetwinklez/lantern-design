@@ -3,6 +3,16 @@
 //! Swedish software vocabulary; no other catalog and no proprietary localisation was used.
 //! AI-drafted with Claude Code; spot-checked by a native Swedish speaker, not every string reviewed.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "Importera PDF-inställningar…"),
+    ("Export PDF Settings…", "Exportera PDF-inställningar…"),
+    ("Could not import PDF settings.", "Det gick inte att importera PDF-inställningarna."),
+    ("Could not export PDF settings.", "Det gick inte att exportera PDF-inställningarna."),
+    ("Imported supported PDF settings.", "PDF-inställningarna som stöds har importerats."),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "Överför tryckmärken, dokumentutfall, uppslag och PDF-standarder som stöds."),
+    ("PDF Settings", "PDF-inställningar"),
+    ("Include Book", "Inkludera bok"),
+    ("The first heading should use heading level 1.", "Den första rubriken bör vara på nivå 1."),
+    ("This heading skips a level.", "Den här rubriken hoppar över en nivå."),
     ("Workspace is locked.", "Arbetslayouten är låst."),
     ("Filter Records", "Filtrera poster"),
     ("Sort Records", "Sortera poster"),

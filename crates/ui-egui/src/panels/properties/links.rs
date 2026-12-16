@@ -485,7 +485,11 @@ pub fn preflight_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
     divider(ui);
     for i in issues.iter() {
         let page = i.page.filter(|_| app.session.active().is_some()).map(|p| app.session.page_label(p));
-        let text = format!("{}  {}", if i.severity == "error" { "⛔" } else { "⚠" }, i.message);
+        let message = match i.kind {
+            "firstHeadingLevel" | "skippedHeadingLevel" => crate::i18n::tr(&app.ui.language, &i.message),
+            _ => &i.message,
+        };
+        let text = format!("{}  {message}", if i.severity == "error" { "⛔" } else { "⚠" });
         let resp = ui.add(egui::Button::new(egui::RichText::new(text).size(11.0)).frame(false));
         if let Some(pg) = &page {
             crate::rtl::label(ui, egui::RichText::new(format!("   page {pg}")).size(10.0).color(t.text_dim));

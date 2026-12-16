@@ -1296,6 +1296,7 @@ mod delete_tests {
                 title: "Contents".into(),
                 entries: vec![TocEntry { entry_style: Some("Table Body".into()), ..TocEntry::new("Table Body", 1) }],
                 page_numbers: false,
+                include_book: false,
                 title_style: Some("Table Body".into()),
                 create_bookmarks: false,
             });

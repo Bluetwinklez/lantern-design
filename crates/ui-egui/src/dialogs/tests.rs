@@ -6024,6 +6024,39 @@ fn toc_bookmarks_checkbox_sets_and_reopens_the_persisted_option() {
     assert!(!app.ui.dialog.as_ref().unwrap().b("createBookmarks"));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn layout_dialogs_generate_and_reopen_with_book_scope() {
+    let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+    let dir = tempfile::tempdir().unwrap();
+    let chapter = dir.path().join("chapter.designcraft");
+    let book = dir.path().join("guide.dcbook");
+    app.run("file.newSample", json!({})).unwrap();
+    app.run("file.saveAs", json!({"path": chapter.to_string_lossy()})).unwrap();
+    app.run("book.new", json!({"path": book.to_string_lossy()})).unwrap();
+    app.run("book.add", json!({"path": chapter.to_string_lossy()})).unwrap();
+    app.settle_dialogs();
+
+    let ctx = dialog_context("en");
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+    for command in ["toc.generate", "index.generate"] {
+        crate::menus::activate(&mut app, command, &Value::Null);
+        if command == "toc.generate" {
+            app.ui.dialog.as_mut().unwrap().fields.insert("included".into(), json!([{"style": "Headline", "level": 1}]));
+        }
+        for _ in 0..3 {
+            dialog_frame(&mut app, &ctx, screen, vec![]);
+        }
+        let labels = dialog_frame(&mut app, &ctx, screen, vec![]);
+        click_dialog(&mut app, &ctx, screen, visible_label(&labels, screen, INCLUDE_BOOK).center());
+        assert!(app.ui.dialog.as_ref().unwrap().b("includeBook"));
+        confirm(&mut app).unwrap();
+        crate::menus::activate(&mut app, command, &Value::Null);
+        assert!(app.ui.dialog.as_ref().unwrap().b("includeBook"));
+        app.ui.dialog = None;
+    }
+}
+
 #[test]
 fn corner_options_dialog_sets_each_corner_with_preview_and_one_undo_step() {
     use lantern_design_geom::corners::CornerShape;

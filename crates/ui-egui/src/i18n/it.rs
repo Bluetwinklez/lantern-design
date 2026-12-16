@@ -2,6 +2,16 @@
 //! Original Italian interface translations, written from the English source
 //! using ordinary Italian desktop-publishing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "Importa impostazioni PDF…"),
+    ("Export PDF Settings…", "Esporta impostazioni PDF…"),
+    ("Could not import PDF settings.", "Impossibile importare le impostazioni PDF."),
+    ("Could not export PDF settings.", "Impossibile esportare le impostazioni PDF."),
+    ("Imported supported PDF settings.", "Impostazioni PDF supportate importate."),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "Scambia indicatori di stampa, abbondanza del documento, pagine affiancate e standard PDF supportati."),
+    ("PDF Settings", "Impostazioni PDF"),
+    ("Include Book", "Includi libro"),
+    ("The first heading should use heading level 1.", "Il primo titolo dovrebbe essere di livello 1."),
+    ("This heading skips a level.", "Questo titolo salta un livello."),
     ("Lock Workspace", "Blocca area di lavoro"),
     ("Workspace is locked.", "L’area di lavoro è bloccata."),
     ("Filter Records", "Filtra record"),

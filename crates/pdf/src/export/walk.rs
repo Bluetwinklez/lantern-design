@@ -119,13 +119,12 @@ impl Exporter<'_> {
                         let style = story.and_then(|st| st.paras.get(pi)).map(|p| p.style.clone()).unwrap_or_default();
                         let tag = self.doc.styles.export_tag(&style, false).map(|e| e.tag.clone()).unwrap_or_default();
                         let text = || story.and_then(|st| st.para_ranges().get(pi).map(|r| st.text[r.clone()].trim().to_string()));
-                        let kind: krilla::tagging::TagKind = match tag.as_str() {
-                            h if h.len() == 2 && h.starts_with('h') => {
-                                let n = h[1..].parse::<u16>().unwrap_or(1).clamp(1, 6);
-                                Tag::Hn(std::num::NonZeroU16::new(n).unwrap_or(std::num::NonZeroU16::MIN), text()).into()
-                            }
-                            "blockquote" => Tag::BlockQuote.into(),
-                            _ => Tag::P.into(),
+                        let kind: krilla::tagging::TagKind = if let Some(n) = crate::paragraph_heading_level(&tag) {
+                            Tag::Hn(std::num::NonZeroU16::new(n).unwrap_or(std::num::NonZeroU16::MIN), text()).into()
+                        } else if tag == "blockquote" {
+                            Tag::BlockQuote.into()
+                        } else {
+                            Tag::P.into()
                         };
                         let mut g = TagGroup::new(kind);
                         for id in ids {

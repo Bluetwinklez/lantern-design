@@ -220,6 +220,11 @@ fn heading_level(kind: &[u8]) -> Option<u32> {
     std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
+/// Interpret a paragraph style's export tag the same way the tagged PDF exporter does.
+pub fn paragraph_heading_level(tag: &str) -> Option<u16> {
+    (tag.len() == 2 && tag.starts_with('h')).then(|| tag[1..].parse::<u16>().unwrap_or(1).clamp(1, 6))
+}
+
 /// Numbered headings start at H1 and never skip a level going down.
 fn heading_issues(levels: &[u32]) -> Vec<String> {
     let mut out = Vec::new();
@@ -228,7 +233,7 @@ fn heading_issues(levels: &[u32]) -> Vec<String> {
     {
         out.push(format!("the first heading is H{first}, not H1"));
     }
-    if let Some((a, b)) = levels.windows(2).filter_map(|w| w.first().zip(w.get(1))).find(|(a, b)| **b > **a + 1) {
+    if let Some((a, b)) = levels.windows(2).filter_map(|w| w.first().zip(w.get(1))).find(|(a, b)| **b > a.saturating_add(1)) {
         out.push(format!("a heading level is skipped: H{a} is followed by H{b}"));
     }
     out

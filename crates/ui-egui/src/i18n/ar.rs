@@ -1,6 +1,16 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! Original Arabic interface translations, stored in logical Unicode order.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import PDF Settings…", "استيراد إعدادات PDF…"),
+    ("Export PDF Settings…", "تصدير إعدادات PDF…"),
+    ("Could not import PDF settings.", "تعذر استيراد إعدادات PDF."),
+    ("Could not export PDF settings.", "تعذر تصدير إعدادات PDF."),
+    ("Imported supported PDF settings.", "تم استيراد إعدادات PDF المدعومة."),
+    ("Exchange printer marks, document bleed, spreads and supported PDF standards.", "تبادل علامات الطباعة وهوامش النزف في المستند والصفحات المتقابلة ومعايير PDF المدعومة."),
+    ("PDF Settings", "إعدادات PDF"),
+    ("Include Book", "تضمين الكتاب"),
+    ("The first heading should use heading level 1.", "يجب أن يكون العنوان الأول من المستوى 1."),
+    ("This heading skips a level.", "يتخطى هذا العنوان مستوى."),
     ("Lock Workspace", "قفل مساحة العمل"),
     ("Workspace is locked.", "مساحة العمل مقفلة."),
     ("Filter Records", "تصفية السجلات"),
