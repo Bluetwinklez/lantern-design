@@ -3939,6 +3939,7 @@ fn pdf_export_defaults() {
         "marksOffset",
         "marksPageInfo",
         "marksWeight",
+        "outlineText",
         "preset",
         "spreads",
         "standard",
