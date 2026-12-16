@@ -20,6 +20,30 @@ fn outline_text_flag_writes_a_pdf_without_font_resources() {
     assert!(!String::from_utf8_lossy(&bytes).contains("/Font"));
 }
 
+/// `validate-pdf --ua` (or `--standard ua`) runs the PDF/UA-1 checks: an untagged export fails
+/// them and says why, and PDF/UA can't be combined with a PDF/X standard.
+#[test]
+fn validate_pdf_ua_reports_an_untagged_file() {
+    let path = std::env::temp_dir().join(format!("dc-cli-ua-{}.pdf", std::process::id()));
+    let frame = r#"frame.create={"rect":[72,72,400,200],"content":"text","text":"Hello"}"#;
+    let out = cli().args(["run", "--cmd", frame, "--export", path.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let file = path.to_str().unwrap();
+    for args in [vec!["validate-pdf", file, "--ua"], vec!["validate-pdf", file, "--standard", "PDF/UA-1"]] {
+        let out = cli().args(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["standard"], "PDF/UA-1");
+        assert_eq!(report["valid"], false);
+        let issues: Vec<&str> = report["issues"].as_array().unwrap().iter().filter_map(|i| i.as_str()).collect();
+        assert!(issues.contains(&"the document has no structure tree"), "{issues:?}");
+    }
+    let both = cli().args(["validate-pdf", file, "--ua", "--standard", "x4"]).output().unwrap();
+    assert_eq!(both.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&both.stderr).contains("usage:"));
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn bench_without_spreads_reports_an_error_instead_of_panicking() {
     struct Fixture(std::path::PathBuf);

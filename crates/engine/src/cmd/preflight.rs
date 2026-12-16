@@ -30,7 +30,7 @@ pub struct Issue {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![cmd!(query "preflight.run", "Preflight Document", ["Window", "Output", "Preflight"], None,
-        "{minPpi?: 150} → issues [{severity, kind, message, item?, page?}]", has_doc, run)]
+        "{minPpi?: 150, accessibility?: false} → issues [{severity, kind, message, item?, page?}]; accessibility adds graphics without alternative text (missingAltText) and a missing document language (noDocumentLanguage)", has_doc, run)]
 }
 
 fn page_of(d: &Document, sr: SpreadRef, it: &Item, parent: Affine) -> Option<usize> {
@@ -532,9 +532,66 @@ pub fn check_document(d: &Document, cache: &Cache, document: Option<&std::path::
     out
 }
 
+/// Graphics a tagged PDF exports as figures without alternative text, each with the page it is
+/// on: placed graphics on document pages, on printing layers, that print and aren't marked as
+/// artifacts in Object Export Options.
+pub fn missing_alt_text(d: &Document) -> Vec<(lantern_design_doc::ItemId, Option<usize>)> {
+    let mut out = Vec::new();
+    for (si, sp) in d.spreads.iter().enumerate() {
+        let mut pending: Vec<(&Item, Affine)> = sp
+            .items
+            .iter()
+            .rev()
+            .filter(|it| d.layer(it.layer).is_some_and(lantern_design_pdf::layer_exported))
+            .map(|it| (it.as_ref(), Affine::IDENTITY))
+            .collect();
+        while let Some((it, parent)) = pending.pop() {
+            if !lantern_design_pdf::item_exported(it) || it.export_options.artifact {
+                continue;
+            }
+            let xf = parent * it.xf;
+            pending.extend(lantern_design_pdf::drawn_children(it).map(|child| (child.as_ref(), xf)));
+            if matches!(it.content, Content::Graphic(_)) && it.alt_text.trim().is_empty() {
+                out.push((it.id, page_of(d, SpreadRef::Doc(si), it, parent)));
+            }
+        }
+    }
+    out
+}
+
+/// The accessibility issues `preflight.run {accessibility: true}` adds: graphics without
+/// alternative text, and a document language tagged PDF can't name.
+pub fn accessibility_issues(d: &Document) -> Vec<Issue> {
+    let mut out: Vec<Issue> = missing_alt_text(d)
+        .into_iter()
+        .map(|(id, page)| Issue {
+            severity: "warning",
+            kind: "missingAltText",
+            message: "Graphic without alternative text (Object Export Options)".into(),
+            item: Some(id.0),
+            page,
+        })
+        .collect();
+    if lantern_design_pdf::document_language(d).is_none() {
+        out.push(Issue {
+            severity: "warning",
+            kind: "noDocumentLanguage",
+            message: "The base paragraph formatting has no language, so tagged PDF can't name one".into(),
+            item: None,
+            page: None,
+        });
+    }
+    out
+}
+
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let min = p.get("minPpi").and_then(Value::as_f64).unwrap_or(150.0);
-    let issues = check(s, min);
+    let mut issues = check(s, min);
+    if p.get("accessibility").and_then(Value::as_bool).unwrap_or(false)
+        && let Some(st) = s.active()
+    {
+        issues.extend(accessibility_issues(&st.doc));
+    }
     let errors = issues.iter().filter(|i| i.severity == "error").count();
     Ok(json!({"errors": errors, "warnings": issues.len() - errors, "issues": issues}))
 }
@@ -586,6 +643,42 @@ mod placed_vector_tests {
         let missing: Vec<&str> =
             r["issues"].as_array().unwrap().iter().filter(|i| i["kind"] == "missingLink").map(|i| i["message"].as_str().unwrap()).collect();
         assert_eq!(missing, [format!("Missing link: {link}")]);
+    }
+}
+
+#[cfg(test)]
+mod accessibility_tests {
+    use serde_json::{Value, json};
+
+    use crate::Session;
+    use crate::cmd::base64_encode;
+
+    fn alt_text_issues(r: &Value) -> Vec<Value> {
+        r["issues"].as_array().unwrap().iter().filter(|i| i["kind"] == "missingAltText").cloned().collect()
+    }
+
+    /// Graphics without alternative text are reported only when accessibility checks are asked
+    /// for, and not once the graphic has some or is marked as an artifact.
+    #[test]
+    fn graphics_without_alt_text_are_reported_when_asked() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let png = lantern_design_render::Rendered { width: 40, height: 20, pixels: vec![200; 40 * 20 * 4] }.to_png();
+        s.execute("file.place", &json!({"base64": base64_encode(&png), "name": "photo.png", "x": 72, "y": 72, "width": 300})).unwrap();
+        assert!(alt_text_issues(&s.execute("preflight.run", &json!({})).unwrap()).is_empty());
+        let asked = s.execute("preflight.run", &json!({"accessibility": true})).unwrap();
+        let missing = alt_text_issues(&asked);
+        assert_eq!(missing.len(), 1, "{asked}");
+        assert_eq!(missing[0]["severity"], "warning");
+        assert_eq!(missing[0]["page"], 0);
+        let doc = &s.doc().unwrap().doc;
+        assert_eq!(super::missing_alt_text(doc).len(), 1);
+
+        s.execute("object.exportOptions", &json!({"artifact": true})).unwrap();
+        assert!(alt_text_issues(&s.execute("preflight.run", &json!({"accessibility": true})).unwrap()).is_empty(), "an artifact");
+        s.execute("object.exportOptions", &json!({"artifact": false})).unwrap();
+        s.execute("object.altText", &json!({"text": "A grey field"})).unwrap();
+        assert!(alt_text_issues(&s.execute("preflight.run", &json!({"accessibility": true})).unwrap()).is_empty(), "described");
     }
 }
 

@@ -15,8 +15,8 @@
 //!                                      # MCP server over stdio (docs/mcp.md); the roots confine the files it reads and writes
 //! lantern-design-cli perf [--pages N] [--frames N] [--chars N] [--images N] [--runs N] [--strict]  # budgets on a synthetic stress document
 //! lantern-design-cli bench FILE [--runs N]  # the same measurements on one document
-//! lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a]   # the built-in PDF/X-4 or PDF/X-1a checks (default: the
-//!                                      # file's own GTS_PDFXVersion)
+//! lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a|ua] [--ua]   # the built-in PDF/X-4 or PDF/X-1a checks (default:
+//!                                      # the file's own GTS_PDFXVersion), or the PDF/UA-1 checks with --ua
 //! lantern-design-cli thumbnail FILE.designcraft OUT.png [SIZE]   # the file's first-page preview, fitted to SIZE
 //!                                      # (the freedesktop thumbnailer for Linux file managers)
 //! lantern-design-cli links                   # Releases, GitHub, issues and Lantern links
@@ -43,7 +43,7 @@ use lantern_design_engine::Session;
 use serde_json::{Value, json};
 
 /// The usage block. Shared by `--help` (stdout, success) and an unknown command (stderr, failure).
-const USAGE: &str = "usage: lantern-design-cli run [--in FILE | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--outline-text] [--export OUT] [--all-pages DIR]\n         (--page, --scale, --pdf-options and --outline-text apply to the exports that follow them)\n       lantern-design-cli commands [FILTER]\n       lantern-design-cli describe COMMAND\n       lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]\n       lantern-design-cli app [--port PORT] COMMAND [JSON] | --method METHOD [JSON]\n       lantern-design-cli mcp [--connect PORT] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]...\n         the roots confine every file the agent's commands read (open, placed images, data sources, libraries) and\n         write (save, export, package) to those folders, links followed. Each may be given more than once; a kind\n         left out grants none of its access.\n         They run the in-process server, so they conflict with --connect (a running app is not confined by them).\n       lantern-design-cli perf [--pages N] [--frames N] [--chars N] [--images N] [--runs N] [--strict]\n       lantern-design-cli bench FILE [--runs N]\n       lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a]  # built-in PDF/X checks (including visible unembedded fonts; the standard defaults to the file's own)\n       lantern-design-cli thumbnail FILE.designcraft OUT.png [SIZE]  # the saved first-page preview, at most SIZE px\n       lantern-design-cli links\n       lantern-design-cli --version";
+const USAGE: &str = "usage: lantern-design-cli run [--in FILE | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--outline-text] [--export OUT] [--all-pages DIR]\n         (--page, --scale, --pdf-options and --outline-text apply to the exports that follow them)\n       lantern-design-cli commands [FILTER]\n       lantern-design-cli describe COMMAND\n       lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]\n       lantern-design-cli app [--port PORT] COMMAND [JSON] | --method METHOD [JSON]\n       lantern-design-cli mcp [--connect PORT] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]...\n         the roots confine every file the agent's commands read (open, placed images, data sources, libraries) and\n         write (save, export, package) to those folders, links followed. Each may be given more than once; a kind\n         left out grants none of its access.\n         They run the in-process server, so they conflict with --connect (a running app is not confined by them).\n       lantern-design-cli perf [--pages N] [--frames N] [--chars N] [--images N] [--runs N] [--strict]\n       lantern-design-cli bench FILE [--runs N]\n       lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a|ua] [--ua]  # built-in PDF/X checks (including visible unembedded fonts; the standard defaults to the file's own), or PDF/UA-1 with --ua\n       lantern-design-cli thumbnail FILE.designcraft OUT.png [SIZE]  # the saved first-page preview, at most SIZE px\n       lantern-design-cli links\n       lantern-design-cli --version";
 
 /// `script --help`: the script syntax, otherwise only in `describe script.run` and docs/agents.md.
 const SCRIPT_HELP: &str = r#"usage: lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]
@@ -255,30 +255,52 @@ fn report(r: Result<(), String>) -> ExitCode {
     }
 }
 
+/// Whether a `--standard` value names PDF/UA-1 (`ua`, `pdfua`, `ua1`, `PDF/UA-1`).
+fn is_pdfua(standard: &str) -> bool {
+    let k: String = standard.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    matches!(k.as_str(), "ua" | "ua1" | "pdfua" | "pdfua1")
+}
+
 fn validate_pdf(args: &[String]) -> Result<(), String> {
-    const USAGE: &str = "usage: lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a]";
+    const USAGE: &str = "usage: lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a|ua] [--ua]";
     let mut path = None;
     let mut standard = None;
+    let mut ua = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--standard" => standard = Some(it.next().ok_or(USAGE)?.as_str()),
+            "--standard" => {
+                let value = it.next().ok_or(USAGE)?.as_str();
+                if is_pdfua(value) {
+                    ua = true;
+                } else {
+                    standard = Some(value);
+                }
+            }
+            "--ua" => ua = true,
             p if path.is_none() => path = Some(p),
             _ => return Err(USAGE.into()),
         }
     }
     let path = path.ok_or(USAGE)?;
+    if ua && standard.is_some() {
+        return Err(USAGE.into());
+    }
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    let standard = match standard.map(lantern_design_pdf::Standard::parse) {
-        Some(Some(s)) => s,
-        Some(None) => return Err(USAGE.into()),
-        None if lantern_design_pdf::pdfx_version(&bytes).is_some_and(|v| v.starts_with("PDF/X-1:")) => lantern_design_pdf::Standard::PdfX1a,
-        None => lantern_design_pdf::Standard::PdfX4,
-    };
-    let (name, issues) = match standard {
-        lantern_design_pdf::Standard::PdfX1a => ("PDF/X-1a:2003", lantern_design_pdf::check_pdfx1a(&bytes)),
-        lantern_design_pdf::Standard::PdfX4 => ("PDF/X-4", lantern_design_pdf::check_pdfx4(&bytes)),
-        _ => return Err(USAGE.into()),
+    let (name, issues) = if ua {
+        ("PDF/UA-1", lantern_design_pdf::check_pdfua(&bytes))
+    } else {
+        let standard = match standard.map(lantern_design_pdf::Standard::parse) {
+            Some(Some(s)) => s,
+            Some(None) => return Err(USAGE.into()),
+            None if lantern_design_pdf::pdfx_version(&bytes).is_some_and(|v| v.starts_with("PDF/X-1:")) => lantern_design_pdf::Standard::PdfX1a,
+            None => lantern_design_pdf::Standard::PdfX4,
+        };
+        match standard {
+            lantern_design_pdf::Standard::PdfX1a => ("PDF/X-1a:2003", lantern_design_pdf::check_pdfx1a(&bytes)),
+            lantern_design_pdf::Standard::PdfX4 => ("PDF/X-4", lantern_design_pdf::check_pdfx4(&bytes)),
+            _ => return Err(USAGE.into()),
+        }
     };
     let (warnings, issues): (Vec<String>, Vec<String>) = issues.into_iter().partition(|i| i.starts_with("warning: "));
     let warnings: Vec<&str> = warnings.iter().map(|w| w.trim_start_matches("warning: ")).collect();

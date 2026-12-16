@@ -14,6 +14,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Value", "値"),
     ("Invalid record filter or sort.", "レコードのフィルターまたは並べ替えが無効です。"),
     ("Record Count", "レコード数"),
+    ("Graphics without alternative text: {count}", "代替テキストのないグラフィック: {count}"),
     ("Convert All Text to Outlines", "すべてのテキストをアウトライン化"),
     (
         "Outlined text cannot be searched, copied, or read by assistive technology.",

@@ -10,6 +10,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Descending", "Decrescente"),
     ("Invalid record filter or sort.", "Filtro ou ordenação de registros inválido."),
     ("Record Count", "Número de registros"),
+    ("Graphics without alternative text: {count}", "Gráficos sem texto alternativo: {count}"),
     ("Convert All Text to Outlines", "Converter todo o texto em contornos"),
     (
         "Outlined text cannot be searched, copied, or read by assistive technology.",

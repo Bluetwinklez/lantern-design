@@ -1019,6 +1019,9 @@ fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
     d.fields.insert("flatten".into(), json!(flatten));
 }
 
+/// The Export PDF dialog's note when tagged PDF is on and graphics have no alternative text.
+pub(crate) const MISSING_ALT_TEXT: &str = "Graphics without alternative text: {count}";
+
 /// File › Export PDF: the "Export PDF" options (General / Compression / Marks and Bleeds /
 /// Advanced). Selecting a preset fills the dependent fields; editing any other control flips the
 /// preset back to "Custom".
@@ -1107,6 +1110,13 @@ fn pdf_export(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
         );
     });
     check(ui, d, "tagged", crate::i18n::tr(lang, "Tagged PDF"));
+    if d.b("tagged") {
+        // PDF/UA-1 needs alternative text on every figure; Object Export Options sets it.
+        let missing = app.session.active().map_or(0, |st| lantern_design_engine::cmd::preflight::missing_alt_text(&st.doc).len());
+        if missing > 0 {
+            crate::rtl::label(ui, crate::i18n::tr(lang, MISSING_ALT_TEXT).replace("{count}", &missing.to_string()));
+        }
+    }
     check(ui, d, "outlineText", crate::i18n::tr(lang, "Convert All Text to Outlines"));
     if d.b("outlineText") && (d.b("tagged") || d.s("standard") == "a2b") {
         crate::rtl::label(ui, crate::i18n::tr(lang, lantern_design_engine::OUTLINED_TEXT_WARNING));

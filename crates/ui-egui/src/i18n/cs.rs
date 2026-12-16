@@ -14,6 +14,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Value", "Hodnota"),
     ("Invalid record filter or sort.", "Neplatný filtr nebo řazení záznamů."),
     ("Record Count", "Počet záznamů"),
+    ("Graphics without alternative text: {count}", "Grafika bez alternativního textu: {count}"),
     ("Convert All Text to Outlines", "Převést veškerý text na křivky"),
     (
         "Outlined text cannot be searched, copied, or read by assistive technology.",

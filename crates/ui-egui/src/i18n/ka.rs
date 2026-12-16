@@ -13,6 +13,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Descending", "კლებადობით"),
     ("Invalid record filter or sort.", "ჩანაწერების ფილტრი ან დალაგება არასწორია."),
     ("Record Count", "ჩანაწერების რაოდენობა"),
+    ("Graphics without alternative text: {count}", "გრაფიკა ალტერნატიული ტექსტის გარეშე: {count}"),
     ("Convert All Text to Outlines", "მთელი ტექსტის კონტურებად გარდაქმნა"),
     (
         "Outlined text cannot be searched, copied, or read by assistive technology.",

@@ -538,6 +538,7 @@ fn interface_strings() -> HashSet<&'static str> {
     keys.extend([
         "Convert All Text to Outlines",
         lantern_design_engine::OUTLINED_TEXT_WARNING,
+        crate::dialogs::MISSING_ALT_TEXT,
         "Filter Records",
         "Sort Records",
         "Contains",

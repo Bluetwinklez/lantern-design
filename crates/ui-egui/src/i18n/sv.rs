@@ -11,6 +11,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Descending", "Fallande"),
     ("Invalid record filter or sort.", "Ogiltigt filter eller ogiltig sortering för posterna."),
     ("Record Count", "Antal poster"),
+    ("Graphics without alternative text: {count}", "Grafik utan alternativ text: {count}"),
     ("Convert All Text to Outlines", "Konvertera all text till konturer"),
     (
         "Outlined text cannot be searched, copied, or read by assistive technology.",

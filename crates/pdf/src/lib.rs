@@ -33,7 +33,9 @@
 //!   lantern-prepress (no transparency, only DeviceCMYK, DeviceGray, Separation and DeviceN) and
 //!   written by krilla as PDF 1.4 with the PDF/X-1a identification. `lantern-design-cli validate-pdf` exposes those checks for CI.
 //!
-//! Not yet: tagged PDF, bookmarks, hyperlinks, layers as optional content.
+//! - **Accessibility:** a tagged export without a PDF/X or PDF/A standard also gets the document
+//!   language, the title display setting and the structure tab order, and names PDF/UA-1 in its
+//!   metadata when it passes [`check_pdfua`] (`lantern-design-cli validate-pdf --ua`).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -47,6 +49,7 @@ mod text;
 mod default_cmyk;
 mod forms;
 mod optional_content;
+mod pdfua;
 mod pdfx;
 mod pdfx1a;
 mod svg_options;
@@ -55,6 +58,7 @@ pub use export::{
     BookletKind, BookletOptions, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report, item_exported, layer_exported,
     merge_pdfs, print_color, sheet_spreads, shown_parent_items,
 };
+pub use pdfua::{check_pdfua, document_language};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions};

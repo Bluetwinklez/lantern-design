@@ -12,6 +12,16 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
     ("Invalid record filter or sort.", ["Ungültiger Filter oder ungültige Sortierung.", "Filtre ou tri des enregistrements non valide.", "El filtro o la ordenación de registros no es válido.", "レコードのフィルターまたは並べ替えが無効です。", "记录筛选或排序无效。"]),
     ("Record Count", ["Anzahl der Datensätze", "Nombre d’enregistrements", "Número de registros", "レコード数", "记录数"]),
     (
+        "Graphics without alternative text: {count}",
+        [
+            "Grafiken ohne Alternativtext: {count}",
+            "Graphiques sans texte de remplacement : {count}",
+            "Gráficos sin texto alternativo: {count}",
+            "代替テキストのないグラフィック: {count}",
+            "没有替代文本的图形：{count}",
+        ],
+    ),
+    (
         "Convert All Text to Outlines",
         ["Gesamten Text in Pfade umwandeln", "Convertir tout le texte en tracés", "Convertir todo el texto en contornos", "すべてのテキストをアウトライン化", "将所有文本转换为轮廓"],
     ),

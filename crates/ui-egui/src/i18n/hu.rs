@@ -14,6 +14,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Value", "Érték"),
     ("Invalid record filter or sort.", "Érvénytelen rekordszűrő vagy rendezés."),
     ("Record Count", "Rekordok száma"),
+    ("Graphics without alternative text: {count}", "Helyettesítő szöveg nélküli grafikák: {count}"),
     ("Convert All Text to Outlines", "Minden szöveg görbévé alakítása"),
     (
         "Outlined text cannot be searched, copied, or read by assistive technology.",

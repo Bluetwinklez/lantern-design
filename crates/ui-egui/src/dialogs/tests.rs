@@ -4159,6 +4159,38 @@ fn select_pdf_preset(d: &mut Dialog, preset: &str) {
     apply_pdf_preset(d, preset);
 }
 
+/// With Tagged PDF on, Export PDF says how many graphics have no alternative text; off, or once
+/// the graphic is described, it says nothing.
+#[test]
+fn pdf_export_counts_graphics_without_alt_text_when_tagged() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut app = crate::DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    app.run("file.place", json!({"base64": make_checker_png_b64(40), "name": "photo.png", "x": 36, "y": 36, "width": 200})).unwrap();
+    open_pdf_export(&mut app);
+    app.ui.dialog.as_mut().unwrap().fields.insert("tagged".into(), json!(false));
+    let note = MISSING_ALT_TEXT.replace("{count}", "1");
+    let mut h = Harness::builder().with_size(egui::vec2(1178.0, 1600.0)).with_accessibility_check(false).build_ui_state(
+        |ui, app: &mut DesignApp| {
+            let key = egui::Id::unique("pdf_export_alt_text_fonts");
+            if ui.data(|d| d.get_temp::<bool>(key)).is_none() {
+                crate::theme::install_fonts(ui.ctx(), "");
+                ui.data_mut(|d| d.insert_temp(key, true));
+                return;
+            }
+            show(app, ui.ctx());
+        },
+        app,
+    );
+    h.run_steps(3);
+    assert!(h.query_by_label(&note).is_none(), "untagged export");
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("tagged".into(), json!(true));
+    h.run_steps(3);
+    assert!(h.query_by_label(&note).is_some(), "tagged export with an undescribed graphic");
+    let doc = h.state().session.active().unwrap().doc.clone();
+    assert_eq!(lantern_design_engine::cmd::preflight::missing_alt_text(&doc).len(), 1);
+}
+
 #[test]
 fn pdf_export_dialog_remembers_and_exports_outlined_text() {
     use std::sync::{Arc, Mutex};

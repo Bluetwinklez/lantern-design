@@ -13,6 +13,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Value", "Значення"),
     ("Invalid record filter or sort.", "Неприпустимий фільтр або порядок сортування записів."),
     ("Record Count", "Кількість записів"),
+    ("Graphics without alternative text: {count}", "Графіка без альтернативного тексту: {count}"),
     ("Convert All Text to Outlines", "Перетворити весь текст на криві"),
     (
         "Outlined text cannot be searched, copied, or read by assistive technology.",

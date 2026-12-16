@@ -293,6 +293,10 @@ fn export_pdf_with_report_inner(doc: &Document, cache: &Cache, opts: &PdfOptions
         bytes = crate::optional_content::register(&bytes)?;
     }
     add_form_fields(&mut bytes, &mut warnings, doc, &sheets, opts);
+    if opts.tagged && opts.standard == Standard::None {
+        // PDF/UA-1's catalog entries; PDF/X and PDF/A files keep only what their validators saw.
+        bytes = crate::pdfua::finish(bytes, crate::pdfua::document_language(doc));
+    }
     if opts.standard == Standard::PdfX4 {
         // The XMP dates krilla doesn't write, then check the result after DefaultCMYK is attached.
         match crate::pdfx::make_pdfx4(&bytes, created) {

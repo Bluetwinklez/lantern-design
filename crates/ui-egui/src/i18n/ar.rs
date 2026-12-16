@@ -11,6 +11,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Value", "القيمة"),
     ("Invalid record filter or sort.", "عامل تصفية السجلات أو ترتيبها غير صالح."),
     ("Record Count", "عدد السجلات"),
+    ("Graphics without alternative text: {count}", "رسومات بلا نص بديل: {count}"),
     ("Convert All Text to Outlines", "تحويل النص كله إلى مسارات"),
     (
         "Outlined text cannot be searched, copied, or read by assistive technology.",
