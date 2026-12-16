@@ -52,7 +52,7 @@ pub use assets::{AssetIndex, find_same_asset, insert_asset, remap_story_assets, 
 pub use attrs::*;
 pub use datamerge::{
     DataField, DataFieldKind, DataMerge, DataSource, Delimiter, Fingerprint, MergeOptions, Placeholder, PlaceholderAnchor, PlaceholderRole,
-    SourceStatus,
+    RecordFilter, RecordOperator, RecordSort, SourceStatus,
 };
 pub use lantern_design_color as color;
 pub use lantern_design_geom as geom;
@@ -450,6 +450,12 @@ pub struct DocSettings {
     /// The story in the primary text frames (Smart Text Reflow adds and removes pages for it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub primary_story: Option<StoryId>,
+    /// Parent text frames marked for autoflow onto the pages that inherit them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub primary_parent_frames: Vec<ItemId>,
+    /// Pages created automatically for the primary story, keyed by stable page id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reflow_pages: Vec<PageId>,
     /// Chapter number (Numbering & Section Options › Document Chapter Numbering): the one set by
     /// Start Chapter Numbering at, or the one a book last gave the document.
     pub chapter_number: u32,
@@ -658,6 +664,8 @@ impl Default for DocSettings {
             keyboard_increment: 1.0,
             kerning_increment: 20.0,
             primary_story: None,
+            primary_parent_frames: Vec::new(),
+            reflow_pages: Vec::new(),
             lists: Vec::new(),
             chapter_number: 1,
             chapter_style: NumberStyle::Arabic,

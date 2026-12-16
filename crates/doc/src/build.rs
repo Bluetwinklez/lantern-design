@@ -597,6 +597,8 @@ impl Document {
         if doomed.len() >= self.page_count() {
             return Err(DocError::Invalid("a document needs at least one page".into()));
         }
+        let page_ids: HashSet<_> = doomed.iter().map(|&(si, pi)| self.spreads[si].pages[pi].id).collect();
+        self.settings.reflow_pages.retain(|id| !page_ids.contains(id));
         let mut remove_items: Vec<ItemId> = Vec::new();
         for &(si, pi) in &doomed {
             let sp = &self.spreads[si];

@@ -536,6 +536,16 @@ fn interface_strings() -> HashSet<&'static str> {
     keys.extend(crate::new_document::NEW_DOCUMENT_UNITS.map(|unit| unit.label()));
     // UI labels passed to `tr` that no other catalog has yet.
     keys.extend([
+        "Convert All Text to Outlines",
+        lantern_design_engine::OUTLINED_TEXT_WARNING,
+        "Filter Records",
+        "Sort Records",
+        "Contains",
+        "Regular Expression",
+        "Descending",
+        "Value",
+        "Invalid record filter or sort.",
+        "Workspace is locked.",
         "Auto-Sizing",
         "Color Theme",
         "Imported {count} shortcuts from “{set}”; {unmatched} items not matched, {unreadable} unreadable.",

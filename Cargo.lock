@@ -1891,6 +1891,7 @@ dependencies = [
  "hayro-syntax",
  "kurbo",
  "log",
+ "regex",
  "same-file",
  "serde",
  "serde_json",

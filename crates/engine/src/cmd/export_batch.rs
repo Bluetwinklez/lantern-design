@@ -71,6 +71,8 @@ pub struct ExportVersion {
     pub spreads: bool,
     /// PDF: downsample and compress images.
     pub compress_images: bool,
+    /// PDF: draw text as vector paths.
+    pub outline_text: bool,
     /// PNG / JPEG: pixels per inch.
     pub ppi: f64,
     /// JPEG: quality, 1–100.
@@ -87,6 +89,7 @@ impl Default for ExportVersion {
             standard: "none".into(),
             spreads: false,
             compress_images: false,
+            outline_text: false,
             ppi: 150.0,
             quality: 85,
         }
@@ -170,7 +173,7 @@ pub fn builtin_presets() -> Vec<ExportPreset> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(noundo "file.exportBatch", "Export Layouts and Versions…", ["File"], None,
-            "{job?: {layouts?: [layout names] (default all), combine?: bool (PDF: all the layouts in one file), fileName?: \"{document} - {layout}\" (also {version}, {date}), versions: [{name, format: pdf|png|jpeg, bleed?, marks?: {crop?, bleed?, pageInfo?}, standard?: none|x4|a2b, spreads?, compressImages?, ppi?: 150, quality?: 85}], folders?: bool (default true: a folder per version)}, preset?: name (instead of or under `job`), dir?: folder to write into, dryRun?: bool (list the files only), date?: \"YYYY-MM-DD\" (for {date})} → {files: [{path, version, layout, pages, bytes, base64? (no dir)}], warnings}",
+            "{job?: {layouts?: [layout names] (default all), combine?: bool (PDF: all the layouts in one file), fileName?: \"{document} - {layout}\" (also {version}, {date}), versions: [{name, format: pdf|png|jpeg, bleed?, marks?: {crop?, bleed?, pageInfo?}, standard?: none|x4|a2b, spreads?, compressImages?, outlineText?, ppi?: 150, quality?: 85}], folders?: bool (default true: a folder per version)}, preset?: name (instead of or under `job`), dir?: folder to write into, dryRun?: bool (list the files only), date?: \"YYYY-MM-DD\" (for {date})} → {files: [{path, version, layout, pages, bytes, base64? (no dir)}], warnings}",
             has_doc, export_batch),
         cmd!(query "file.exportPresets", "Export Presets", [], None,
             "{} → {presets: [{name, job, builtIn}], versions: [the ready-made versions]}", super::always, |s, _| {
@@ -369,6 +372,7 @@ fn pdf_params(v: &ExportVersion, pages: &[usize], title: &str) -> Value {
         "standard": v.standard,
         "spreads": v.spreads,
         "compressImages": v.compress_images,
+        "outlineText": v.outline_text,
         "tagged": true,
         "title": title,
     })
@@ -496,6 +500,17 @@ mod tests {
 
     fn paths(r: &Value) -> Vec<String> {
         r["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn batch_outlines_only_the_requested_pdf_version() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        s.execute("frame.create", &json!({"rect": [72, 72, 400, 300], "content": "text", "text": "Sample text"})).unwrap();
+        let r = s.execute(ID, &json!({"job": {"versions": [{"name": "Text"}, {"name": "Paths", "outlineText": true}]}})).unwrap();
+        let pdf = |i: usize| super::super::file::base64_decode(r["files"][i]["base64"].as_str().unwrap());
+        assert!(String::from_utf8_lossy(&pdf(0)).contains("/Font"));
+        assert!(!String::from_utf8_lossy(&pdf(1)).contains("/Font"));
     }
 
     #[test]

@@ -46,6 +46,7 @@ pub(super) fn parse_entries(entries: &[&str]) -> Vec<Item> {
                 .map(|w| Item::Cmd { label: w.to_string(), id: "window.workspace".into(), params: json!({"name": w}), shortcut: None })
                 .collect();
             items.push(Item::Sep);
+            items.push(cmd_item("window.workspace.lock", Value::Null));
             items.push(cmd_item("window.resetWorkspace", Value::Null));
             items.push(cmd_item("window.newWorkspace", Value::Null));
             out.push(Item::Sub("Workspace".into(), items));

@@ -3,6 +3,21 @@
 //! are welcome. Terminology follows common Polish DTP usage
 //! (rozkładówka, łam, strona wzorcowa, obszar informacyjny) and the sibling Lantern catalogs.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Lock Workspace", "Zablokuj obszar roboczy"),
+    ("Workspace is locked.", "Obszar roboczy jest zablokowany."),
+    ("Filter Records", "Filtruj rekordy"),
+    ("Sort Records", "Sortuj rekordy"),
+    ("Contains", "Zawiera"),
+    ("Regular Expression", "Wyrażenie regularne"),
+    ("Descending", "Malejąco"),
+    ("Value", "Wartość"),
+    ("Invalid record filter or sort.", "Nieprawidłowy filtr lub sortowanie rekordów."),
+    ("Record Count", "Liczba rekordów"),
+    ("Convert All Text to Outlines", "Zamień cały tekst na krzywe"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "Tekstu zamienionego na krzywe nie można wyszukiwać, kopiować ani odczytywać za pomocą technologii asystujących.",
+    ),
     ("Fewer Options", "Mniej opcji"),
     ("Tab Character", "Znak tabulacji"),
     ("File", "Plik"),

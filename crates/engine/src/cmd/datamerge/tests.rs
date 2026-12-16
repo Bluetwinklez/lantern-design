@@ -79,6 +79,55 @@ fn select_csv(s: &mut Session, body: &str) -> Value {
 }
 
 #[test]
+fn json_table_flattens_dotted_fields_and_keeps_sparse_records() {
+    let table = parse::table_from_json(br#"{"records":[{"address":{"city":"Paris"},"zip":null},{"tags":[1,2],"zip":7}]}"#, "people.json").unwrap();
+    assert_eq!(table.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["address.city", "tags", "zip"]);
+    assert_eq!(table.rows, [["Paris", "", ""], ["", "[1,2]", "7"]]);
+    let collision = br#"[{"address.city":"Paris","address":{"city":"Lyon"}}]"#;
+    assert!(parse::table_from_json(collision, "collision.json").is_err());
+}
+
+#[test]
+fn json_filters_and_sort_order_agree_in_preview_and_merge() {
+    let dir = scratch("json-filter-sort");
+    let file = dir.join("people.JSON");
+    write(&file, r#"[{"name":"Ada","score":2,"address":{"city":"Paris"}},{"name":"Grace","score":10,"address":{"city":"Paris"}},{"name":"Katherine","score":20,"address":{"city":"London"}},{"name":"Alan","score":1,"address":{"city":"Paris"}}]"#);
+    let mut s = Session::new();
+    new_doc(&mut s, 1);
+    text_frame(&mut s, [10.0, 10.0, 200.0, 200.0], "<<name>>", None);
+    let source = exec(&mut s, "data.source.select", json!({"path": file.to_string_lossy()}));
+    assert_eq!(source["records"], 4);
+    exec(&mut s, "data.source.update", json!({}));
+    exec(&mut s, "data.options", json!({
+        "filters": [
+            {"field":"address.city","op":"regex","value":"^Par"},
+            {"field":"address.city","op":"==","value":"Paris"},
+            {"field":"name","op":"contains","value":"a"},
+            {"field":"name","op":"!=","value":"Alan"},
+            {"field":"score","op":">","value":"1"},
+            {"field":"score","op":"<","value":"11"}
+        ],
+        "sort": [{"field":"score","descending":true}]
+    }));
+    assert_eq!(exec(&mut s, "data.recordCount", json!({}))["records"], 2);
+    exec(&mut s, "data.preview", json!({"record":1}));
+    assert_eq!(texts(&s), ["Grace"]);
+    exec(&mut s, "data.preview", json!({"record":2}));
+    assert_eq!(texts(&s), ["Ada"]);
+    let result = exec(&mut s, "data.merge", json!({}));
+    assert_eq!(result["records"], 2);
+    assert_eq!(result["pages"], 2);
+    let d = &s.doc().unwrap().doc;
+    let page_text = |page| {
+        let (si, _) = d.page_loc(page).unwrap();
+        let frame = d.spreads[si].items.iter().find_map(|it| it.text_frame()).unwrap();
+        d.story(frame.story).unwrap().text.as_str()
+    };
+    assert_eq!([page_text(0), page_text(1)], ["Grace", "Ada"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn csv_parsing() {
     let r = parse_csv("Name,Title\n\"Ada, Countess\",\"Analyst \"\"No. 1\"\"\"\r\nGrace,Admiral\n");
     assert_eq!(r, vec![vec!["Name", "Title"], vec!["Ada, Countess", "Analyst \"No. 1\""], vec!["Grace", "Admiral"]]);

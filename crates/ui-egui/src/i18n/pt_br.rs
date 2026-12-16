@@ -2,6 +2,19 @@
 //! Original Brazilian Portuguese interface translations, written from the English source
 //! using ordinary Brazilian Portuguese computing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Workspace is locked.", "A área de trabalho está bloqueada."),
+    ("Filter Records", "Filtrar registros"),
+    ("Sort Records", "Ordenar registros"),
+    ("Contains", "Contém"),
+    ("Regular Expression", "Expressão regular"),
+    ("Descending", "Decrescente"),
+    ("Invalid record filter or sort.", "Filtro ou ordenação de registros inválido."),
+    ("Record Count", "Número de registros"),
+    ("Convert All Text to Outlines", "Converter todo o texto em contornos"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "O texto convertido em contornos não pode ser pesquisado, copiado nem lido por tecnologias assistivas.",
+    ),
     ("Fewer Options", "Menos opções"),
     ("Tab Character", "Caractere de tabulação"),
     ("Right Indent Tab", "Tabulação de recuo à direita"),

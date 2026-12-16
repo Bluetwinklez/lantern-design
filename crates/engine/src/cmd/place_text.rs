@@ -4,7 +4,7 @@
 //! until the whole story fits (InDesign's Shift-click with a loaded text cursor).
 
 use lantern_design_doc::{
-    CharacterStyle, Content, Document, ParaFormat, ParagraphStyle, SpreadRef, StartParagraph, Story, StoryId, TextDirection, TextFileLink, TextSel,
+    CharacterStyle, Content, Document, ItemId, ParaFormat, ParagraphStyle, SpreadRef, StartParagraph, Story, StoryId, TextDirection, TextFileLink, TextSel,
 };
 use lantern_design_geom::Rect;
 use serde_json::{Value, json};
@@ -272,11 +272,40 @@ fn same_rect(a: Rect, b: Rect) -> bool {
     [a.x0 - b.x0, a.y0 - b.y0, a.x1 - b.x1, a.y1 - b.y1].iter().all(|v| v.abs() < 0.01)
 }
 
+/// Reuse an empty local override or make one from the first eligible primary parent frame.
+fn primary_flow_frame(d: &mut Document, page: usize) -> Result<Option<ItemId>> {
+    if d.settings.primary_parent_frames.is_empty() {
+        return Ok(None);
+    }
+    let Some((si, pi)) = d.page_loc(page) else { return Ok(None) };
+    let Some(items) = super::overrides::parent_items(d, page) else { return Ok(None) };
+    let already = d.overridden_parent_items(SpreadRef::Doc(si), pi);
+    let free = |id| {
+        d.item(id).and_then(|it| it.text_frame()).and_then(|tf| d.story(tf.story)).is_some_and(|story| {
+            story.is_empty() && story.frames.as_slice() == [id] && story.file_link.is_none()
+        })
+    };
+    for (source, offset) in items.into_iter().rev() {
+        if !d.settings.primary_parent_frames.contains(&source) {
+            continue;
+        }
+        let local = d.spreads[si].items.iter().find(|it| it.overrides == Some(source) && d.page_of_item(it.id) == Some(page));
+        if let Some(it) = local {
+            if free(it.id) {
+                return Ok(Some(it.id));
+            }
+        } else if !already.contains(&source) && free(source) {
+            return Ok(super::overrides::copy_overrides(d, si, pi, &[(source, offset)])?.into_iter().next());
+        }
+    }
+    Ok(None)
+}
+
 /// Thread new frames until the story fits: first into the columns after the last frame's column
 /// on its page (when it sits in one), then one frame per column on each page that follows it,
-/// whatever else the page holds, and on each page it adds at the end of the document, as InDesign
-/// does. With `primary` (Smart Text Reflow of the primary text frame), pages are added right after
-/// the last frame's page, each with one frame on the live area with the page's columns instead.
+/// then on new pages. A following page's primary parent frame takes precedence over new frames.
+/// Smart Text Reflow (`primary`) inserts pages after the last used page if the next page has no
+/// available primary frame. Without a parent frame, it makes one frame with the page's columns.
 /// Empty frames it made at the end of the thread are removed again; a page it added that holds
 /// only such a frame goes with it. Returns pages added.
 /// A story on a parent spread doesn't autoflow: its frames thread only on that parent. Errors
@@ -287,6 +316,7 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &s
         return Err(bad(cmd, "autoflow works only from a frame on a document page"));
     }
     let (dir, story_vertical) = d.story(sid).map(|s| (s.direction, s.vertical)).ok_or_else(|| bad(cmd, "no such story"))?;
+    let track_pages = d.settings.primary_story == Some(sid);
     // One frame per page: on the live area, its columns those of the page.
     let vertical = story_vertical || primary;
     let mut added = 0;
@@ -321,10 +351,19 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &s
             }
         }
         following = following.max(page + 1);
+        if let Some(fid) = primary_flow_frame(d, following)? {
+            d.thread(prev, fid)?;
+            following += 1;
+            continue;
+        }
         if !primary && following < d.page_count() {
             let mut left = want;
             while left > 0 && following < d.page_count() {
                 let Some((si, _)) = d.page_loc(following) else { break };
+                if following > page + 1 && !d.settings.primary_parent_frames.is_empty() {
+                    // Compose before touching the next potential parent override.
+                    break;
+                }
                 for r in flow_rects(d, dir, vertical, following) {
                     prev = add_flow_frame(d, si, r, layer, prev)?;
                     made.push(prev);
@@ -344,6 +383,15 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &s
         new_pages.extend(d.insert_pages(Some(page), pages, parent)?);
         for pg in page + 1..=page + pages {
             let (si, pi) = d.page_loc(pg).ok_or_else(|| bad(cmd, "page insert failed"))?;
+            if track_pages {
+                d.settings.reflow_pages.push(d.spreads[si].pages[pi].id);
+            }
+            if let Some(fid) = primary_flow_frame(d, pg)? {
+                d.thread(prev, fid)?;
+                prev = fid;
+                made.push(fid);
+                continue;
+            }
             let columns = d.spreads[si].pages[pi].columns.clone();
             for r in flow_rects(d, dir, vertical, pg) {
                 prev = add_flow_frame(d, si, r, layer, prev)?;
@@ -609,9 +657,63 @@ mod place_pdf_tests {
 
 #[cfg(test)]
 mod reflow_tests {
+    use lantern_design_doc::ItemId;
     use serde_json::json;
 
     use crate::Session;
+
+    #[test]
+    fn placement_and_smart_reflow_use_existing_primary_parent_frames() {
+        for autoflow in [false, true] {
+            let mut s = Session::new();
+            s.execute("file.new", &json!({"preset": "Letter", "pages": 1, "facingPages": false, "primaryTextFrame": true})).unwrap();
+            s.execute("layout.pages.insert", &json!({"count": 2})).unwrap();
+            let r = s.execute("frame.create", &json!({
+                "spread": {"kind": "parent", "index": 0}, "rect": [36, 36, 576, 756], "content": "text", "caret": false
+            })).unwrap();
+            let parent = r["id"].as_u64().unwrap();
+            s.execute("object.primaryTextFrame", &json!({"ids": [parent], "on": true})).unwrap();
+            let r = s.execute("layout.overrideParentItems", &json!({"page": 1, "ids": [parent]})).unwrap();
+            let local = ItemId(r["ids"][0].as_u64().unwrap());
+            let sid = s.doc().unwrap().doc.settings.primary_story.unwrap();
+            let first = s.doc().unwrap().doc.story(sid).unwrap().frames[0];
+            let text = "Words keep coming and the page fills up quickly with them. ".repeat(250);
+            let base64 = crate::cmd::base64_encode(text.as_bytes());
+            s.execute("file.place", &json!({"name": "story.txt", "base64": base64, "frame": first.0, "autoflow": autoflow})).unwrap();
+
+            let d = &s.doc().unwrap().doc;
+            let frames = &d.story(sid).unwrap().frames;
+            assert_eq!(d.page_count(), 3);
+            assert_eq!(frames.len(), 3);
+            assert_eq!(frames[1], local);
+            assert_eq!(d.item(frames[2]).unwrap().overrides, Some(ItemId(parent)));
+            assert!(d.settings.reflow_pages.is_empty());
+            d.check().unwrap();
+
+            s.execute("text.select", &json!({"story": sid.0, "anchor": 0, "focus": text.len()})).unwrap();
+            s.execute("text.delete", &json!({})).unwrap();
+            assert_eq!(s.doc().unwrap().doc.page_count(), 3);
+        }
+    }
+
+    #[test]
+    fn manually_deleting_a_reflow_page_clears_ownership_without_immediate_regrowth() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 1, "primaryTextFrame": true})).unwrap();
+        let sid = s.doc().unwrap().doc.settings.primary_story.unwrap();
+        s.execute("text.select", &json!({"story": sid.0, "anchor": 0, "focus": 0})).unwrap();
+        s.execute("text.insert", &json!({"text": "Words keep coming and the page fills up quickly with them. ".repeat(250)})).unwrap();
+        let d = &s.doc().unwrap().doc;
+        let last = d.page_count() - 1;
+        let id = d.page(last).unwrap().id;
+        assert!(d.settings.reflow_pages.contains(&id));
+        s.execute("layout.pages.delete", &json!({"pages": [last]})).unwrap();
+        let d = &s.doc().unwrap().doc;
+        assert_eq!(d.page_count(), last);
+        assert!(!d.settings.reflow_pages.contains(&id));
+        assert!(lantern_design_compose::compose_story(d, sid, &Default::default()).overset_at.is_some());
+        d.check().unwrap();
+    }
 
     #[test]
     fn smart_text_reflow_adds_and_removes_pages() {

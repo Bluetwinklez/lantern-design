@@ -145,7 +145,6 @@ const NOT_SEARCHED: &[&str] = &[
     // and older ids that share a label with a searched docking command.
     "window.panel",
     "window.panel.window",
-    "window.workspace.lock",
     "window.panel.closeOthers",
     "window.panel.minimize",
     "window.panel.iconic",

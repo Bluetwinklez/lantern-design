@@ -21,7 +21,7 @@ use super::{CommandSpec, bad, cmd, has_doc, id_param, ok, str_param};
 use crate::{DocState, Result, Session};
 use fill::{FillReport, ImageCache, Maps, MissingImage, Sources, copy_item, fill_row, identity_map};
 pub(crate) use parse::relative_between;
-use parse::{Table, TileInput, select_records, status_of, table_from_bytes, table_from_grid, table_from_objects, tile};
+use parse::{Table, TileInput, row_order, select_records, status_of, table_from_bytes, table_from_grid, table_from_json, table_from_objects, tile};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use parse::fingerprint_from;
@@ -70,18 +70,19 @@ pub fn specs() -> Vec<CommandSpec> {
             "Data Merge Options",
             [],
             None,
-            "{records?, one?, range?, perPage?, arrange?, insets?, columnSpacing?, rowSpacing?, fitting?, center?, linkImages?, limit?}",
+            "{records?, one?, range?, perPage?, arrange?, insets?, columnSpacing?, rowSpacing?, fitting?, center?, linkImages?, limit?, filters?: [{field, op: ==|!=|contains|>|<|regex, value}], sort?: [{field, descending?}]}",
             has_doc,
             options_cmd
         ),
         cmd!(query "data.preview", "Preview Record", [], None, "{record?: n} → fill the template with that record (session only)", has_doc, preview_cmd),
+        cmd!(query "data.recordCount", "Record Count", [], None, "{} → {records} after filtering", has_doc, record_count),
         cmd!(noundo "data.preview.stop", "Stop Preview", [], None, "{} → restore the unfilled template", has_doc, |_s, _| ok()),
         cmd!(
             "data.merge",
             "Create Merged Document…",
             [],
             None,
-            "{csv? | rows? | path? | bytes? | base64?, name?, delimiter?, sheet?, records?, one?, range?, perPage?, arrange?, insets?, columnSpacing?, rowSpacing?, fitting?, center?, linkImages?, limit?, spread?: removed (passing it is an error)} → {records, pages, missingImages, oversetStories, warnings}",
+            "{csv? | rows? | path? | bytes? | base64?, name?, delimiter?, sheet?, records?, one?, range?, perPage?, arrange?, insets?, columnSpacing?, rowSpacing?, fitting?, center?, linkImages?, limit?, filters?: [{field, op: ==|!=|contains|>|<|regex, value}], sort?: [{field, descending?}], spread?: removed (passing it is an error)} → {records, pages, missingImages, oversetStories, warnings}",
             has_doc,
             merge_cmd
         ),
@@ -203,36 +204,47 @@ fn options_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     s.edit(|d, _| {
         apply_options(&mut d.data_merge.options, p).map_err(|e| bad("data.options", e))?;
         validate(&d.data_merge.options).map_err(|e| bad("data.options", e))?;
+        if (p.get("filters").is_some() || p.get("sort").is_some()) && let Some(source) = d.data_merge.sources.first() {
+            row_order(&source.fields, &[], &d.data_merge.options).map_err(|e| bad("data.options", e))?;
+        }
         serde_json::to_value(&d.data_merge.options).map_err(|e| bad("data.options", e.to_string()))
     })
 }
 
+fn record_count(s: &mut Session, _: &Value) -> Result<Value> {
+    let merge = &s.doc()?.doc.data_merge;
+    let count = match merge.sources.first() {
+        Some(source) if !merge.options.filters.is_empty() || !merge.options.sort.is_empty() => {
+            row_order(&source.fields, &source.rows, &merge.options).map_err(|e| bad("data.recordCount", e))?.len()
+        }
+        Some(source) => source.rows.len(),
+        None => 0,
+    };
+    Ok(json!({"records": count}))
+}
+
 fn preview_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc_mut()?;
-    let source = st.doc.data_merge.sources.first().cloned().ok_or_else(|| bad("data.preview", "select a data source"))?;
-    if source.rows.is_empty() {
+    let base = st.preview_stash.clone().unwrap_or_else(|| st.doc.clone());
+    let source = base.data_merge.sources.first().ok_or_else(|| bad("data.preview", "select a data source"))?;
+    let options = &base.data_merge.options;
+    let order = row_order(&source.fields, &source.rows, options).map_err(|e| bad("data.preview", e))?;
+    if order.is_empty() {
         return Err(bad("data.preview", "no records"));
     }
-    let max = source.rows.len() as u64;
+    let max = order.len() as u64;
     let record = p.get("record").and_then(Value::as_u64).unwrap_or(1).clamp(1, max);
-    let base = if let Some(stash) = &st.preview_stash {
-        stash.clone()
-    } else {
-        let current = st.doc.clone();
-        st.preview_stash = Some(current.clone());
-        current
-    };
+    let index = order[record as usize - 1];
     let mut doc = (*base).clone();
-    let options = doc.data_merge.options.clone();
     let maps = identity_map(&doc);
-    let row = source.rows.get((record as usize).saturating_sub(1)).cloned().unwrap_or_default();
-    let data_dir = source_file(&source, st.path.as_deref().map(Path::new)).as_deref().and_then(Path::parent).map(Path::to_path_buf);
+    let data_dir = source_file(source, st.path.as_deref().map(Path::new)).as_deref().and_then(Path::parent).map(Path::to_path_buf);
     let doc_dir = st.path.as_deref().and_then(parent_dir);
     let images = ImageCache::default();
-    let sources = Sources { options: &options, data_dir: data_dir.as_deref(), doc_dir: doc_dir.as_deref(), images: &images };
-    fill_row(&mut doc, &source.fields, &row, record as u32, &maps, &sources);
+    let sources = Sources { options, data_dir: data_dir.as_deref(), doc_dir: doc_dir.as_deref(), images: &images };
+    fill_row(&mut doc, &source.fields, &source.rows[index], index as u32 + 1, &maps, &sources);
     // An image the record placed gets its Alpha Channel outline, as an edit's would.
     crate::cmd::alpha_wrap::sync(&mut doc);
+    st.preview_stash = Some(base);
     st.doc = Arc::new(doc);
     st.preview_record = Some(record as u32);
     st.bump_revision();
@@ -255,8 +267,9 @@ fn merge_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         let mut options = st.doc.data_merge.options.clone();
         apply_options(&mut options, p).map_err(|e| bad("data.merge", e))?;
         validate(&options).map_err(|e| bad("data.merge", e))?;
-        let selected =
-            select_records(table.rows.len(), &options.records, options.one, &options.range, options.limit).map_err(|e| bad("data.merge", e))?;
+        let order = row_order(&table.fields, &table.rows, &options).map_err(|e| bad("data.merge", e))?;
+        let selected: Vec<_> = select_records(order.len(), &options.records, options.one, &options.range, options.limit)
+            .map_err(|e| bad("data.merge", e))?.into_iter().map(|position| order[position]).collect();
         if options.per_page == "multiple" && (st.doc.settings.facing_pages || st.doc.page_count() != 1) {
             return Err(bad("data.merge", "multiple records on a page need one page with facing pages off"));
         }
@@ -848,6 +861,9 @@ fn take_file(p: &Value) -> std::result::Result<(Vec<u8>, String, Option<String>)
 }
 
 fn parse_file(bytes: &[u8], name: &str, delimiter: Option<Delimiter>, sheet: Option<&str>) -> std::result::Result<Table, String> {
+    if Path::new(name).extension().and_then(|extension| extension.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+        return table_from_json(bytes, name);
+    }
     if lantern_file_formats::detect(name, &[]) == Some(lantern_file_formats::Format::LegacyExcel) {
         return Err("legacy Excel .xls/.xlsm workbooks are not supported".into());
     }
@@ -965,6 +981,12 @@ fn apply_options(opt: &mut MergeOptions, p: &Value) -> std::result::Result<(), S
         } else {
             return Err("limit must be a number".into());
         }
+    }
+    if let Some(v) = p.get("filters") {
+        opt.filters = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
+    }
+    if let Some(v) = p.get("sort") {
+        opt.sort = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

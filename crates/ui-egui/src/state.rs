@@ -99,6 +99,9 @@ pub struct SavedWorkspace {
     /// Custom panel membership and placement; absent in older workspace files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docking: Option<lantern_ui::docking::Layout<String>>,
+    /// Protect the panel arrangement against moves, floating and closing panels.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_locked: bool,
     #[serde(default, skip_serializing_if = "HiddenPanels::is_empty")]
     pub docking_hidden: HiddenPanels,
     /// The workspace's own iconic column (see [`UiState::icon_groups`]).
@@ -149,6 +152,7 @@ pub struct PdfExportSettings {
     pub marks_offset: String,
     /// File › Export PDF › Advanced › Tagged PDF.
     pub tagged: bool,
+    pub outline_text: bool,
 }
 
 impl Default for PdfExportSettings {
@@ -167,6 +171,7 @@ impl Default for PdfExportSettings {
             marks_weight: "0.25".into(),
             marks_offset: "6".into(),
             tagged: true,
+            outline_text: false,
         }
     }
 }
@@ -485,6 +490,7 @@ impl Default for UiState {
             open_panel: None,
             floating: Vec::new(),
             docking: None,
+            workspace_locked: false,
             docking_hidden: Default::default(),
             docking_generation: 0,
             docking_raise: None,

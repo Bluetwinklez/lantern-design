@@ -4159,6 +4159,34 @@ fn select_pdf_preset(d: &mut Dialog, preset: &str) {
 }
 
 #[test]
+fn pdf_export_dialog_remembers_and_exports_outlined_text() {
+    use std::sync::{Arc, Mutex};
+
+    let mut app = crate::DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    app.run("frame.create", json!({"rect": [72, 72, 400, 300], "content": "text", "text": "Sample text"})).unwrap();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let sink = writes.clone();
+    app.services.write = Some(Box::new(move |_: &str, bytes: &[u8]| {
+        sink.lock().unwrap().push(bytes.to_vec());
+        Ok(())
+    }));
+    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some("/tmp/outlined-test.pdf".into())));
+    app.run("app.exportPdf", Value::Null).unwrap();
+    let dialog = app.ui.dialog.as_mut().unwrap();
+    assert!(!dialog.b("outlineText"));
+    dialog.fields.insert("outlineText".into(), json!(true));
+    confirm(&mut app).unwrap();
+    app.settle_dialogs();
+    let pdfs = writes.lock().unwrap();
+    assert_eq!(pdfs.len(), 1);
+    assert!(pdfs[0].starts_with(b"%PDF-"));
+    assert!(!String::from_utf8_lossy(&pdfs[0]).contains("/Font"));
+    open_pdf_export(&mut app);
+    assert!(app.ui.dialog.as_ref().unwrap().b("outlineText"));
+}
+
+#[test]
 fn pdf_export_presets_keep_full_png_resolution_with_effects_and_blending() {
     use std::sync::{Arc, Mutex};
     let b64_blend = make_checker_png_b64(400);

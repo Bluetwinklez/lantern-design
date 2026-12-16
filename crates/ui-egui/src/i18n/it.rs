@@ -2,6 +2,21 @@
 //! Original Italian interface translations, written from the English source
 //! using ordinary Italian desktop-publishing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Lock Workspace", "Blocca area di lavoro"),
+    ("Workspace is locked.", "L’area di lavoro è bloccata."),
+    ("Filter Records", "Filtra record"),
+    ("Sort Records", "Ordina record"),
+    ("Contains", "Contiene"),
+    ("Regular Expression", "Espressione regolare"),
+    ("Descending", "Decrescente"),
+    ("Value", "Valore"),
+    ("Invalid record filter or sort.", "Filtro o ordinamento dei record non valido."),
+    ("Record Count", "Numero di record"),
+    ("Convert All Text to Outlines", "Converti tutto il testo in tracciati"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "Il testo convertito in tracciati non può essere cercato, copiato o letto dalle tecnologie assistive.",
+    ),
     ("Fewer Options", "Meno opzioni"),
     ("Tab Character", "Carattere di tabulazione"),
     ("Right Indent Tab", "Tabulazione rientro destro"),

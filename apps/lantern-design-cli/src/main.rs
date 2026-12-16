@@ -2,8 +2,8 @@
 //! Headless Lantern Design.
 //!
 //! ```text
-//! lantern-design-cli run [--in FILE.designcraft|FILE.idml | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--export OUT.png|.jpg|.pdf|.designcraft|.idml|.epub|.pptx|.html|.rtf|.txt] [--all-pages DIR]
-//!                                      # --page, --scale and --pdf-options apply to the exports that follow them
+//! lantern-design-cli run [--in FILE.designcraft|FILE.idml | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--outline-text] [--export OUT.png|.jpg|.pdf|.designcraft|.idml|.epub|.pptx|.html|.rtf|.txt] [--all-pages DIR]
+//!                                      # --page, --scale, --pdf-options and --outline-text apply to the exports that follow them
 //!                                      # .rtf and .txt hold the story being edited or of the selected frame
 //! lantern-design-cli commands [FILTER]   # list commands (JSON), optionally only ids/labels/menus containing FILTER
 //! lantern-design-cli describe ID          # one command: label, menu, shortcut, parameters
@@ -43,7 +43,7 @@ use lantern_design_engine::Session;
 use serde_json::{Value, json};
 
 /// The usage block. Shared by `--help` (stdout, success) and an unknown command (stderr, failure).
-const USAGE: &str = "usage: lantern-design-cli run [--in FILE | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--export OUT] [--all-pages DIR]\n         (--page, --scale and --pdf-options apply to the exports that follow them)\n       lantern-design-cli commands [FILTER]\n       lantern-design-cli describe COMMAND\n       lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]\n       lantern-design-cli app [--port PORT] COMMAND [JSON] | --method METHOD [JSON]\n       lantern-design-cli mcp [--connect PORT] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]...\n         the roots confine every file the agent's commands read (open, placed images, data sources, libraries) and\n         write (save, export, package) to those folders, links followed. Each may be given more than once; a kind\n         left out grants none of its access.\n         They run the in-process server, so they conflict with --connect (a running app is not confined by them).\n       lantern-design-cli perf [--pages N] [--frames N] [--chars N] [--images N] [--runs N] [--strict]\n       lantern-design-cli bench FILE [--runs N]\n       lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a]  # built-in PDF/X checks (including visible unembedded fonts; the standard defaults to the file's own)\n       lantern-design-cli thumbnail FILE.designcraft OUT.png [SIZE]  # the saved first-page preview, at most SIZE px\n       lantern-design-cli links\n       lantern-design-cli --version";
+const USAGE: &str = "usage: lantern-design-cli run [--in FILE | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--outline-text] [--export OUT] [--all-pages DIR]\n         (--page, --scale, --pdf-options and --outline-text apply to the exports that follow them)\n       lantern-design-cli commands [FILTER]\n       lantern-design-cli describe COMMAND\n       lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]\n       lantern-design-cli app [--port PORT] COMMAND [JSON] | --method METHOD [JSON]\n       lantern-design-cli mcp [--connect PORT] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]...\n         the roots confine every file the agent's commands read (open, placed images, data sources, libraries) and\n         write (save, export, package) to those folders, links followed. Each may be given more than once; a kind\n         left out grants none of its access.\n         They run the in-process server, so they conflict with --connect (a running app is not confined by them).\n       lantern-design-cli perf [--pages N] [--frames N] [--chars N] [--images N] [--runs N] [--strict]\n       lantern-design-cli bench FILE [--runs N]\n       lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a]  # built-in PDF/X checks (including visible unembedded fonts; the standard defaults to the file's own)\n       lantern-design-cli thumbnail FILE.designcraft OUT.png [SIZE]  # the saved first-page preview, at most SIZE px\n       lantern-design-cli links\n       lantern-design-cli --version";
 
 /// `script --help`: the script syntax, otherwise only in `describe script.run` and docs/agents.md.
 const SCRIPT_HELP: &str = r#"usage: lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]
@@ -404,7 +404,7 @@ so drop --connect (or use --connect without the roots)"
     Server::new(backend).serve(stdin.lock(), stdout.lock()).map_err(|e| e.to_string())
 }
 
-/// The first `--page`, `--scale` or `--pdf-options` with no `--export` or `--all-pages` after it.
+/// The first export option with no `--export` or `--all-pages` after it.
 /// They apply to the exports that follow them, so one after the last export would do nothing.
 fn option_after_last_export(args: &[String]) -> Option<&str> {
     let mut unused = None;
@@ -416,7 +416,7 @@ fn option_after_last_export(args: &[String]) -> Option<&str> {
     while let Some(a) = it.next() {
         let is_opt = matches!(a.as_str(), "--page" | "--scale" | "--pdf-options" | "--export" | "--all-pages" | "--in" | "--cmd");
         match a.as_str() {
-            "--page" | "--scale" | "--pdf-options" => unused = unused.or(Some(a.as_str())),
+            "--page" | "--scale" | "--pdf-options" | "--outline-text" => unused = unused.or(Some(a.as_str())),
             "--export" | "--all-pages" => unused = None,
             _ => {}
         }
@@ -509,6 +509,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut it = args.iter();
     let mut opened = false;
     let mut pdf_opts = json!({});
+    let mut outline_text = false;
     // Earlier --cmd results, for `$N.path` references.
     let mut results: Vec<Value> = Vec::new();
     while let Some(a) = it.next() {
@@ -553,9 +554,14 @@ fn run(args: &[String]) -> Result<(), String> {
                     _ => return Err("--pdf-options: expected a JSON object".to_string()),
                 };
             }
+            "--outline-text" => outline_text = true,
             "--export" => {
                 let out = val()?;
-                handle_export(&mut s, &out, page, scale, &pdf_opts)?;
+                let mut options = pdf_opts.clone();
+                if outline_text {
+                    options["outlineText"] = json!(true);
+                }
+                handle_export(&mut s, &out, page, scale, &options)?;
             }
             "--all-pages" => {
                 let dir = val()?;

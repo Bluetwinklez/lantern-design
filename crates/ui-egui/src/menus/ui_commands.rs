@@ -386,7 +386,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("window.workspace.new", "New Workspace", None, "{name} — save the current workspace (window.newWorkspace)"),
     ("window.workspace.delete", "Delete Workspace", None, "{name} — delete a saved workspace (window.deleteWorkspace)"),
     ("window.workspace.reset", "Reset Workspace", None, "{} — back to the current workspace as saved (window.resetWorkspace)"),
-    ("window.workspace.lock", "Lock Workspace", None, "{locked?} — not available in Lantern Design"),
+    ("window.workspace.lock", "Lock Workspace", None, "{locked?: bool (default: toggle)} → {locked}"),
     (
         "ui.dock",
         "Change Panel Layout",

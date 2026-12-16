@@ -37,6 +37,7 @@ lantern-csv = { workspace = true }
 lantern-indd = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+regex = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 lantern-xml = { workspace = true }

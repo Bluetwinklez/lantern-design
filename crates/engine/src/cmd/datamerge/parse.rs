@@ -5,9 +5,10 @@
 //! rows, and rectangles, and they refuse a table that is over the row or column cap before
 //! that table is returned.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use lantern_design_doc::{DataField, DataFieldKind, Delimiter, Fingerprint, SourceStatus};
+use lantern_design_doc::{DataField, DataFieldKind, Delimiter, Fingerprint, MergeOptions, RecordOperator, SourceStatus};
 use lantern_design_geom::Rect;
 use lantern_design_textimport::{DATA_MERGE_MAX_COLS, DATA_MERGE_MAX_ROWS};
 use serde_json::Value;
@@ -148,6 +149,115 @@ fn cell_string(v: Option<&Value>) -> Result<String, String> {
             return Err("a cell must be a string, number, bool, or null".into());
         }
     })
+}
+
+pub fn table_from_json(bytes: &[u8], name: &str) -> Result<Table, String> {
+    let text = decode_utf8(bytes, name)?;
+    let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let records = value.as_array().or_else(|| value.get("records").and_then(Value::as_array)).ok_or("expected an array of records")?;
+    if records.len() > DATA_MERGE_MAX_ROWS {
+        return Err(format!("the file has more than {DATA_MERGE_MAX_ROWS} data rows"));
+    }
+    let mut keys = BTreeSet::new();
+    let mut flat = Vec::with_capacity(records.len());
+    for record in records {
+        let record = record.as_object().ok_or("each row must be an object")?;
+        let mut cells = BTreeMap::new();
+        flatten_record(record, "", &mut cells, &mut keys)?;
+        flat.push(cells);
+    }
+    if keys.is_empty() {
+        return Err("the file has no header".into());
+    }
+    let mut names = BTreeSet::new();
+    let fields = keys.iter().map(|key| {
+        let (name, kind) = classify_header(key)?;
+        if !names.insert(name.clone()) {
+            return Err(format!("duplicate field name \"{name}\""));
+        }
+        Ok(DataField { name, kind })
+    }).collect::<Result<Vec<_>, String>>()?;
+    let rows = flat.into_iter().map(|mut row| keys.iter().map(|key| row.remove(key).unwrap_or_default()).collect()).collect();
+    Ok(Table { fields, rows, warnings: Vec::new(), delimiter: Delimiter::Comma })
+}
+
+fn flatten_record(
+    record: &serde_json::Map<String, Value>,
+    prefix: &str,
+    cells: &mut BTreeMap<String, String>,
+    keys: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    for (key, value) in record {
+        if key.trim().is_empty() {
+            return Err("a field name is empty".into());
+        }
+        let key = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
+        if let Value::Object(nested) = value {
+            flatten_record(nested, &key, cells, keys)?;
+        } else {
+            keys.insert(key.clone());
+            if keys.len() > DATA_MERGE_MAX_COLS {
+                return Err(format!("the file has more than {DATA_MERGE_MAX_COLS} columns"));
+            }
+            let value = if value.is_array() { value.to_string() } else { cell_string(Some(value))? };
+            if cells.insert(key.clone(), value).is_some() {
+                return Err(format!("duplicate field name \"{key}\""));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Original row indices in filtered, sorted order. Equal keys keep their source order.
+pub fn row_order(fields: &[DataField], rows: &[Vec<String>], options: &MergeOptions) -> Result<Vec<usize>, String> {
+    let column = |name: &str| fields.iter().position(|f| f.name == name).ok_or_else(|| format!("unknown field \"{name}\""));
+    let sorts = options.sort.iter().map(|sort| Ok((column(&sort.field)?, sort.descending))).collect::<Result<Vec<_>, String>>()?;
+    let mut matches: Vec<usize> = (0..rows.len()).collect();
+    for filter in &options.filters {
+        let col = column(&filter.field)?;
+        let value = filter.value.as_str();
+        let regex = if filter.op == RecordOperator::Regex {
+            Some(regex::Regex::new(value).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let number = matches!(filter.op, RecordOperator::Greater | RecordOperator::Less)
+            .then(|| finite_number(value).ok_or_else(|| "a numeric comparison needs a number".to_string())).transpose()?;
+        matches.retain(|&i| {
+            let cell = rows[i].get(col).map_or("", String::as_str);
+            match filter.op {
+                RecordOperator::Equal => cell == value,
+                RecordOperator::NotEqual => cell != value,
+                RecordOperator::Contains => cell.contains(value),
+                RecordOperator::Greater => finite_number(cell).zip(number).is_some_and(|(a, b)| a > b),
+                RecordOperator::Less => finite_number(cell).zip(number).is_some_and(|(a, b)| a < b),
+                RecordOperator::Regex => regex.as_ref().is_some_and(|re| re.is_match(cell)),
+            }
+        });
+    }
+    if !sorts.is_empty() {
+        let sorts: Vec<_> = sorts.into_iter().map(|(col, descending)| {
+            let numeric = matches.iter().all(|&i| rows[i].get(col).and_then(|cell| finite_number(cell)).is_some());
+            (col, descending, numeric)
+        }).collect();
+        matches.sort_by(|&a, &b| {
+            sorts.iter().find_map(|&(col, descending, numeric)| {
+                let a = rows[a].get(col).map_or("", String::as_str);
+                let b = rows[b].get(col).map_or("", String::as_str);
+                let order = if numeric {
+                    finite_number(a).zip(finite_number(b)).and_then(|(a, b)| a.partial_cmp(&b)).unwrap_or(std::cmp::Ordering::Equal)
+                } else {
+                    a.cmp(b)
+                };
+                (!order.is_eq()).then(|| if descending { order.reverse() } else { order })
+            }).unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+    Ok(matches)
+}
+
+fn finite_number(value: &str) -> Option<f64> {
+    value.trim().parse::<f64>().ok().filter(|n| n.is_finite())
 }
 
 /// 0-based indexes into `count` rows, in first-seen order.

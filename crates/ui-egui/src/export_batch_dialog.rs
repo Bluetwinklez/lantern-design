@@ -225,6 +225,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
                     ui.checkbox(&mut v.marks.bleed, crate::rtl::widget(ui, tr("Bleed Marks")));
                     ui.checkbox(&mut v.marks.page_info, crate::rtl::widget(ui, tr("Page Information")));
                     ui.checkbox(&mut v.compress_images, crate::rtl::widget(ui, tr("Compress Images")));
+                    ui.checkbox(&mut v.outline_text, crate::rtl::widget(ui, tr("Convert All Text to Outlines")));
                     ui.checkbox(&mut v.spreads, crate::rtl::widget(ui, tr("Spreads")));
                     lantern_ui::ComboBox::from_id_salt("standard")
                         .selected_text(match v.standard.as_str() {
@@ -241,6 +242,9 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
                             }
                         });
                 });
+                if v.outline_text {
+                    crate::rtl::label(ui, tr(lantern_design_engine::OUTLINED_TEXT_WARNING));
+                }
             }
         });
     }

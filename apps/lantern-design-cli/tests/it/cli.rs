@@ -9,6 +9,18 @@ fn cli() -> Command {
 }
 
 #[test]
+fn outline_text_flag_writes_a_pdf_without_font_resources() {
+    let path = std::env::temp_dir().join(format!("dc-cli-outlined-{}.pdf", std::process::id()));
+    let frame = r#"frame.create={"rect":[72,72,400,200],"content":"text","text":"Hello"}"#;
+    let out = cli().args(["run", "--cmd", frame, "--outline-text", "--export", path.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert!(!String::from_utf8_lossy(&bytes).contains("/Font"));
+}
+
+#[test]
 fn bench_without_spreads_reports_an_error_instead_of_panicking() {
     struct Fixture(std::path::PathBuf);
     impl Drop for Fixture {

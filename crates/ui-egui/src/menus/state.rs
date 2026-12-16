@@ -33,8 +33,7 @@ pub fn enabled(app: &DesignApp, id: &str) -> bool {
     if is_window_control(id) {
         return window_control_available(app, id);
     }
-    // Shared docking commands Lantern Design does not provide (native panel windows, Lock Workspace).
-    if matches!(id, "window.panel.window" | "window.workspace.lock") {
+    if id == "window.panel.window" {
         return false;
     }
     match lantern_design_engine::find_command(id) {
@@ -92,6 +91,7 @@ pub fn shortcut_text(sc: &str) -> String {
 pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
     Some(match id {
         "window.workspace" => params.get("name").and_then(Value::as_str) == Some(app.ui.workspace.as_str()),
+        "window.workspace.lock" => app.ui.workspace_locked,
         "view.rulers" => app.ui.rulers,
         "view.frameEdges" => app.ui.frame_edges,
         "view.overprintPreview" => app.ui.overprint_preview,

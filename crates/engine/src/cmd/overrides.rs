@@ -57,7 +57,7 @@ fn page_param(s: &Session, p: &Value, cmd: &str) -> Result<usize> {
 
 /// The parent items that show on a document page (its parent's and that parent's bases', back to
 /// front), each with the offset from its parent spread to the document spread.
-fn parent_items(d: &Document, page: usize) -> Option<Vec<(ItemId, Vec2)>> {
+pub(super) fn parent_items(d: &Document, page: usize) -> Option<Vec<(ItemId, Vec2)>> {
     let (si, pi) = d.page_loc(page)?;
     let pg = d.spreads.get(si)?.pages.get(pi)?;
     let shown = d.shown_parent_pages(SpreadRef::Doc(si), pi);
@@ -94,24 +94,27 @@ fn override_items(s: &mut Session, p: &Value) -> Result<Value> {
         if picked.is_empty() {
             return Ok(json!({"ids": []}));
         }
-        let ids: Vec<ItemId> = picked.iter().map(|(i, _)| *i).collect();
-        let src = d.clone();
-        // Copies on the document spread (stories and images come along), base parents' first.
-        let mut new = Vec::new();
-        for (id, off) in &picked {
-            let copy = super::object::duplicate_from(d, &src, &[*id], SpreadRef::Doc(si), *off)?;
-            if let Some(nid) = copy.first() {
-                if let Some(it) = d.item_mut(*nid) {
-                    it.overrides = Some(*id);
-                }
-                new.push(*nid);
-            }
-        }
-        let pg = &mut std::sync::Arc::make_mut(&mut d.spreads[si]).pages[pi];
-        pg.overridden.extend(ids.iter().copied());
+        let new = copy_overrides(d, si, pi, &picked)?;
         *sel = lantern_design_doc::Selection::items(new.clone());
         Ok(json!({"ids": new.iter().map(|i| i.0).collect::<Vec<_>>()}))
     })
+}
+
+pub(super) fn copy_overrides(d: &mut Document, si: usize, pi: usize, picked: &[(ItemId, Vec2)]) -> Result<Vec<ItemId>> {
+    let src = d.clone();
+    let mut new = Vec::new();
+    for &(id, off) in picked {
+        let copy = super::object::duplicate_from(d, &src, &[id], SpreadRef::Doc(si), off)?;
+        if let Some(&nid) = copy.first() {
+            if let Some(it) = d.item_mut(nid) {
+                it.overrides = Some(id);
+            }
+            new.push(nid);
+        }
+    }
+    let pg = &mut std::sync::Arc::make_mut(&mut d.spreads[si]).pages[pi];
+    pg.overridden.extend(picked.iter().map(|&(id, _)| id));
+    Ok(new)
 }
 
 /// Items on a document page that override parent items.

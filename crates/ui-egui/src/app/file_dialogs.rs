@@ -113,7 +113,7 @@ impl DesignApp {
         {
             let mut dialog = lantern_dialogs::FileDialog::open();
             for filter in open_filters(purpose) {
-                dialog = dialog.filter(filter.name, filter.extensions);
+                dialog = dialog.filter(crate::i18n::tr(&self.ui.language, filter.name), filter.extensions);
             }
             self.ask_file(dialog, bound, Step::Open(Box::new(then)));
             Ok(Value::Null)
@@ -409,7 +409,7 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
         "dtd" => &[OpenFilter { name: "DTD", extensions: &["dtd"] }],
         "library" => &[OpenFilter { name: "Object Library", extensions: &["dclib"] }],
         "relink" => &[OpenFilter { name: "Graphics", extensions: GRAPHICS }],
-        "dataMerge" => &[OpenFilter { name: "Data source (CSV, TSV, text, Excel)", extensions: &["csv", "tsv", "tab", "txt", "xlsx"] }],
+        "dataMerge" => &[OpenFilter { name: "Data Merge", extensions: &["csv", "tsv", "tab", "txt", "xlsx", "json"] }],
         "place" => &[
             OpenFilter {
                 name: "Graphics and text",
@@ -573,7 +573,7 @@ mod tests {
     #[test]
     fn data_merge_open_dialog_lists_table_extensions() {
         let exts: Vec<&str> = open_filters("dataMerge").iter().flat_map(|filter| filter.extensions.iter().copied()).collect();
-        for ext in ["csv", "tsv", "tab", "txt", "xlsx"] {
+        for ext in ["csv", "tsv", "tab", "txt", "xlsx", "json"] {
             assert!(exts.contains(&ext), "{ext} is missing from the dataMerge dialog: {exts:?}");
         }
         assert!(!exts.iter().any(|ext| *ext == "designcraft" || *ext == "idml"), "dataMerge must not fall through to the document filters: {exts:?}");

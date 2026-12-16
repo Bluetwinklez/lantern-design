@@ -1,6 +1,21 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! Original Arabic interface translations, stored in logical Unicode order.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Lock Workspace", "قفل مساحة العمل"),
+    ("Workspace is locked.", "مساحة العمل مقفلة."),
+    ("Filter Records", "تصفية السجلات"),
+    ("Sort Records", "فرز السجلات"),
+    ("Contains", "يحتوي على"),
+    ("Regular Expression", "تعبير نمطي"),
+    ("Descending", "تنازلي"),
+    ("Value", "القيمة"),
+    ("Invalid record filter or sort.", "عامل تصفية السجلات أو ترتيبها غير صالح."),
+    ("Record Count", "عدد السجلات"),
+    ("Convert All Text to Outlines", "تحويل النص كله إلى مسارات"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "لا يمكن البحث عن النص المحول إلى مسارات أو نسخه أو قراءته باستخدام التقنيات المساعدة.",
+    ),
     ("Fewer Options", "خيارات أقل"),
     ("Tab Character", "محرف جدولة"),
     ("File", "ملف"),

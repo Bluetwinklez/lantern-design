@@ -4,6 +4,21 @@
 //! The translations are our own; counted nouns are genitive plurals because the caption puts the
 //! category before the number ("страниц: 5"), see `count_label`.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Lock Workspace", "Заблокировать рабочую среду"),
+    ("Workspace is locked.", "Рабочая среда заблокирована."),
+    ("Filter Records", "Фильтровать записи"),
+    ("Sort Records", "Сортировать записи"),
+    ("Contains", "Содержит"),
+    ("Regular Expression", "Регулярное выражение"),
+    ("Descending", "По убыванию"),
+    ("Value", "Значение"),
+    ("Invalid record filter or sort.", "Недопустимый фильтр или порядок сортировки записей."),
+    ("Record Count", "Число записей"),
+    ("Convert All Text to Outlines", "Преобразовать весь текст в кривые"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "Текст, преобразованный в кривые, нельзя искать, копировать или читать с помощью вспомогательных технологий.",
+    ),
     ("Fewer Options", "Меньше параметров"),
     ("Tab Character", "Символ табуляции"),
     ("File", "Файл"),

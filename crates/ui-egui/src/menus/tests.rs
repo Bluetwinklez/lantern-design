@@ -3532,7 +3532,8 @@ fn menu_rows_are_selectable_across_the_full_width() {
 fn searched_ui_commands_are_available_and_named_once() {
     let ui_ids: Vec<&str> = UI_COMMANDS.iter().map(|c| c.0).collect();
     let searched: Vec<(&str, &str)> = quick_commands().filter(|c| ui_ids.contains(&c.0)).map(|c| (c.0, c.1)).collect();
-    assert!(!searched.iter().any(|c| matches!(c.0, "window.panel.window" | "window.workspace.lock" | "window.workspace")), "{searched:?}");
+    assert!(!searched.iter().any(|c| matches!(c.0, "window.panel.window" | "window.workspace")), "{searched:?}");
+    assert!(searched.iter().any(|c| c.0 == "window.workspace.lock"));
     assert!(searched.iter().any(|c| c.0 == "window.collapseToIcons"), "Collapse to Icons is searched");
     // Quick Apply runs an entry as `app.run(id, {})`, so each docking command it lists must
     // work without params.

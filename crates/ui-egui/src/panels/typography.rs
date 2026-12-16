@@ -160,19 +160,21 @@ impl Offered {
 }
 
 pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
-    if super::text_attrs(app).is_none() {
+    let Some(attrs) = super::text_attrs(app) else {
         crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Select text or a text frame."));
         return;
-    }
+    };
     let offered = offered(app);
-    if offered.features.is_empty() && offered.sets.is_empty() {
-        crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "The selected fonts have no OpenType features."));
-        return;
-    }
     let lang = app.ui.language.clone();
     let mut changes = Changes::default();
     crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&lang, "Typography")).strong());
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let chars = &attrs["chars"];
+        super::properties::variable_font_axes(app, ui, chars["fontFamily"].as_str().unwrap_or(""), chars["fontStyle"].as_str().unwrap_or(""), true);
+        if offered.features.is_empty() && offered.sets.is_empty() {
+            crate::rtl::label(ui, crate::i18n::tr(&lang, "The selected fonts have no OpenType features."));
+            return;
+        }
         section(ui, &lang, "Ligatures", |ui| switches(ui, &lang, &offered, LIGATURES, &mut changes));
         section(ui, &lang, "Alternates", |ui| switches(ui, &lang, &offered, ALTERNATES, &mut changes));
         section(ui, &lang, "Stylistic Sets", |ui| stylistic_sets(ui, &lang, &offered, &mut changes));

@@ -153,6 +153,9 @@ pub fn specs() -> Vec<CommandSpec> {
                     d.delete_pages(&pages)?;
                     sel.items.retain(|i| d.item(*i).is_some());
                     sel.text = sel.text.filter(|t| d.story(t.story).is_some());
+                    if let Some(text) = &mut sel.text {
+                        text.frame = text.frame.filter(|&id| d.item(id).is_some());
+                    }
                     Ok(json!({"deleted": deleted}))
                 })
             }

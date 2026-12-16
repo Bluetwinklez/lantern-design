@@ -2,6 +2,7 @@
 //! Data Merge panel. It reads the linked source and calls commands. Opening the panel does not merge.
 
 use egui::{Color32, Sense, Stroke, vec2};
+use lantern_design_doc::{MergeOptions, RecordFilter, RecordOperator, RecordSort};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
@@ -13,9 +14,9 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     let lang = app.ui.language.clone();
     let snapshot = app.session.active().map(|st| {
         let source = st.doc.data_merge.sources.first();
-        (source.map(|s| s.name.clone()), source.map(|s| s.rows.len()).unwrap_or(0), st.doc.data_merge.options.clone(), st.preview_record.unwrap_or(0))
+        (st.uid, st.revision, source.map(|s| s.name.clone()), source.map_or(0, |s| s.rows.len()), st.doc.data_merge.options.clone(), st.preview_record.unwrap_or(0))
     });
-    let Some((source_name, record_count, options, preview_record)) = snapshot else {
+    let Some((uid, revision, source_name, mut record_count, options, preview_record)) = snapshot else {
         dim(ui, &t, &lang, "No data source");
         return;
     };
@@ -61,8 +62,28 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     }
     ui.separator();
 
+    if !fields.is_empty() {
+        record_rules(app, ui, &lang, uid, &options, &fields, preview_record);
+    }
+    if !options.filters.is_empty() || !options.sort.is_empty() {
+        let id = ui.id().with("data_record_count");
+        let cached = ui.data(|d| d.get_temp::<(u64, u64, Option<usize>)>(id));
+        let count = match cached {
+            Some((doc, rev, count)) if doc == uid && rev == revision => count,
+            _ => {
+                let result = app.session.execute("data.recordCount", &json!({}));
+                let count = result.ok().and_then(|v| v["records"].as_u64()).map(|n| n as usize);
+                ui.data_mut(|d| d.insert_temp(id, (uid, revision, count)));
+                count
+            }
+        };
+        if count.is_none() {
+            dim(ui, &t, &lang, "Invalid record filter or sort.");
+        }
+        record_count = count.unwrap_or(0);
+    }
     let mut preview_on = preview_record > 0;
-    if ui.checkbox(&mut preview_on, w(ui, &lang, "Preview")).changed() {
+    if ui.add_enabled(record_count > 0 || preview_on, egui::Checkbox::new(&mut preview_on, w(ui, &lang, "Preview"))).changed() {
         if preview_on {
             let _ = app.run("data.preview", json!({"record": 1}));
         } else {
@@ -182,9 +203,88 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         let _ = app.run("data.options", json!({"limit": value}));
     }
     ui.add_space(6.0);
-    if ui.button(w(ui, &lang, "Create Merged Document…")).clicked() {
+    if ui.add_enabled(record_count > 0, egui::Button::new(w(ui, &lang, "Create Merged Document…"))).clicked() {
         let _ = app.run("data.merge", json!({}));
     }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct RecordRules {
+    filters: Vec<RecordFilter>,
+    sort: Vec<RecordSort>,
+}
+
+fn record_rules(app: &mut DesignApp, ui: &mut egui::Ui, lang: &str, uid: u64, options: &MergeOptions, fields: &[Value], preview: u32) {
+    let fields: Vec<_> = fields.iter().filter_map(|field| field["name"].as_str()).map(|name| (name, name)).collect();
+    let Some(&(first, _)) = fields.first() else { return };
+    let applied = RecordRules { filters: options.filters.clone(), sort: options.sort.clone() };
+    let id = ui.id().with("data_record_rules");
+    let mut draft = ui.data(|d| d.get_temp::<(u64, RecordRules, RecordRules)>(id))
+        .filter(|(doc, prior, _)| *doc == uid && *prior == applied)
+        .map_or_else(|| applied.clone(), |(_, _, draft)| draft);
+
+    ui.collapsing(w(ui, lang, "Filter Records"), |ui| {
+        let operators = [("==", "=="), ("!=", "!="), ("contains", "Contains"), (">", ">"), ("<", "<"), ("regex", "Regular Expression")];
+        let mut remove = None;
+        for (i, filter) in draft.filters.iter_mut().enumerate() {
+            ui.push_id(i, |ui| {
+                if let Some(field) = choice_with_label(ui, "field", &filter.field, &fields, tr(lang, "Filter Records"), |name| name) {
+                    filter.field = field;
+                }
+                let op = match filter.op {
+                    RecordOperator::Equal => "==",
+                    RecordOperator::NotEqual => "!=",
+                    RecordOperator::Contains => "contains",
+                    RecordOperator::Greater => ">",
+                    RecordOperator::Less => "<",
+                    RecordOperator::Regex => "regex",
+                };
+                if let Some(op) = choice(ui, "operator", op, &operators, lang, tr(lang, "Filter Records"))
+                    && let Ok(op) = serde_json::from_value(json!(op))
+                {
+                    filter.op = op;
+                }
+                ui.add(egui::TextEdit::singleline(&mut filter.value).hint_text(tr(lang, "Value")));
+                if ui.small_button(w(ui, lang, "Remove")).clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            draft.filters.remove(i);
+        }
+        if ui.small_button(w(ui, lang, "Add")).clicked() {
+            draft.filters.push(RecordFilter { field: first.to_string(), op: RecordOperator::Equal, value: String::new() });
+        }
+    });
+    ui.collapsing(w(ui, lang, "Sort Records"), |ui| {
+        let mut remove = None;
+        for (i, sort) in draft.sort.iter_mut().enumerate() {
+            ui.push_id(i, |ui| {
+                if let Some(field) = choice_with_label(ui, "field", &sort.field, &fields, tr(lang, "Sort Records"), |name| name) {
+                    sort.field = field;
+                }
+                ui.checkbox(&mut sort.descending, w(ui, lang, "Descending"));
+                if ui.small_button(w(ui, lang, "Remove")).clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            draft.sort.remove(i);
+        }
+        if ui.small_button(w(ui, lang, "Add")).clicked() {
+            draft.sort.push(RecordSort { field: first.to_string(), descending: false });
+        }
+    });
+    if draft != applied && ui.small_button(w(ui, lang, "Apply")).clicked() {
+        if app.run("data.options", json!({"filters": draft.filters, "sort": draft.sort})).is_err() {
+            app.status(tr(lang, "Invalid record filter or sort."));
+        } else if preview > 0 && app.session.execute("data.recordCount", &json!({})).is_ok_and(|v| v["records"].as_u64().unwrap_or(0) > 0) {
+            let _ = app.run("data.preview", json!({"record": preview}));
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(id, (uid, applied, draft)));
 }
 
 fn select_source(app: &mut DesignApp) {
@@ -199,11 +299,22 @@ fn select_source(app: &mut DesignApp) {
 
 /// Render a localized, named combo and return only a changed selection.
 fn choice(ui: &mut egui::Ui, id: &str, current: &str, options: &[(&str, &str)], lang: &str, name: &str) -> Option<String> {
-    let label = options.iter().find(|(value, _)| *value == current).map(|(_, text)| tr(lang, text)).unwrap_or(current);
+    choice_with_label(ui, id, current, options, name, |text| tr(lang, text))
+}
+
+fn choice_with_label(
+    ui: &mut egui::Ui,
+    id: &str,
+    current: &str,
+    options: &[(&str, &str)],
+    name: &str,
+    display: impl Fn(&str) -> &str,
+) -> Option<String> {
+    let label = options.iter().find(|(value, _)| *value == current).map(|(_, text)| display(text)).unwrap_or(current);
     let mut picked = None;
     let combo = lantern_ui::ComboBox::from_id_salt(id).selected_text(label).width(ui.available_width().min(200.0)).show_ui(ui, |ui| {
         for (value, text) in options {
-            if ui.selectable_label(*value == current, tr(lang, text)).clicked() {
+            if ui.selectable_label(*value == current, display(text)).clicked() {
                 picked = Some((*value).to_string());
             }
         }

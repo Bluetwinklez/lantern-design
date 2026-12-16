@@ -4,6 +4,21 @@
 //! Further terminology and in-context UI review is welcome.
 //! Uncatalogued keys fall back to English.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Lock Workspace", "Munkaterület zárolása"),
+    ("Workspace is locked.", "A munkaterület zárolva van."),
+    ("Filter Records", "Rekordok szűrése"),
+    ("Sort Records", "Rekordok rendezése"),
+    ("Contains", "Tartalmazza"),
+    ("Regular Expression", "Reguláris kifejezés"),
+    ("Descending", "Csökkenő"),
+    ("Value", "Érték"),
+    ("Invalid record filter or sort.", "Érvénytelen rekordszűrő vagy rendezés."),
+    ("Record Count", "Rekordok száma"),
+    ("Convert All Text to Outlines", "Minden szöveg görbévé alakítása"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "A görbévé alakított szöveg nem kereshető, nem másolható, és kisegítő technológiával sem olvasható.",
+    ),
     ("Redefine Style", "Stílus újradefiniálása"),
     ("Alt-click clears overrides", "Alt-kattintás: felülírások törlése"),
     ("Apply \"{name}\", Clear Overrides", "„{name}” alkalmazása, felülírások törlése"),

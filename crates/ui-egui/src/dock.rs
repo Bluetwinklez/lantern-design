@@ -144,6 +144,7 @@ pub fn float_only_windows(app: &mut DesignApp, ctx: &egui::Context) {
         let mut w = egui::Window::new(label.clone())
             .id(egui::Id::unique(("floating_panel", &id)))
             .title_bar(false)
+            .movable(!app.ui.workspace_locked)
             .default_pos(egui::pos2(at[0], at[1]))
             .default_width(if id == "tabs" { 560.0 } else { 256.0 })
             .resizable(true)
@@ -160,16 +161,14 @@ pub fn float_only_windows(app: &mut DesignApp, ctx: &egui::Context) {
             ui.painter().rect_filled(strip, 0.0, t.panel_darker);
             crate::rtl::paint(ui.painter(), strip.min + vec2(10.0, 12.0), egui::Align2::LEFT_CENTER, &label, semibold(12.0), t.text_strong);
             let close = egui::Rect::from_min_size(egui::pos2(strip.max.x - 22.0, strip.min.y + 3.0), vec2(18.0, 18.0));
-            if ui
-                .interact(close, ui.scope_id().with("fclose"), Sense::click())
-                .on_hover_ui(|ui| {
+            if !app.ui.workspace_locked {
+                if ui.interact(close, ui.scope_id().with("fclose"), Sense::click()).on_hover_ui(|ui| {
                     crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Close"));
-                })
-                .clicked()
-            {
-                open = false;
+                }).clicked() {
+                    open = false;
+                }
+                ui.painter().text(close.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(15.0), t.text_dim);
             }
-            ui.painter().text(close.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(15.0), t.text_dim);
             egui::Frame::NONE.inner_margin(egui::Margin::same(10)).show(ui, |ui| {
                 scrolled_body(app, ui, &id, ctx.content_rect().height() - 160.0);
             });

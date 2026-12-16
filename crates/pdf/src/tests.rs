@@ -15,6 +15,33 @@ fn doc_with_text(text: &str) -> Document {
     d
 }
 
+#[test]
+fn outlined_pdf_has_vector_text_list_labels_and_rules() {
+    let text = "Outlined";
+    let mut d = doc_with_text(text);
+    let sid = *d.stories.keys().next().unwrap();
+    let story = d.story_mut(sid).unwrap();
+    story.paras[0].para.list_type = Some(lantern_design_doc::ListType::Bullets);
+    story.format_chars(0..text.len(), |f| {
+        // A different size forces the generated bullet and the story text into separate runs.
+        f.over.size = Some(16.0);
+        f.over.underline = Some(true);
+        f.over.strikethrough = Some(true);
+    });
+    let opts = PdfOptions { outline_text: true, compress: false, ..Default::default() };
+    let bytes = export_pdf(&d, &Cache::new(), &opts).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("/Font"));
+    let fills = |bytes: &[u8]| paint_order(bytes).iter().filter(|(op, _)| op == "fill path").count();
+    let embedded = export_pdf(&d, &Cache::new(), &PdfOptions::default()).unwrap();
+    assert!(fills(&embedded) >= 2, "underline and strikethrough");
+    assert!(fills(&bytes) >= fills(&embedded) + 2, "bullet and text runs are each drawn as paths");
+    assert!(extract_text(&bytes).iter().all(String::is_empty));
+
+    let report = export_pdf_with_report(&d, &Cache::new(), &PdfOptions { tagged: true, marks: Marks::ALL, ..opts }).unwrap();
+    assert!(!String::from_utf8_lossy(&report.bytes).contains("/Font"));
+    assert!(report.warnings.iter().any(|w| w == OUTLINED_TEXT_WARNING));
+}
+
 fn add_box(d: &mut Document, r: Rect, swatch: &str) {
     let lid = d.default_layer();
     let id = ItemId(d.alloc());

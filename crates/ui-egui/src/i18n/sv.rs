@@ -3,6 +3,19 @@
 //! Swedish software vocabulary; no other catalog and no proprietary localisation was used.
 //! AI-drafted with Claude Code; spot-checked by a native Swedish speaker, not every string reviewed.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Workspace is locked.", "Arbetslayouten är låst."),
+    ("Filter Records", "Filtrera poster"),
+    ("Sort Records", "Sortera poster"),
+    ("Contains", "Innehåller"),
+    ("Regular Expression", "Reguljärt uttryck"),
+    ("Descending", "Fallande"),
+    ("Invalid record filter or sort.", "Ogiltigt filter eller ogiltig sortering för posterna."),
+    ("Record Count", "Antal poster"),
+    ("Convert All Text to Outlines", "Konvertera all text till konturer"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "Text som konverterats till konturer kan inte sökas fram, kopieras eller läsas med hjälpmedel.",
+    ),
     ("File", "Arkiv"),
     ("Edit", "Redigera"),
     ("Layout", "Layout"),

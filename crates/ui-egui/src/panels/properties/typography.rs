@@ -15,7 +15,7 @@ pub fn character_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
     let sty = c["fontStyle"].as_str().unwrap_or("").to_string();
     crate::panels::font_family_picker(app, ui, &fam, 220.0);
     crate::panels::font_style_picker(app, ui, &fam, &sty, 220.0);
-    variable_font_axes(app, ui, &fam, &sty);
+    variable_font_axes(app, ui, &fam, &sty, true);
     // Language: hyphenation, spelling and typographer's quotes follow it.
     let lang = c["language"].as_str().unwrap_or("English: USA").to_string();
     ui.horizontal(|ui| {
@@ -468,7 +468,7 @@ fn paragraph_panel_menu(app: &mut DesignApp, ui: &mut Ui, p: &Value) {
 /// Variable Font sliders: one per axis, each with a field for a typed value; the style becomes
 /// `Named {tag:value,…}`. Dragging a slider previews on the page and is one undo step once let go;
 /// a click, an arrow key or a typed value applies at once.
-fn variable_font_axes(app: &mut DesignApp, ui: &mut egui::Ui, family: &str, style: &str) {
+pub(crate) fn variable_font_axes(app: &mut DesignApp, ui: &mut egui::Ui, family: &str, style: &str, open: bool) {
     if family.is_empty() {
         return;
     }
@@ -479,9 +479,17 @@ fn variable_font_axes(app: &mut DesignApp, ui: &mut egui::Ui, family: &str, styl
     }
     let base = lantern_design_fonts::base_style(style).to_string();
     let face = db.face(family, style);
-    let cur = |tag: &str, default: f32| face.coords.iter().find(|(t, _)| t == tag.as_bytes()).map_or(default, |c| c.1);
-    let mut values: Vec<(String, f32)> = axes.iter().map(|a| (a.0.clone(), cur(&a.0, a.3))).collect();
-    crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "Variable Font")).size(11.0));
+    let cur = |tag: &str, default: f32| face.coords.iter().find(|(t, v)| t == tag.as_bytes() && v.is_finite()).map_or(default, |c| c.1);
+    let mut values: Vec<(String, f32)> = axes.iter().map(|(tag, _, min, default, max)| {
+        (tag.clone(), axis_value(f64::from(cur(tag, *default)), *min, *max).unwrap_or(*default))
+    }).collect();
+    egui::CollapsingHeader::new(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Variable Font")))
+        .id_salt("variable_font_axes")
+        .default_open(open)
+        .show(ui, |ui| variable_font_sliders(app, ui, &base, &axes, &mut values));
+}
+
+fn variable_font_sliders(app: &mut DesignApp, ui: &mut Ui, base: &str, axes: &[(String, String, f32, f32, f32)], values: &mut [(String, f32)]) {
     // What the sliders did this frame, gathered over every axis before anything is run.
     let (mut held, mut dragged, mut applied) = (false, false, false);
     let names: Vec<&str> = axes.iter().map(|a| a.1.as_str()).collect();
@@ -502,13 +510,15 @@ fn variable_font_axes(app: &mut DesignApp, ui: &mut egui::Ui, family: &str, styl
             held |= pressed;
             dragged |= changed && pressed;
             applied |= changed && !pressed;
-            if let Some(v) = number(ui, &format!("vf{tag}"), Some(f64::from(value.1)), "", PANEL_FIELD_W, decimals).filter(|v| v.is_finite()) {
-                value.1 = (v as f32).clamp(*min, *max);
+            if let Some(v) = number(ui, &format!("vf{tag}"), Some(f64::from(value.1)), "", PANEL_FIELD_W, decimals)
+                .and_then(|v| axis_value(v, *min, *max))
+            {
+                value.1 = v;
                 applied = true;
             }
         });
     }
-    let attrs = json!({"attrs": {"fontStyle": variable_font_style(&base, &values)}});
+    let attrs = json!({"attrs": {"fontStyle": variable_font_style(base, values)}});
     if applied {
         app.end_live_preview();
         let _ = app.run("type.char", attrs);
@@ -525,23 +535,20 @@ fn variable_font_axes(app: &mut DesignApp, ui: &mut egui::Ui, family: &str, styl
 /// The axes a slider can show: a malformed font's axis whose minimum lies above its maximum (or
 /// isn't a number) is left out, since no value fits its range.
 pub(super) fn usable_axes(axes: Vec<(String, String, f32, f32, f32)>) -> Vec<(String, String, f32, f32, f32)> {
-    axes.into_iter().filter(|a| a.2 <= a.4).collect()
+    axes.into_iter().filter(|a| a.2.is_finite() && a.3.is_finite() && a.4.is_finite() && a.2 <= a.4).collect()
+}
+
+pub(super) fn axis_value(value: f64, min: f32, max: f32) -> Option<f32> {
+    value.is_finite().then(|| value.clamp(f64::from(min), f64::from(max)) as f32)
 }
 
 pub(super) fn axis_step(min: f32, max: f32) -> (f32, usize) {
     if max - min >= 10.0 { (1.0, 0) } else { (0.01, 2) }
 }
 
-/// The style for the axis values: `base {tag:value,…}`, each value to at most two decimals.
+/// The style for the axis values: `base {tag:value,…}` with the font's original bound precision.
 pub(super) fn variable_font_style(base: &str, values: &[(String, f32)]) -> String {
-    let spec = values
-        .iter()
-        .map(|(t, v)| {
-            let v = format!("{v:.2}");
-            format!("{t}:{}", v.trim_end_matches('0').trim_end_matches('.'))
-        })
-        .collect::<Vec<_>>()
-        .join(",");
+    let spec = values.iter().map(|(t, v)| format!("{t}:{v}")).collect::<Vec<_>>().join(",");
     format!("{base} {{{spec}}}")
 }
 

@@ -86,6 +86,29 @@ fn drag(h: &mut Harness<'static, DesignApp>, from: Pos2, to: Pos2) {
 }
 
 #[test]
+fn locked_workspace_rejects_drag_and_close_until_unlocked() {
+    let mut app = app();
+    assert_eq!(app.run("window.workspace.lock", json!({})).unwrap()["locked"], true);
+    assert_eq!(crate::menus::checked(&app, "window.workspace.lock", &Value::Null), Some(true));
+    let mut h = harness(app, vec2(1280.0, 800.0));
+    let layer_tab = |h: &Harness<'static, DesignApp>| {
+        h.query_all_by_label("Layers").find(|node| node.rect().height() <= 45.0).unwrap().rect().center()
+    };
+    let from = layer_tab(&h);
+    drag(&mut h, from, egui::pos2(500.0, 400.0));
+    let layout = layout_of(h.state());
+    assert!(layout.floating.is_empty());
+    assert_eq!(tab_group(&layout, "layers"), ["properties", "pages", "layers"]);
+    assert!(h.state_mut().run("window.panel.close", json!({"panel":"layers"})).is_err());
+    assert_eq!(layout_of(h.state()), layout);
+    h.state_mut().run("window.workspace.lock", json!({"locked":false})).unwrap();
+    h.run_steps(3);
+    let from = layer_tab(&h);
+    drag(&mut h, from, egui::pos2(500.0, 400.0));
+    assert!(layout_of(h.state()).floating.iter().any(|w| w.contains(&"layers".to_string())));
+}
+
+#[test]
 fn ordinary_panel_tab_drag_enters_shared_docking_and_can_redock_into_another_tab_group() {
     let mut h = harness(app(), vec2(1280.0, 800.0));
     let source = h.query_all_by_label("Layers").find(|node| node.rect().height() <= 45.0).unwrap().rect().center();
@@ -1106,7 +1129,6 @@ fn shared_panel_commands_float_dock_and_reject_atomically() {
     // Rejected commands change nothing.
     let before = (app.ui.docking.clone(), app.ui.docking_hidden.clone());
     for (id, params) in [
-        ("window.workspace.lock", json!({})),
         ("window.panel.window", json!({"panel": "pages"})),
         ("window.panel.move", json!({"panel": "stroke", "anchor": "pages", "zone": "left", "before": "pages"})),
         ("window.panel.dock", json!({"panel": "stroke", "side": "Middle"})),

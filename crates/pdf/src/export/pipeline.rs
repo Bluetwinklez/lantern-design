@@ -187,6 +187,9 @@ fn export_pdf_with_report_inner(doc: &Document, cache: &Cache, opts: &PdfOptions
     };
     let configuration = write::configuration(version, archival)?;
     let mut warnings = Vec::new();
+    if opts.outline_text && (opts.tagged || opts.standard == Standard::PdfA2b) {
+        warnings.push(crate::OUTLINED_TEXT_WARNING.into());
+    }
     let (base, cmyk_icc) = if print_color(doc, opts) {
         // An output intent only for PDF/X, as in InDesign.
         let (settings, icc, warning) = crate::pdfx::print_settings_and_profile(opts.standard.is_pdfx())?;

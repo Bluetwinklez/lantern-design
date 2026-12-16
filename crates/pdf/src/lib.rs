@@ -146,6 +146,8 @@ pub struct PdfOptions {
     /// Tagged PDF: stories become paragraphs in reading order, graphics figures with their alt
     /// text, parent-page items and printer's marks artifacts.
     pub tagged: bool,
+    /// Draw document text and printer's mark labels as vector paths.
+    pub outline_text: bool,
     /// Interactive PDF: placed video and sound are embedded and play in Screen annotations.
     pub media: bool,
     /// PDF/X-1a: the resolution (pixels per inch) lantern-prepress's flattener rasterizes complex
@@ -180,12 +182,16 @@ impl Default for PdfOptions {
             author: None,
             created: None,
             tagged: false,
+            outline_text: false,
             media: false,
             flatten_dpi: 300.0,
             shadows: Default::default(),
         }
     }
 }
+
+/// Warning shared by the export report and export dialogs.
+pub const OUTLINED_TEXT_WARNING: &str = "Outlined text cannot be searched, copied, or read by assistive technology.";
 
 /// Bytes plus non-fatal warnings (features approximated or dropped).
 #[derive(Clone, Debug)]

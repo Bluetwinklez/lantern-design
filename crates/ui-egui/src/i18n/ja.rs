@@ -4,6 +4,21 @@
 //! Portuguese tables has a row here; the menu titles and panel names that were already Japanese in the
 //! shared table are carried over unchanged.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Lock Workspace", "ワークスペースをロック"),
+    ("Workspace is locked.", "ワークスペースはロックされています。"),
+    ("Filter Records", "レコードを絞り込む"),
+    ("Sort Records", "レコードを並べ替える"),
+    ("Contains", "含む"),
+    ("Regular Expression", "正規表現"),
+    ("Descending", "降順"),
+    ("Value", "値"),
+    ("Invalid record filter or sort.", "レコードのフィルターまたは並べ替えが無効です。"),
+    ("Record Count", "レコード数"),
+    ("Convert All Text to Outlines", "すべてのテキストをアウトライン化"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "アウトライン化したテキストは、検索、コピー、支援技術による読み上げができません。",
+    ),
     ("Fewer Options", "オプションを減らす"),
     ("Tab Character", "タブ文字"),
     ("File", "ファイル"),

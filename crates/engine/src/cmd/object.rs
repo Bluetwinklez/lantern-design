@@ -874,24 +874,29 @@ pub fn specs() -> Vec<CommandSpec> {
             "Primary Text Frame",
             ["Object"],
             None,
-            "{on?: bool (default: toggle), ids?} — the selected text frame's story becomes the primary story (Smart Text Reflow adds and removes pages for it)",
+            "{on?: bool (default: toggle), ids?} — mark a parent text frame for autoflow or designate a document frame's story for Smart Text Reflow",
             has_selection,
             |s, p| {
                 let ids = targets(s, p)?;
-                let sid = ids
+                let d = &s.doc()?.doc;
+                let (fid, sid) = ids
                     .iter()
-                    .find_map(|id| s.doc().ok()?.doc.item(*id)?.text_frame().map(|t| t.story))
+                    .find_map(|&id| d.item(id)?.text_frame().map(|t| (id, t.story)))
                     .ok_or_else(|| bad("object.primaryTextFrame", "select a text frame"))?;
-                let cur = s.doc()?.doc.settings.primary_story;
-                let on = p.get("on").and_then(Value::as_bool).unwrap_or(cur != Some(sid));
+                let parent = d.find(fid).is_some_and(|loc| matches!(loc.spread, SpreadRef::Parent(_)));
+                let cur = d.settings.primary_story;
+                let marked = if parent { d.settings.primary_parent_frames.contains(&fid) } else { cur == Some(sid) };
+                let on = p.get("on").and_then(Value::as_bool).unwrap_or(!marked);
                 s.edit(|d, _| {
-                    d.settings.primary_story = if on {
-                        Some(sid)
-                    } else if cur == Some(sid) {
-                        None
+                    if parent {
+                        let frames = &mut d.settings.primary_parent_frames;
+                        frames.retain(|id| *id != fid);
+                        if on {
+                            frames.push(fid);
+                        }
                     } else {
-                        cur
-                    };
+                        d.settings.primary_story = if on { Some(sid) } else { cur.filter(|current| *current != sid) };
+                    }
                     Ok(json!({"primary": on, "story": sid.0}))
                 })
             }

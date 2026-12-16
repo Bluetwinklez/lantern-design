@@ -252,6 +252,8 @@ fn ruby_overprint_fill_is_written() {
     let r = crate::export_pdf_with_report(&d, &Cache::new(), &PdfOptions::default()).unwrap();
     assert_eq!(overprint_states(&r.bytes), [(true, false, 1)]);
     assert!(!r.warnings.iter().any(|w| w.contains("overprint")), "{:?}", r.warnings);
+    let outlined = export_pdf(&d, &Cache::new(), &PdfOptions { outline_text: true, ..Default::default() }).unwrap();
+    assert_eq!(overprint_states(&outlined), [(true, false, 1)]);
 }
 
 /// Knockout Group writes `/K true` and Isolate Blending `/I true`, each on its own.

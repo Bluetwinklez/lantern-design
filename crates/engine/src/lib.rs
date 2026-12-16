@@ -35,6 +35,7 @@ pub use cmd::params::{check_keys, check_params};
 pub use cmd::{CommandInfo, CommandSpec, command_specs, find_command};
 pub use lantern_design_compose as compose;
 pub use lantern_design_doc as doc;
+pub use lantern_design_pdf::OUTLINED_TEXT_WARNING;
 pub use lantern_design_tools as tools;
 pub use tooling::{ImeMutation, ImeTextContext, SnapView, UiRequest, ViewInfo, ime_delete_ranges};
 
@@ -740,7 +741,7 @@ impl Session {
             st.active_layer = st.doc.working_layer();
         }
         self.record_transform(id, params);
-        if self.prefs.smart_text_reflow && spec.undoable {
+        if self.prefs.smart_text_reflow && spec.undoable && id != "layout.pages.delete" {
             self.smart_reflow();
         }
         // Live captions follow their sources.
@@ -848,7 +849,7 @@ impl Session {
     }
 
     /// Smart Text Reflow for the primary story: add threaded pages while it oversets; remove
-    /// trailing pages whose only object is an empty frame of it.
+    /// trailing pages created by reflow whose only objects are empty frames of that story.
     fn smart_reflow(&mut self) {
         let Some(st) = self.active() else { return };
         if st.interaction.is_some() {
@@ -856,6 +857,9 @@ impl Session {
         }
         let Some(sid) = st.doc.settings.primary_story else { return };
         let Some(story) = st.doc.story(sid) else { return };
+        if story.frames.last().and_then(|&id| st.doc.page_of_item(id)).is_none() {
+            return;
+        }
         let cs = self.cache.get(&st.doc, sid, None);
         let overset = cs.overset_at.is_some();
         let empty_tail = story.frames.len() > 1 && story.frames.last().is_some_and(|f| cs.frame(*f).is_none_or(|ft| ft.range.is_empty()));
@@ -864,25 +868,38 @@ impl Session {
         }
         let mut d = (*st.doc).clone();
         if overset {
-            let _ = cmd::place_text_autoflow(&mut d, sid, 500, "Smart Text Reflow", true);
+            if cmd::place_text_autoflow(&mut d, sid, 500, "Smart Text Reflow", true).is_err() {
+                return;
+            }
         } else {
+            let before = d.page_count();
             // Drop the last pages while all they hold is empty frames of the story.
             while let Some(story) = d.story(sid) {
                 let Some(&last) = story.frames.last() else { break };
                 let Some(page) = d.page_of_item(last) else { break };
-                let cs = lantern_design_compose::compose_story(&d, sid, &Default::default());
-                let on_page: Vec<_> =
-                    d.spreads.iter().flat_map(|sp| sp.items.iter()).map(|i| i.id).filter(|id| d.page_of_item(*id) == Some(page)).collect();
-                let empty = |id: &lantern_design_doc::ItemId| story.frames.contains(id) && cs.frame(*id).is_none_or(|ft| ft.range.is_empty());
-                if page + 1 != d.page_count() || d.page_count() < 2 || !on_page.iter().all(empty) || on_page.len() >= story.frames.len() {
+                if story.frames.len() < 2 || !d.page(page).is_some_and(|p| d.settings.reflow_pages.contains(&p.id)) {
                     break;
                 }
-                if on_page.iter().any(|id| d.remove_item(*id).is_err()) || d.delete_pages(&[page]).is_err() {
+                let cs = lantern_design_compose::compose_story(&d, sid, &Default::default());
+                let Some((si, _)) = d.page_loc(page) else { break };
+                let on_page: Vec<_> = d.spreads[si].items.iter().map(|it| it.id).filter(|&id| d.page_of_item(id) == Some(page)).collect();
+                let empty = |id: &lantern_design_doc::ItemId| story.frames.contains(id) && cs.frame(*id).is_none_or(|ft| ft.range.is_empty());
+                if d.page_count() < 2 || !on_page.iter().all(empty) || on_page.len() >= story.frames.len() {
+                    break;
+                }
+                if d.delete_pages(&[page]).is_err() {
                     break;
                 }
             }
+            if d.page_count() == before {
+                return;
+            }
         }
         if let Some(st) = self.active_mut() {
+            st.selection.items.retain(|&id| d.item(id).is_some());
+            if let Some(text) = &mut st.selection.text {
+                text.frame = text.frame.filter(|&id| d.item(id).is_some());
+            }
             st.doc = Arc::new(d);
             st.bump_revision();
         }

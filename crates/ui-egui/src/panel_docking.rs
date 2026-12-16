@@ -530,7 +530,7 @@ pub(crate) fn command(app: &mut DesignApp, id: &str, params: &Value) -> Option<R
         return Some(float_only_panel(app, id, panel, params));
     }
     if id == "window.panel" {
-        if let Some(result) = open_floating_group(app, params) {
+        if !app.ui.workspace_locked && let Some(result) = open_floating_group(app, params) {
             return Some(result);
         }
         // Float-only panels (Type › Tabs) are not in the layout.
@@ -583,6 +583,7 @@ fn resolve_panels(params: &Value) -> Result<Value, String> {
 /// Lantern Design resolves panel names, shows a hidden panel before moving, floating or docking
 /// it, and returns a floated panel to its dock place on Dock Panel.
 fn shared_command(app: &mut DesignApp, id: &str, params: &Value) -> Result<Value, String> {
+    let locked = params.get("locked").and_then(Value::as_bool);
     let mut params = resolve_panels(params)?;
     if let Some(fields) = params.as_object_mut() {
         fields.insert("command".into(), Value::String(id.to_owned()));
@@ -593,7 +594,17 @@ fn shared_command(app: &mut DesignApp, id: &str, params: &Value) -> Result<Value
         DockCommand::NewWorkspace { name } => return app.run("window.newWorkspace", json!({"name": name})),
         DockCommand::DeleteWorkspace { name } => return app.run("window.deleteWorkspace", json!({"name": name})),
         DockCommand::ResetWorkspace {} => return app.run("window.resetWorkspace", json!({})),
-        DockCommand::Lock { .. } => return Err("Lock Workspace is not available in Lantern Design".into()),
+        DockCommand::Lock { .. } => {
+            let next = locked.unwrap_or(!app.ui.workspace_locked);
+            if next != app.ui.workspace_locked {
+                app.ui.workspace_locked = next;
+                app.ui.docking_generation = app.ui.docking_generation.wrapping_add(1);
+                if let Some(ctx) = &app.egui_ctx {
+                    lantern_ui::docking::cancel_drag::<String>(ctx, area_id());
+                }
+            }
+            return Ok(json!({"locked": next}));
+        }
         DockCommand::Window { .. } => {
             return Err(
                 "Move Panel to New Window is not available: a floating panel has its own window on the desktop and stays in the page on the web"
@@ -601,6 +612,9 @@ fn shared_command(app: &mut DesignApp, id: &str, params: &Value) -> Result<Value
             );
         }
         _ => {}
+    }
+    if app.ui.workspace_locked && matches!(&command, DockCommand::Dock { .. } | DockCommand::Move { .. } | DockCommand::Float { .. }) {
+        return Err(workspace_locked_message(app));
     }
     // A zone is a side of `anchor`. Lantern Design's docks are columns beside the canvas, so a dock at
     // a window edge is a `side`, not a frame on the outer edge (lantern-ui's `Placement::Edge`).
@@ -635,6 +649,9 @@ fn shared_command(app: &mut DesignApp, id: &str, params: &Value) -> Result<Value
         DockCommand::Dock { anchor: None, side: None, .. } if shown || returned => Vec::new(),
         _ => command.to_actions(&txn.workspace, rtl, &space).map_err(|e| e.to_string())?,
     };
+    if app.ui.workspace_locked && actions.iter().any(changes_panel_placement) {
+        return Err(workspace_locked_message(app));
+    }
     let reveal = match &command {
         DockCommand::Layout { action } | DockCommand::UiDock(UiDock::Action { action }) => match action {
             Action::Activate { panel } | Action::Open { panel, .. } | Action::OpenAt { panel, .. } => Some(panel.clone()),
@@ -650,6 +667,19 @@ fn shared_command(app: &mut DesignApp, id: &str, params: &Value) -> Result<Value
         closed.extend(txn.apply(action)?);
     }
     Ok(txn.commit(app, closed, reveal))
+}
+
+fn changes_panel_placement(action: &Action<String>) -> bool {
+    matches!(action,
+        Action::Move { .. } | Action::MovePanel { .. } | Action::MoveGroup { .. } | Action::MoveColumn { .. }
+            | Action::MoveWindow { .. } | Action::MoveFloating { .. } | Action::MoveFlyoutTop { .. }
+            | Action::Float { .. } | Action::Close { .. } | Action::CloseGroup { .. } | Action::CloseWindow { .. }
+            | Action::CloseOthers { .. }
+    )
+}
+
+fn workspace_locked_message(app: &DesignApp) -> String {
+    crate::i18n::tr(&app.ui.language, "Workspace is locked.").into()
 }
 
 /// Where floating windows may go: the window, below the title-bar strip when Lantern Design draws
@@ -904,6 +934,9 @@ fn known(action: &Action<String>) -> bool {
 /// Type › Tabs and the other float-only panels: their own windows outside the docking layout,
 /// listed in `UiState::floating` with their top-left positions.
 fn float_only_panel(app: &mut DesignApp, id: &str, panel: &str, params: &Value) -> Result<Value, String> {
+    if app.ui.workspace_locked && app.ui.floating.iter().any(|(p, _)| p == panel) {
+        return Err(workspace_locked_message(app));
+    }
     let at = if matches!(id, "window.floatPanel" | "window.panel.float") {
         Some([number(params, "x", 400.0)?, number(params, "y", 160.0)?])
     } else {
@@ -1128,6 +1161,7 @@ pub(crate) fn inspect(app: &DesignApp, ctx: &egui::Context) -> Value {
         "focused": app.ui.docking_focused,
         "flyout": app.ui.docking_flyout,
         "autoCollapse": app.ui.dock_auto_collapse,
+        "locked": app.ui.workspace_locked,
         "rightToLeft": crate::i18n::is_rtl(&app.ui.language),
         "hidden": app.ui.docking_hidden.keys().collect::<Vec<_>>(),
         "hitRects": hit_rects,
@@ -1248,7 +1282,7 @@ pub(crate) fn panel_menu(app: &mut DesignApp, ui: &mut egui::Ui, panel: &str) {
 /// Dock Panel, for a floating panel: back to where it floated from (`Transaction::dock_back`),
 /// else into the dock.
 fn dock_panel_item(app: &mut DesignApp, ui: &mut egui::Ui, panel: &str) {
-    if !layout_of(app).floating.iter().any(|w| w.contains(&panel.to_owned())) {
+    if app.ui.workspace_locked || !layout_of(app).floating.iter().any(|w| w.contains(&panel.to_owned())) {
         return;
     }
     if ui.button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Dock Panel"))).clicked() {
@@ -1303,7 +1337,13 @@ impl lantern_ui::docking::DockContent<String> for PanelContent<'_> {
         crate::i18n::tr(&self.app.ui.language, english).to_owned()
     }
     fn permissions(&self, id: &String) -> Permissions {
-        model_permissions(id)
+        let mut permissions = model_permissions(id);
+        if self.app.ui.workspace_locked {
+            permissions.movable = false;
+            permissions.floatable = false;
+            permissions.closable = false;
+        }
+        permissions
     }
     fn limits(&self, id: &String) -> lantern_ui::docking::PanelLimits {
         let min = if id == CANVAS { egui::vec2(200.0, 120.0) } else { egui::vec2(220.0, 80.0) };
@@ -1350,10 +1390,10 @@ fn tab_commands(app: &mut DesignApp, ui: &mut egui::Ui, panel: &'static str) {
         }
         ui.close();
     };
-    if ui.button(crate::rtl::widget(ui, tr("Close"))).clicked() {
+    if ui.add_enabled(!app.ui.workspace_locked, egui::Button::new(crate::rtl::widget(ui, tr("Close")))).clicked() {
         run(app, ui, "window.panel.close", json!({"panel": panel}));
     }
-    if ui.button(crate::rtl::widget(ui, tr("Close Tab Group"))).clicked() {
+    if ui.add_enabled(!app.ui.workspace_locked, egui::Button::new(crate::rtl::widget(ui, tr("Close Tab Group")))).clicked() {
         run(app, ui, "window.panel.closeGroup", json!({"panel": panel}));
     }
     let layout = layout_of(app);

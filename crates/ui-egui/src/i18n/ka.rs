@@ -5,6 +5,19 @@
 //! Portuguese, Japanese, Italian and Ukrainian tables has a row here, plus a few labels that only
 //! the code or the command table use.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Workspace is locked.", "სამუშაო სივრცე ჩაკეტილია."),
+    ("Filter Records", "ჩანაწერების გაფილტვრა"),
+    ("Sort Records", "ჩანაწერების დალაგება"),
+    ("Contains", "შეიცავს"),
+    ("Regular Expression", "რეგულარული გამოსახულება"),
+    ("Descending", "კლებადობით"),
+    ("Invalid record filter or sort.", "ჩანაწერების ფილტრი ან დალაგება არასწორია."),
+    ("Record Count", "ჩანაწერების რაოდენობა"),
+    ("Convert All Text to Outlines", "მთელი ტექსტის კონტურებად გარდაქმნა"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "კონტურებად გარდაქმნილი ტექსტის მოძებნა, კოპირება ან დამხმარე ტექნოლოგიებით წაკითხვა შეუძლებელია.",
+    ),
     ("Fewer Options", "ნაკლები პარამეტრი"),
     ("Tab Character", "ტაბულაციის სიმბოლო"),
     ("File", "ფაილი"),

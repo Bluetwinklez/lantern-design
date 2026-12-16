@@ -563,8 +563,8 @@ impl Exporter<'_> {
         } else {
             stroke
         };
-        // A missing glyph is drawn as its box: PDF/A and PDF/UA forbid showing .notdef as text.
-        if g0.gid == 0 {
+        // PDF/A and PDF/UA forbid showing .notdef as text.
+        if self.opts.outline_text || g0.gid == 0 {
             self.paint_outlines(s, &glyph_outlines(glyphs, size, tan), origin, fill, stroke, weight);
         } else if let Some(font) = self.font(&face) {
             self.text_run(s, glyphs, story, font, origin, size, hs, tan, fill, stroke, weight);
@@ -657,8 +657,23 @@ impl Exporter<'_> {
     /// One line of plain text in the bundled UI face (page information mark).
     pub(crate) fn plain_text(&mut self, s: &mut Surface, text: &str, at: (f64, f64), size: f64, color: krilla::color::Color) {
         let face = FontDb::global().face(lantern_design_fonts::FALLBACK_FAMILY, "Regular");
-        let Some(font) = self.font(&face) else { return };
         let shaped = lantern_design_fonts::shape(&face, text, &[], |c| c);
+        if self.opts.outline_text {
+            let db = FontDb::global();
+            let scale = size / face.upem;
+            let mut x = at.0;
+            let mut outlines = BezPath::new();
+            for g in &shaped {
+                let origin = (x + f64::from(g.x_offset) * scale, at.1 - f64::from(g.y_offset) * scale);
+                let mut outline = (*db.outline(&face, g.gid)).clone();
+                outline.apply_affine(Affine::translate(origin) * Affine::scale(scale));
+                outlines.extend(outline.iter());
+                x += f64::from(g.x_advance) * scale;
+            }
+            self.fill_path(s, &outlines, color);
+            return;
+        }
+        let Some(font) = self.font(&face) else { return };
         let upem = face.upem as f32;
         let glyphs: Vec<KrillaGlyph> = shaped
             .iter()

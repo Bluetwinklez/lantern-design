@@ -3,6 +3,21 @@
 //! Common phrases are adapted from the MIT OR Apache-2.0 Lantern sibling catalogs
 //! (Lantern Vector, Lantern Photo, Lantern Word and Lantern Deck); see ASSETS.md for pinned sources.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Lock Workspace", "Заблокувати робоче середовище"),
+    ("Workspace is locked.", "Робоче середовище заблоковано."),
+    ("Filter Records", "Фільтрувати записи"),
+    ("Sort Records", "Сортувати записи"),
+    ("Contains", "Містить"),
+    ("Regular Expression", "Регулярний вираз"),
+    ("Descending", "За спаданням"),
+    ("Value", "Значення"),
+    ("Invalid record filter or sort.", "Неприпустимий фільтр або порядок сортування записів."),
+    ("Record Count", "Кількість записів"),
+    ("Convert All Text to Outlines", "Перетворити весь текст на криві"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "Текст, перетворений на криві, неможливо шукати, копіювати чи читати за допомогою допоміжних технологій.",
+    ),
     ("Fewer Options", "Менше параметрів"),
     ("Tab Character", "Символ табуляції"),
     ("Right Indent Tab", "Табуляція правого відступу"),

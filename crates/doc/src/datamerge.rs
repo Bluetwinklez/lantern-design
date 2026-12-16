@@ -164,6 +164,37 @@ pub struct Placeholder {
     pub anchor: PlaceholderAnchor,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RecordOperator {
+    #[serde(rename = "==")]
+    Equal,
+    #[serde(rename = "!=")]
+    NotEqual,
+    Contains,
+    #[serde(rename = ">")]
+    Greater,
+    #[serde(rename = "<")]
+    Less,
+    Regex,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordFilter {
+    pub field: String,
+    pub op: RecordOperator,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordSort {
+    pub field: String,
+    #[serde(default)]
+    pub descending: bool,
+}
+
 /// Last merge options, saved with the document. The merge command reads these and does not
 /// write them back, so a one-off run leaves the template's undo stack alone.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -200,6 +231,10 @@ pub struct MergeOptions {
     pub link_images: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<RecordFilter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sort: Vec<RecordSort>,
 }
 
 fn all_records() -> String {
@@ -239,6 +274,8 @@ impl Default for MergeOptions {
             center: false,
             link_images: true,
             limit: None,
+            filters: Vec::new(),
+            sort: Vec::new(),
         }
     }
 }

@@ -672,11 +672,14 @@ fn axes_with_an_inverted_or_missing_range_get_no_slider() {
 }
 
 #[test]
-fn variable_font_style_keeps_two_decimals_at_most() {
+fn variable_font_style_preserves_fractional_axis_bounds() {
     let values = [("wght".to_string(), 512.0_f32), ("wdth".to_string(), 1.25), ("opsz".to_string(), 0.4801)];
-    assert_eq!(variable_font_style("Regular", &values), "Regular {wght:512,wdth:1.25,opsz:0.48}");
+    assert_eq!(variable_font_style("Regular", &values), "Regular {wght:512,wdth:1.25,opsz:0.4801}");
     assert_eq!(axis_step(100.0, 900.0), (1.0, 0));
     assert_eq!(axis_step(0.48, 3.2), (0.01, 2));
+    assert_eq!(axis_value(f64::MAX, 0.4801, 3.2), Some(3.2));
+    assert_eq!(axis_value(-10.0, 0.4801, 3.2), Some(0.4801));
+    assert_eq!(axis_value(f64::NAN, 0.4801, 3.2), None);
 }
 
 #[test]

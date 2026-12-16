@@ -4,6 +4,21 @@
 //! product's localization was used). Phrases shared with the MIT OR Apache-2.0 Czech catalogs of
 //! the Lantern siblings (Lantern Vector, Lantern Photo) are kept identical; see ASSETS.md for sources.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Lock Workspace", "Zamknout pracovní plochu"),
+    ("Workspace is locked.", "Pracovní plocha je zamknutá."),
+    ("Filter Records", "Filtrovat záznamy"),
+    ("Sort Records", "Seřadit záznamy"),
+    ("Contains", "Obsahuje"),
+    ("Regular Expression", "Regulární výraz"),
+    ("Descending", "Sestupně"),
+    ("Value", "Hodnota"),
+    ("Invalid record filter or sort.", "Neplatný filtr nebo řazení záznamů."),
+    ("Record Count", "Počet záznamů"),
+    ("Convert All Text to Outlines", "Převést veškerý text na křivky"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "Text převedený na křivky nelze vyhledávat, kopírovat ani číst pomocí asistivních technologií.",
+    ),
     ("Fewer Options", "Méně možností"),
     ("Tab Character", "Znak tabulátoru"),
     ("File", "Soubor"),

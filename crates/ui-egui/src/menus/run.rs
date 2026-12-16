@@ -26,7 +26,7 @@ fn toggle_tabs_panel(app: &mut DesignApp) {
         if app.ui.hidden_panels != 0 {
             app.ui.hidden_panels = 0;
             app.ui.tabs_panel.snap_request = 2;
-        } else {
+        } else if !app.ui.workspace_locked {
             app.ui.floating.retain(|(p, _)| p != "tabs");
         }
     } else {

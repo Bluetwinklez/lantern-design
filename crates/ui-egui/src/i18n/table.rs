@@ -1,6 +1,30 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 /// English → [German, French, Spanish, Japanese, Simplified Chinese].
 pub(super) const TABLE: &[(&str, [&str; 5])] = &[
+    ("Lock Workspace", ["Arbeitsbereich sperren", "Verrouiller l’espace de travail", "Bloquear espacio de trabajo", "ワークスペースをロック", "锁定工作区"]),
+    ("Workspace is locked.", ["Der Arbeitsbereich ist gesperrt.", "L’espace de travail est verrouillé.", "El espacio de trabajo está bloqueado.", "ワークスペースはロックされています。", "工作区已锁定。"]),
+    ("Filter Records", ["Datensätze filtern", "Filtrer les enregistrements", "Filtrar registros", "レコードを絞り込む", "筛选记录"]),
+    ("Sort Records", ["Datensätze sortieren", "Trier les enregistrements", "Ordenar registros", "レコードを並べ替える", "排序记录"]),
+    ("Contains", ["Enthält", "Contient", "Contiene", "含む", "包含"]),
+    ("Regular Expression", ["Regulärer Ausdruck", "Expression régulière", "Expresión regular", "正規表現", "正则表达式"]),
+    ("Descending", ["Absteigend", "Décroissant", "Descendente", "降順", "降序"]),
+    ("Value", ["Wert", "Valeur", "Valor", "値", "值"]),
+    ("Invalid record filter or sort.", ["Ungültiger Filter oder ungültige Sortierung.", "Filtre ou tri des enregistrements non valide.", "El filtro o la ordenación de registros no es válido.", "レコードのフィルターまたは並べ替えが無効です。", "记录筛选或排序无效。"]),
+    ("Record Count", ["Anzahl der Datensätze", "Nombre d’enregistrements", "Número de registros", "レコード数", "记录数"]),
+    (
+        "Convert All Text to Outlines",
+        ["Gesamten Text in Pfade umwandeln", "Convertir tout le texte en tracés", "Convertir todo el texto en contornos", "すべてのテキストをアウトライン化", "将所有文本转换为轮廓"],
+    ),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        [
+            "In Pfade umgewandelter Text kann nicht gesucht, kopiert oder von Hilfstechnologien gelesen werden.",
+            "Le texte vectorisé ne peut être ni recherché, ni copié, ni lu par les technologies d’assistance.",
+            "El texto convertido en contornos no se puede buscar, copiar ni leer con tecnologías de asistencia.",
+            "アウトライン化したテキストは、検索、コピー、支援技術による読み上げができません。",
+            "转换为轮廓的文本无法搜索、复制，也无法由辅助技术读取。",
+        ],
+    ),
     ("New Object Style", ["Neues Objektformat", "Nouveau style d'objet", "Nuevo estilo de objeto", "新規オブジェクトスタイル", "新建对象样式"]),
     (
         "Object Style Options",
@@ -3410,7 +3434,7 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
         ],
     ),
     ("Utilities", ["Utilities", "Utilitaires", "Utilities", "Utilities", "实用程序"]),
-    ("Variable Font", ["Variable Font", "Police variable", "Variable Font", "Variable Font", "可变字体"]),
+    ("Variable Font", ["Variable Schrift", "Police variable", "Fuente variable", "バリアブルフォント", "可变字体"]),
     (
         "Welcome to Lantern Design",
         ["Welcome to Lantern Design", "Bienvenue dans Lantern Design", "Welcome to Lantern Design", "Welcome to Lantern Design", "欢迎使用 Lantern Design"],

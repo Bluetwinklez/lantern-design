@@ -4,6 +4,21 @@
 //! Brazilian Portuguese, Italian and Ukrainian tables has a row here; the German column of the shared
 //! table is carried over and stays the fallback for keys added there after this table.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Lock Workspace", "Arbeitsbereich sperren"),
+    ("Workspace is locked.", "Der Arbeitsbereich ist gesperrt."),
+    ("Filter Records", "Datensätze filtern"),
+    ("Sort Records", "Datensätze sortieren"),
+    ("Contains", "Enthält"),
+    ("Regular Expression", "Regulärer Ausdruck"),
+    ("Descending", "Absteigend"),
+    ("Value", "Wert"),
+    ("Invalid record filter or sort.", "Ungültiger Filter oder ungültige Sortierung."),
+    ("Record Count", "Anzahl der Datensätze"),
+    ("Convert All Text to Outlines", "Gesamten Text in Pfade umwandeln"),
+    (
+        "Outlined text cannot be searched, copied, or read by assistive technology.",
+        "In Pfade umgewandelter Text kann nicht gesucht, kopiert oder von Hilfstechnologien gelesen werden.",
+    ),
     ("Fewer Options", "Weniger Optionen"),
     ("Tab Character", "Tabulatorzeichen"),
     ("File", "Datei"),
