@@ -203,6 +203,8 @@ pub(crate) fn reimport(
 /// A frame a column, frame or page break ends early is left out: it says nothing about how much
 /// a frame holds. So is one a Start Paragraph option ends early (#1209).
 fn fit(d: &Document, sid: StoryId) -> (Option<usize>, usize, usize, usize) {
+    #[cfg(test)]
+    tests::FITS.with(|n| n.set(n.get() + 1));
     let cs = lantern_design_compose::compose_story(d, sid, &Default::default());
     let Some(story) = d.story(sid) else { return (cs.overset_at, 0, 0, 0) };
     let text = story.text.as_str();
@@ -311,6 +313,19 @@ fn primary_flow_frame(d: &mut Document, page: usize) -> Result<Option<ItemId>> {
 /// A story on a parent spread doesn't autoflow: its frames thread only on that parent. Errors
 /// name `cmd`, the command that autoflows.
 pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &str, primary: bool) -> Result<usize> {
+    autoflow_fitting(d, sid, max_pages, cmd, primary).map(|(added, _)| added)
+}
+
+/// Rounds in a row whose added frames take none of the overset text before autoflow gives up.
+/// Two can be needed: the columns left on the first frame's page and then an even page, both
+/// skipped by a break to an odd page.
+const MAX_STALLED_ROUNDS: usize = 2;
+
+/// [`autoflow`], also telling whether the story is still overset afterwards: text no frame
+/// autoflow can add has room for (a line taller than the column, say) stops it early.
+pub(crate) fn autoflow_fitting(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &str, primary: bool) -> Result<(usize, bool)> {
+    #[cfg(test)]
+    tests::AUTOFLOW_RUNS.with(|n| n.set(n.get() + 1));
     let last = d.story(sid).and_then(|s| s.frames.last().copied()).ok_or_else(|| bad(cmd, "the story has no frame"))?;
     if !matches!(d.find(last).map(|l| l.spread), Some(SpreadRef::Doc(_))) {
         return Err(bad(cmd, "autoflow works only from a frame on a document page"));
@@ -325,9 +340,25 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &s
     let mut first = true;
     // The next page of the document autoflow may set frames on; it only moves forward.
     let mut following = 0;
+    // Where the text was overset before the last frames were added, and the rounds in a row
+    // that added frames without moving it.
+    let mut last_at = None;
+    let mut stalled = 0;
     loop {
         let (overset, held, full, forced) = fit(d, sid);
         let Some(at) = overset else { break };
+        if last_at == Some(at) {
+            // Without this, text that fits no frame made autoflow add pages up to `max_pages`,
+            // composing the story again for each, on every edit (Smart Text Reflow). The cleanup
+            // below removes the empty frames and pages again.
+            stalled += 1;
+            if stalled > MAX_STALLED_ROUNDS {
+                break;
+            }
+        } else {
+            stalled = 0;
+        }
+        last_at = Some(at);
         let len = d.story(sid).map_or(0, |s| s.len());
         // Frames still needed at the rate the full ones are filled, plus one per frame the text
         // starts on its own (at least one); with neither to go by yet, one more.
@@ -405,6 +436,7 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &s
         added += pages;
     }
     let cs = lantern_design_compose::compose_story(d, sid, &Default::default());
+    let overset = cs.is_overset();
     while let Some(&f) = made.last() {
         let frames = d.story(sid).map_or(&[][..], |s| s.frames.as_slice());
         let [.., before, tail] = frames else { break };
@@ -435,7 +467,7 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &s
         }
         made.pop();
     }
-    Ok(added)
+    Ok((added, overset))
 }
 
 fn add_flow_frame(

@@ -1,6 +1,64 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 use super::*;
 
+thread_local! {
+    /// Story compositions [`fit`] made on this thread.
+    pub(super) static FITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// [`autoflow_fitting`] runs on this thread.
+    pub(super) static AUTOFLOW_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One page 300 pt square with a primary frame; the story's second paragraph is a character too
+/// tall for any frame autoflow can add.
+fn unfittable() -> (Document, StoryId) {
+    use lantern_design_doc::build::NewDocument;
+    let mut d = Document::new(&NewDocument { pages: 1, width: 300.0, height: 300.0, facing_pages: false, primary_text_frame: true, ..Default::default() });
+    let sid = d.settings.primary_story.unwrap();
+    let st = d.story_mut(sid).unwrap();
+    st.insert(0, "Fits.\nX");
+    st.format_chars(6..7, |f| f.over.size = Some(1296.0));
+    (d, sid)
+}
+
+#[test]
+fn autoflow_stops_when_the_pages_it_adds_take_none_of_the_text() {
+    // Audit D2: it added a page and composed the story again for each, up to `max_pages`.
+    let (mut d, sid) = unfittable();
+    assert_eq!(lantern_design_compose::compose_story(&d, sid, &Default::default()).overset_at, Some(6));
+    FITS.with(|n| n.set(0));
+    let (added, overset) = autoflow_fitting(&mut d, sid, 50, "file.place", false).unwrap();
+    assert!(overset);
+    assert!(added <= 1, "{added} pages added");
+    assert!(d.page_count() <= 2, "{} pages", d.page_count());
+    let fits = FITS.with(|n| n.get());
+    assert!(fits <= MAX_STALLED_ROUNDS + 2, "{fits} compositions");
+    d.check().unwrap();
+}
+
+#[test]
+fn smart_text_reflow_remembers_a_story_it_cannot_fit() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 1, "facingPages": false, "width": 300, "height": 300, "primaryTextFrame": true})).unwrap();
+    let sid = s.doc().unwrap().doc.settings.primary_story.unwrap();
+    s.execute("text.select", &json!({"story": sid.0, "anchor": 0, "focus": 0})).unwrap();
+    s.execute("text.insert", &json!({"text": "Fits.\nX"})).unwrap();
+    s.execute("text.select", &json!({"story": sid.0, "anchor": 6, "focus": 7})).unwrap();
+    AUTOFLOW_RUNS.with(|n| n.set(0));
+    s.execute("type.char", &json!({"size": 1296})).unwrap();
+    let d = &s.doc().unwrap().doc;
+    assert!(lantern_design_compose::compose_story(d, sid, &Default::default()).is_overset());
+    assert_eq!(d.page_count(), 1, "no page for text that fits none");
+    assert_eq!(AUTOFLOW_RUNS.with(|n| n.get()), 1);
+    // An edit that leaves the story's composition as it was doesn't try again.
+    s.execute("layer.new", &json!({"name": "Other"})).unwrap();
+    assert_eq!(AUTOFLOW_RUNS.with(|n| n.get()), 1, "reflow ran again for an unchanged story");
+    // Editing the story does.
+    s.execute("text.select", &json!({"story": sid.0, "anchor": 0, "focus": 0})).unwrap();
+    s.execute("text.insert", &json!({"text": "A"})).unwrap();
+    assert_eq!(AUTOFLOW_RUNS.with(|n| n.get()), 2);
+    assert_eq!(s.doc().unwrap().doc.page_count(), 1);
+}
+
 #[test]
 fn place_text_file_with_autoflow() {
     let dir = std::env::temp_dir().join(format!("dc-place-text-{}", std::process::id()));

@@ -511,6 +511,10 @@ pub struct Session {
     /// polled): a file of the recorded size and time isn't read again, and one touched but not
     /// changed is read once.
     pub(crate) link_checks: cmd::LinkListChecks,
+    /// The primary story's composition Smart Text Reflow last could not make fit. While the cache
+    /// returns this same composition nothing it was composed from changed, so reflow doesn't try
+    /// again on every edit.
+    pub(crate) reflow_stuck: Option<Arc<lantern_design_compose::ComposedStory>>,
 }
 
 impl Default for Session {
@@ -551,6 +555,7 @@ impl Session {
             recovery_owner: recovery::Owner::new(),
             text_clipboard: None,
             link_checks: Default::default(),
+            reflow_stuck: None,
             ui_requests: vec![],
             loaded: None,
             loaded_queue: Default::default(),
@@ -866,10 +871,22 @@ impl Session {
         if !overset && !empty_tail {
             return;
         }
+        if overset && self.reflow_stuck.as_ref().is_some_and(|stuck| Arc::ptr_eq(stuck, &cs)) {
+            return;
+        }
+        let frames = story.frames.len();
         let mut d = (*st.doc).clone();
         if overset {
-            if cmd::place_text_autoflow(&mut d, sid, 500, "Smart Text Reflow", true).is_err() {
-                return;
+            match cmd::place_text_autoflow_fitting(&mut d, sid, 500, "Smart Text Reflow", true) {
+                Ok((_, false)) => self.reflow_stuck = None,
+                // Some of the text found room in the frames it kept (it removes empty ones).
+                Ok((_, true)) if d.story(sid).is_some_and(|s| s.frames.len() > frames) => self.reflow_stuck = None,
+                _ => {
+                    // No room for the text that is left: leave the document as it is until
+                    // something the story is composed from changes.
+                    self.reflow_stuck = Some(cs);
+                    return;
+                }
             }
         } else {
             let before = d.page_count();
