@@ -61,6 +61,10 @@ pub struct TableFrag {
     /// The table rows in the fragment, each with its top and bottom; repeated header and footer
     /// rows are left out.
     pub rows: Vec<(usize, f64, f64)>,
+    /// Rows in the fragment cut to fit their column: taller than an empty column (rows don't
+    /// split across columns yet), so their contents are overset at the row. Repeated header and
+    /// footer rows are left out.
+    pub overset_rows: Vec<usize>,
     pub strokes: Vec<StrokeSeg>,
     /// Index of the fragment's (glyph-less) line in the frame's lines.
     pub line: usize,
@@ -302,8 +306,9 @@ pub(crate) fn place_table(
     let header = table.header_rows();
     let footer = table.footer_rows();
     let body_end = nr - footer;
-    let sum = |a: usize, b: usize| heights[a..b].iter().sum::<f64>();
-    let footer_h = sum(body_end, nr);
+    let mut footer_h = sum_rows(&heights, body_end..nr);
+    // Rows cut to fit an empty column (rows don't split across columns yet): overset at the row.
+    let mut cut = vec![false; nr];
     let o = &table.options;
     let mut y = match cur.last_baseline {
         Some(b) => b + cur.last_descent + cur.pending + o.space_before,
@@ -313,13 +318,13 @@ pub(crate) fn place_table(
     let mut first_frag = true;
     let mut body_placed = 0usize;
     let mut top = y;
-    let place_rows = |rows: std::ops::Range<usize>, y: &mut f64, repeated: bool, frag_rows: &mut Vec<(usize, f64, bool)>| {
+    let place_rows = |heights: &[f64], rows: std::ops::Range<usize>, y: &mut f64, repeated: bool, frag_rows: &mut Vec<(usize, f64, bool)>| {
         for r in rows {
             frag_rows.push((r, *y, repeated));
             *y += heights[r];
         }
     };
-    place_rows(0..header, &mut y, false, &mut frag_rows);
+    place_rows(&heights, 0..header, &mut y, false, &mut frag_rows);
     // Table rows do not add story footnotes; cell-local notes are composed separately.
     let column_reserve = |notes: &mut crate::notes::Notes, cur: &Cursor, col: Rect| {
         let note_w = notes.area(&cols[cur.fi], cur.col).map_or(col.width(), |a| a.width());
@@ -333,15 +338,29 @@ pub(crate) fn place_table(
             break;
         }
         let ge = group_end[r].min(body_end).max(r + 1);
-        let gh = sum(r, ge);
+        let gh = sum_rows(&heights, r..ge);
         let bottom = col.y1 - reserve;
         let at_col_top = cur.last_baseline.is_none() && (top - col.y0).abs() < 1e-6;
         if y + gh + footer_h <= bottom + 0.01 || (body_placed == 0 && at_col_top && reserve == 0.0) {
-            if y + gh + footer_h > bottom + 0.01 && body_placed == 0 && at_col_top && y + gh > bottom + 0.01 {
-                // A row group taller than an empty column can never fit.
-                return false;
+            if y + gh + footer_h > bottom + 0.01 {
+                // The header, this row group and the footer don't fit an empty column, and rows
+                // don't split across columns yet. Cut the header, then the group, then the footer
+                // to the column and mark the cut rows overset, so the rest of the table and the
+                // text after it still compose instead of the whole table going overset.
+                let mut room = (bottom - top).max(0.0);
+                let placed: Vec<(usize, bool)> = frag_rows.iter().map(|&(row, _, repeated)| (row, repeated)).collect();
+                cut_rows(&mut heights, placed.iter().map(|p| p.0), &mut room, &mut cut);
+                cut_rows(&mut heights, r..ge, &mut room, &mut cut);
+                cut_rows(&mut heights, body_end..nr, &mut room, &mut cut);
+                footer_h = sum_rows(&heights, body_end..nr);
+                frag_rows.clear();
+                y = top;
+                for (row, repeated) in placed {
+                    frag_rows.push((row, y, repeated));
+                    y += heights[row];
+                }
             }
-            place_rows(r..ge, &mut y, false, &mut frag_rows);
+            place_rows(&heights, r..ge, &mut y, false, &mut frag_rows);
             body_placed += 1;
             r = ge;
             continue;
@@ -349,9 +368,9 @@ pub(crate) fn place_table(
         // Continue in the next column / frame.
         if body_placed > 0 {
             if o.repeat_footer {
-                place_rows(body_end..nr, &mut y, true, &mut frag_rows);
+                place_rows(&heights, body_end..nr, &mut y, true, &mut frag_rows);
             }
-            emit(table, anchor, pi, &frag_rows, &heights, &colx, col.x0 + x_off, top, y, first_frag, false, &layouts, &owners, cur, col, out);
+            emit(table, anchor, pi, &frag_rows, &heights, &cut, &colx, col.x0 + x_off, top, y, first_frag, false, &layouts, &owners, cur, col, out);
             first_frag = false;
         }
         let was_first = first_frag;
@@ -367,17 +386,34 @@ pub(crate) fn place_table(
         body_placed = 0;
         // Headers: the first fragment's header moves along; later ones repeat it.
         if was_first {
-            place_rows(0..header, &mut y, false, &mut frag_rows);
+            place_rows(&heights, 0..header, &mut y, false, &mut frag_rows);
         } else if o.repeat_header {
-            place_rows(0..header, &mut y, true, &mut frag_rows);
+            place_rows(&heights, 0..header, &mut y, true, &mut frag_rows);
         }
     }
-    place_rows(body_end..nr, &mut y, false, &mut frag_rows);
-    emit(table, anchor, pi, &frag_rows, &heights, &colx, col.x0 + x_off, top, y, first_frag, true, &layouts, &owners, cur, col, out);
+    place_rows(&heights, body_end..nr, &mut y, false, &mut frag_rows);
+    emit(table, anchor, pi, &frag_rows, &heights, &cut, &colx, col.x0 + x_off, top, y, first_frag, true, &layouts, &owners, cur, col, out);
     cur.last_baseline = Some(y);
     cur.last_descent = 0.0;
     cur.pending = o.space_after;
     true
+}
+
+/// The total height of `rows`.
+fn sum_rows(heights: &[f64], rows: std::ops::Range<usize>) -> f64 {
+    heights[rows].iter().sum()
+}
+
+/// Shrink `rows`, in order, to the `room` left, taking each row's height from it. A row that
+/// had to shrink is marked in `cut`.
+fn cut_rows(heights: &mut [f64], rows: impl IntoIterator<Item = usize>, room: &mut f64, cut: &mut [bool]) {
+    for r in rows {
+        if heights[r] > *room + 0.01 {
+            heights[r] = *room;
+            cut[r] = true;
+        }
+        *room = (*room - heights[r]).max(0.0);
+    }
 }
 
 /// A cell's text cut to the lines that fit `clip_height`, with where the overset text begins.
@@ -408,6 +444,7 @@ fn emit(
     pi: usize,
     rows: &[(usize, f64, bool)],
     heights: &[f64],
+    cut: &[bool],
     colx: &[f64],
     x0: f64,
     top: f64,
@@ -525,6 +562,7 @@ fn emit(
         rect: Rect::new(x0, top, right, bottom),
         cells,
         rows: rows.iter().filter(|r| !r.2).map(|&(r, y, _)| (r, y, y + heights[r])).collect(),
+        overset_rows: rows.iter().filter(|r| !r.2 && cut[r.0]).map(|r| r.0).collect(),
         strokes,
         line,
         first,

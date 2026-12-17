@@ -2448,6 +2448,67 @@ fn table_columns_scale_to_the_text_column() {
     assert!((cs.frames[0].tables[0].rect.width() - 100.0).abs() < 1e-6);
 }
 
+/// Three threaded frames 150 pt tall: "Intro", a table, then "After".
+fn tall_row_doc(t: lantern_design_doc::Table) -> (Document, StoryId, [ItemId; 3]) {
+    let (mut d, sid, f1) = doc_with("Intro", Rect::new(0.0, 0.0, 300.0, 150.0), ParaAttrs::default());
+    let lid = d.default_layer();
+    let (f2, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 200.0, 300.0, 350.0), lid, "", ParaFormat::default()).unwrap();
+    let (f3, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 400.0, 300.0, 550.0), lid, "", ParaFormat::default()).unwrap();
+    d.thread(f1, f2).unwrap();
+    d.thread(f2, f3).unwrap();
+    let st = d.story_mut(sid).unwrap();
+    let end = st.len();
+    st.insert_table(end, t);
+    let end = st.len();
+    st.insert(end, "After");
+    d.check().unwrap();
+    (d, sid, [f1, f2, f3])
+}
+
+#[test]
+fn a_row_taller_than_the_column_is_cut_and_the_rest_still_composes() {
+    let mut t = filled(3, 1, 0, 300.0);
+    t.rows[1].mode = lantern_design_doc::RowHeightMode::Exactly;
+    t.rows[1].height = 400.0;
+    t.cell_mut(1, 0).unwrap().text.insert(0, &format!("{LOREM} {LOREM} {LOREM} "));
+    let (d, sid, [f1, f2, f3]) = tall_row_doc(t);
+
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+
+    // The table and the text after it no longer vanish: nothing is overset at the story.
+    assert!(!cs.is_overset(), "overset at {:?}", cs.overset_at);
+    let rows: Vec<usize> = cs.frames.iter().flat_map(|f| &f.tables).flat_map(|t| &t.cells).map(|c| c.row).collect();
+    assert_eq!(rows, vec![0, 1, 2], "every row is placed once, the earlier row included");
+    let (a, b, c) = (cs.frame(f1).unwrap(), cs.frame(f2).unwrap(), cs.frame(f3).unwrap());
+    assert!(a.tables[0].cell(0, 0).is_some() && a.tables[0].overset_rows.is_empty());
+    // The tall row starts an empty column, is cut to it, and is overset at the row.
+    let frag = &b.tables[0];
+    assert_eq!(frag.overset_rows, vec![1]);
+    let cell = frag.cell(1, 0).unwrap();
+    assert!(cell.rect.y1 <= 350.0 + 1e-6 && (cell.rect.height() - 150.0).abs() < 1e-6, "{:?}", cell.rect);
+    assert!(cell.overset, "the cut row's text is overset in its cell");
+    // The row after it and the following paragraph go on in the next frame.
+    assert!(c.tables[0].cell(2, 0).is_some() && c.tables[0].overset_rows.is_empty());
+    let len = d.story(sid).unwrap().len();
+    let after = c.lines.iter().find(|l| l.range.start == len - 5).expect("the paragraph after the table is placed");
+    assert!(after.baseline > c.tables[0].rect.y1);
+}
+
+#[test]
+fn a_header_taller_than_the_column_is_cut_and_flagged() {
+    let mut t = filled(2, 1, 1, 300.0);
+    t.rows[0].mode = lantern_design_doc::RowHeightMode::Exactly;
+    t.rows[0].height = 400.0;
+    let (d, sid, [_, f2, _]) = tall_row_doc(t);
+
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+
+    assert!(!cs.is_overset(), "overset at {:?}", cs.overset_at);
+    let frag = &cs.frame(f2).unwrap().tables[0];
+    assert!(frag.rect.y1 <= 350.0 + 1e-6, "the header no longer overruns the frame: {:?}", frag.rect);
+    assert!(frag.overset_rows.contains(&0), "{:?}", frag.overset_rows);
+}
+
 #[test]
 fn table_rows_break_across_frames_with_header_repeat() {
     let mut d = Document::new(&NewDocument::default());
