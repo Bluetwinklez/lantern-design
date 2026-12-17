@@ -30,7 +30,7 @@ break (`\u000b`, Word's line break, is read as one too). Most commands ignore pa
 `lantern-design-cli script --help` prints this reference.
 
 ```sh
-cat > page.dcs <<'DCS'
+cat > page.ldesignscript <<'DCS'
 frame.create {"rect": [72, 72, 540, 300], "content": "text", "text": "Results of the survey"}
 text.select  {"story": "$0.story", "anchor": 0, "focus": 0}
 footnote.insert {"text": "Survey run in 2026."}
@@ -38,8 +38,8 @@ frame.create {"rect": [72, 320, 540, 500], "content": "text", "text": "See ."}
 text.select  {"story": "$3.story", "anchor": 4, "focus": 4}
 xref.insert  {"paragraph": "Results", "format": "Paragraph Text & Page Number"}
 DCS
-lantern-design-cli script page.dcs --save page.designcraft --export page.pdf --export page.png
-lantern-design-cli script page.dcs --connect 7979      # the same steps, live in the running app
+lantern-design-cli script page.ldesignscript --save page.ldesign --export page.pdf --export page.png
+lantern-design-cli script page.ldesignscript --connect 7979      # the same steps, live in the running app
 ```
 
 The result is JSON: `{"completed": n, "results": [...]}`, plus `failedIndex` / `failedCommand` / `error` when a step
@@ -50,7 +50,7 @@ same references, and MCP's `batch` tool takes `commands` or `script` text with t
 `--all-pages` that follow them, so one run can write several sizes
 (`run --sample --scale 0.5 --export small.png --scale 2 --export large.png`); one with no export after it is an error.
 
-`--export` writes the file type its extension names: `.png` or `.jpg` (a page), `.pdf`, `.designcraft`, `.idml`,
+`--export` writes the file type its extension names: `.png` or `.jpg` (a page), `.pdf`, `.ldesign`, `.idml`,
 `.epub`, `.html`, and `.rtf` or `.txt` (the story being edited or of the selected frame). A name with no extension
 is a PNG of the page; another extension is an error, and nothing runs.
 
@@ -102,7 +102,7 @@ path is absolute or relative to the data file's folder, then the document's; a p
 appended pages to the template, is an error). It uses the linked source, or inline `csv` / `rows` / `path` / `bytes`:
 
 ```sh
-echo 'data.merge {"path": "people.csv", "records": "range", "range": "1-20"}' | lantern-design-cli script - --in template.designcraft --save merged.designcraft
+echo 'data.merge {"path": "people.csv", "records": "range", "range": "1-20"}' | lantern-design-cli script - --in template.ldesign --save merged.ldesign
 ```
 
 ## The running app

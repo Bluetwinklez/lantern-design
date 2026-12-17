@@ -64,9 +64,8 @@
           <Extension Id="designcraft" ContentType="application/x-designcraft">
             <Verb Id="open" Command="Open" TargetFile="LanternDesignExe" Argument="&quot;%1&quot;" />
           </Extension>
-          <Extension Id="dcdoc">
-            <Verb Id="open" Command="Open" TargetFile="LanternDesignExe" Argument="&quot;%1&quot;" />
-          </Extension>
+          <!-- This alias uses the open verb already registered on LanternDesign.Document. -->
+          <Extension Id="dcdoc" />
         </ProgId>
         <!-- IDML: offered under "Open with", never forced as the default. -->
         <ProgId Id="LanternDesign.Idml" Description="IDML Document" Icon="LanternDesignExe" IconIndex="0" />

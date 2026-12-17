@@ -16,6 +16,36 @@
   ],
   "registry": [
     [
+      "0",
+      ".ldesign",
+      "",
+      "LanternDesign.LDesign"
+    ],
+    [
+      "0",
+      ".designcraft",
+      "",
+      "LanternDesign.Document"
+    ],
+    [
+      "0",
+      ".dcdoc",
+      "",
+      "LanternDesign.Document"
+    ],
+    [
+      "0",
+      "LanternDesign.LDesign\\shell\\open\\command",
+      "",
+      "\"[#LanternDesignExe]\" \"%1\""
+    ],
+    [
+      "0",
+      "LanternDesign.Document\\shell\\open\\command",
+      "",
+      "\"[#LanternDesignExe]\" \"%1\""
+    ],
+    [
       "-1",
       "Software\\Classes\\LanternDesign.Idml\\shell\\open\\command",
       "",

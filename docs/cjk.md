@@ -170,7 +170,7 @@ Jidori, tsume, aki before and after, em-box alignment and the other leading mode
 - **No CJK fonts in the repo.** CJK fonts are large (15–25 MB each even subset) and documents
   should name the fonts they use. The Japanese UI and document faces come from the optional
   lantern-fonts build input when Lantern Design is built with it (release builds are).
-- **Document fonts**: fonts in a `Document Fonts` folder beside an opened `.designcraft` or
+- **Document fonts**: fonts in a `Document Fonts` folder beside an opened `.ldesign` or
   `.idml` file are available to that document only, ahead of system fonts, and unloaded when it
   closes. File › Package copies the document's fonts into the package's `Document Fonts` folder
   (font licences permitting: OS/2 `fsType` restricted-licence fonts are listed, not copied), so a

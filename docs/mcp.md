@@ -148,9 +148,9 @@ config works across the suite) keep the agent to the folders you give it:
   contact that host, unless a root is on the same server and share (or the same verbatim prefix). A link whose
   target is one of those is refused from the link's text, before it is followed. A \\?\ path with a `..` in it is refused, since Windows opens such a path as written and would follow a link before the `..`. On Windows a name that ends in a period or a space, in a path or as a link's target, is refused too, since Windows trims it where it looks a name up.
 - A refused path is an ordinary tool error the agent can read and correct, for example
-  `automation path rejected: outside the write root /work/project/out: /etc/x.designcraft` (with
+  `automation path rejected: outside the write root /work/project/out: /etc/x.ldesign` (with
   several, `outside the write roots /work/project/out, /tmp/scratch: ...`) or
-  `automation filesystem access is not granted: write authority is absent: /work/project/out/x.designcraft`.
+  `automation filesystem access is not granted: write authority is absent: /work/project/out/x.ldesign`.
 - The roots must be existing folders; a missing one stops the server with an error. Each flag takes
   one folder per use (`--flag <dir>` or `--flag=<dir>`) and may be used again for more.
 
@@ -265,7 +265,7 @@ Use `execute` with `object.fit` to fit a selected graphic frame (or pass `ids`):
 | `get_story` | Text, frames, paragraphs, lines, overset of a story (`story` or text `frame`) |
 | `set_story_text` | Replace a story's text (`\n` = new paragraph) |
 | `new_document` | `file.new` (preset, intent, units, width, height, pages, startPage, facingPages, binding, columns, gutter, margins, bleed, slug, title, primaryTextFrame) or `sample: true` |
-| `open_document` / `save_document` | Native `.designcraft` files |
+| `open_document` / `save_document` | Native `.ldesign` files |
 | `place_image` | Image from `path` or `base64` into `frame`, the selected frame, or a new frame at x, y, width |
 | `render_page` | Render a page → MCP image content (PNG, base64); optional `path` to also save it |
 | `export_png` | Write a page as PNG (or JPEG by extension) |
