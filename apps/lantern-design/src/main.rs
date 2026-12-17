@@ -611,8 +611,6 @@ fn main() -> std::process::ExitCode {
                 if nightly {
                     // Installed and updated by the Launcher: never check the stable feed from here.
                     app.set_updates_managed(Some("Lantern"));
-                } else {
-                    app.set_startup_update_check(true);
                 }
                 if let Some(line) = restarted.or_else(|| created.status_line()) {
                     app.status(line);
@@ -622,6 +620,10 @@ fn main() -> std::process::ExitCode {
                     app.status(format!("Recovered {n} unsaved document{} from the last session.", if n == 1 { "" } else { "s" }));
                 }
                 load_prefs(&mut app);
+                // Off unless Preferences turned it on; a Nightly never checks (the Launcher updates it).
+                if !nightly {
+                    app.set_startup_update_check(lantern_design_ui_egui::updates_ui::startup_check_enabled(&app.ui));
+                }
                 // After `load_prefs`, which replaces the UI state and with it the status line.
                 if let Some(note) = portable_note {
                     app.status(note);

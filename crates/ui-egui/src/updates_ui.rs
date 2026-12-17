@@ -56,6 +56,12 @@ impl Default for Runtime {
     }
 }
 
+/// Whether the app checks for a newer release when it starts: only when the user turned it on in
+/// Preferences (off by default). Help ▸ Check for Updates works either way.
+pub fn startup_check_enabled(ui: &crate::UiState) -> bool {
+    ui.check_updates_at_start
+}
+
 impl DesignApp {
     /// Whether the app asks for a newer release when it starts (off until the desktop app turns it on).
     #[cfg(not(target_arch = "wasm32"))]
@@ -225,6 +231,18 @@ mod tests {
         assert!(!app.updates_rt.startup_check, "a managed copy never checks at start");
         app.set_updates_managed(None);
         assert!(!app.updates_managed());
+    }
+
+    #[test]
+    fn default_preferences_do_not_start_the_update_check() {
+        let ui = crate::UiState::default();
+        assert!(!ui.check_updates_at_start);
+        assert!(!startup_check_enabled(&ui));
+        // Preferences saved before the setting existed load with it off.
+        let old: crate::UiState = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(!startup_check_enabled(&old));
+        let on = crate::UiState { check_updates_at_start: true, ..Default::default() };
+        assert!(startup_check_enabled(&on));
     }
 
     #[test]

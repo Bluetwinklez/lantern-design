@@ -2904,6 +2904,9 @@ fn preferences(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog, max_he
                         ))
                         .small(),
                     );
+                    ui.add_space(6.0);
+                    ui.label(crate::rtl::widget(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "Software Updates")).font(semibold(12.0))));
+                    check(ui, d, "checkUpdatesAtStart", crate::i18n::tr(&app.ui.language, "Check for Updates When Lantern Design Starts"));
                 }
                 "type" => {
                     crate::rtl::label(ui, egui::RichText::new(crate::i18n::tr(&app.ui.language, "Type Options")).font(semibold(12.0)));
@@ -5552,6 +5555,7 @@ fn confirm_part4(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 return Err(e);
             }
             app.ui.dynamic_spelling = d.b("dynamicSpelling");
+            app.ui.check_updates_at_start = d.b("checkUpdatesAtStart");
             if d.fields.contains_key("userWords") {
                 let words: Vec<String> = d.s("userWords").lines().map(str::to_string).collect();
                 app.run("spelling.setWords", json!({"words": words}))?;

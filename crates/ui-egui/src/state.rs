@@ -259,6 +259,9 @@ pub struct UiState {
     pub proof_setup: lantern_design_color::cms::ProofSetup,
     /// Edit › Spelling › Dynamic Spelling: misspelled words underlined on the canvas.
     pub dynamic_spelling: bool,
+    /// Preferences › File Handling › Check for Updates When Lantern Design Starts. Off until the
+    /// user turns it on; Help ▸ Check for Updates works either way.
+    pub check_updates_at_start: bool,
     /// Preferences › Story Editor Display: text size (points).
     pub story_editor_size: f32,
     /// View › Story Editor › Show/Hide Depth Ruler.
@@ -472,6 +475,7 @@ impl Default for UiState {
             proof_colors: false,
             proof_setup: Default::default(),
             dynamic_spelling: false,
+            check_updates_at_start: false,
             language: String::new(),
             flattener: String::new(),
             pdf_export: PdfExportSettings::default(),

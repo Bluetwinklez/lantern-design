@@ -4567,6 +4567,26 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
     ("Advanced Type", ["Advanced Type", "Texte avancé", "Advanced Type", "Advanced Type", "高级文字"]),
     ("Composition", ["Composition", "Composition", "Composition", "Composition", "排版"]),
     (
+        "Software Updates",
+        [
+            "Software-Updates",
+            "Mises à jour du logiciel",
+            "Actualizaciones de software",
+            "ソフトウェアのアップデート",
+            "软件更新",
+        ],
+    ),
+    (
+        "Check for Updates When Lantern Design Starts",
+        [
+            "Beim Start von Lantern Design nach Updates suchen",
+            "Rechercher les mises à jour au démarrage de Lantern Design",
+            "Buscar actualizaciones al iniciar Lantern Design",
+            "Lantern Design の起動時にアップデートを確認する",
+            "启动 Lantern Design 时检查更新",
+        ],
+    ),
+    (
         "Show Font Names in English",
         [
             "Schriftnamen auf Englisch anzeigen",
