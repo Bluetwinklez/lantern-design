@@ -32,6 +32,8 @@ pub struct SaveRequest {
     _fonts: Option<Arc<crate::FontScope>>,
     from: Option<String>,
     path: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    rewritten: bool,
     cache: Arc<crate::Cache>,
     copy: bool,
     embed: bool,
@@ -41,27 +43,29 @@ pub struct SaveRequest {
 impl SaveRequest {
     fn new(s: &Session, p: &Value, copy: bool) -> Result<Self> {
         let st = s.doc()?;
-        let (path, embed) = if copy {
+        let (requested, embed) = if copy {
             let path = str_param(p, "path").ok_or_else(|| bad("file.saveACopy", "missing `path`"))?;
             let embed = match p.get("embedLinks") {
                 None | Some(Value::Null) => false,
                 Some(v) => v.as_bool().ok_or_else(|| bad("file.saveACopy", "`embedLinks` must be true or false"))?,
             };
-            (with_save_extension(path), embed)
+            (Some(path), embed)
         } else {
-            let path = str_param(p, "path")
-                .map(with_save_extension)
-                // An in-place Save keeps the opened path, including legacy names.
-                .or_else(|| st.path.clone())
-                .ok_or_else(|| bad("file.save", "missing `path` (document has never been saved)"))?;
-            (path, false)
+            (str_param(p, "path"), false)
         };
+        let path = requested
+            .map(with_save_extension)
+            // An in-place Save keeps the opened path, including legacy names.
+            .or_else(|| st.path.clone())
+            .ok_or_else(|| bad("file.save", "missing `path` (document has never been saved)"))?;
         Ok(Self {
             uid: st.uid,
             revision: st.revision,
             doc: st.doc.clone(),
             _fonts: st.fonts.clone(),
             from: st.path.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            rewritten: requested.is_some_and(|requested| requested != path.as_str()),
             path,
             cache: s.cache.clone(),
             copy,
@@ -110,12 +114,16 @@ impl SaveRequest {
         let buffered = || -> Result<(u64, Vec<String>)> {
             let (bytes, written) = bytes_for_path(&saved, &self.path, &self.cache, self.allow_loss)?;
             #[cfg(not(target_arch = "wasm32"))]
-            crate::io::write_file(&self.path, &bytes).map_err(EngineError::Other)?;
+            if self.rewritten {
+                crate::io::write_file_with(&self.path, true, |file| std::io::Write::write_all(file, &bytes)).map_err(EngineError::Other)?;
+            } else {
+                crate::io::write_file(&self.path, &bytes).map_err(EngineError::Other)?;
+            }
             Ok((bytes.len() as u64, written))
         };
         #[cfg(not(target_arch = "wasm32"))]
         let (bytes, written) = if stream && crate::SaveFormat::of_path(&self.path) == crate::SaveFormat::LanternDesign {
-            (super::bytes::stream_to_path(&saved, &self.path, &self.cache)?, Vec::new())
+            (super::bytes::stream_to_path(&saved, &self.path, &self.cache, self.rewritten)?, Vec::new())
         } else {
             buffered()?
         };
@@ -175,6 +183,22 @@ impl WrittenSave {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod snapshot_tests {
     use super::*;
+
+    #[test]
+    fn snapshot_save_refuses_a_rewritten_target_created_after_capture() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("snapshot.ldesign");
+        let params = json!({"path": dir.path().join("snapshot.dcdoc")});
+        let mut session = Session::new();
+        session.execute("file.new", &json!({})).unwrap();
+        let request = SaveRequest::capture(&mut session, &params, false).unwrap();
+        std::fs::write(&target, b"existing file").unwrap();
+
+        let error = request.write().err().expect("rewritten target must be protected");
+        assert!(error.to_string().contains("snapshot.ldesign"), "{error}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing file");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn stale_save_writes_the_snapshot_without_marking_new_edits_saved() {

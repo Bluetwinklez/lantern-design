@@ -101,9 +101,9 @@ fn preview_png(d: &Document, cache: &crate::Cache) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn stream_to_path(d: &Document, path: &str, cache: &crate::Cache) -> Result<u64> {
+pub(super) fn stream_to_path(d: &Document, path: &str, cache: &crate::Cache, rewritten: bool) -> Result<u64> {
     let png = preview_png(d, cache);
-    crate::io::write_file_with(path, |file| {
+    crate::io::write_file_with(path, rewritten, |file| {
         #[cfg(test)]
         if FAIL_TO_BYTES.with(std::cell::Cell::get) {
             return Err(std::io::Error::other("could not write the document: injected failure"));

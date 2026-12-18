@@ -607,27 +607,33 @@ fn handle_export(s: &mut Session, out: &str, page: usize, scale: f64, pdf_opts: 
             p["path"] = json!(out);
             let r = s.execute("file.exportPdf", &p).map_err(|e| e.to_string())?;
             eprintln!("wrote {out} ({} pages, {} bytes)", r["pages"], r["bytes"]);
-            for w in r["warnings"].as_array().into_iter().flatten() {
-                eprintln!("warning: {}", w.as_str().unwrap_or_default());
-            }
+            print_export_warnings(&r);
         }
         Export::Document => {
-            s.execute("file.saveAs", &json!({"path": out})).map_err(|e| e.to_string())?;
-            eprintln!("saved {out}");
+            let r = s.execute("file.saveAs", &json!({"path": out})).map_err(|e| e.to_string())?;
+            if let Some(path) = r["path"].as_str() {
+                eprintln!("saved {path}");
+            }
+            print_export_warnings(&r);
         }
         Export::Pptx => {
             let r = s.execute("file.exportPptx", &json!({"path": out})).map_err(|e| e.to_string())?;
             eprintln!("wrote {out} ({} slides, {} bytes)", r["slides"], r["bytes"]);
-            for w in r["warnings"].as_array().into_iter().flatten() {
-                eprintln!("warning: {}", w.as_str().unwrap_or_default());
-            }
+            print_export_warnings(&r);
         }
         Export::Command(cmd) => {
             let r = s.execute(cmd, &json!({"path": out})).map_err(|e| e.to_string())?;
             eprintln!("wrote {out} ({} bytes)", r["bytes"]);
+            print_export_warnings(&r);
         }
     }
     Ok(())
+}
+
+fn print_export_warnings(result: &Value) {
+    for warning in result["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        eprintln!("warning: {warning}");
+    }
 }
 
 /// A page as PNG, or as JPEG for `.jpg` and `.jpeg`.
@@ -761,9 +767,10 @@ fn script(args: &[String]) -> Result<(), String> {
             };
             // What the export itself reports (effects rasterised, transparency flattened…) goes
             // to stderr, as `run --export` prints it: the report on stdout covers only the steps.
-            for w in r["warnings"].as_array().into_iter().flatten() {
-                eprintln!("warning: {}", w.as_str().unwrap_or_default());
+            if matches!(kind, Export::Document) && let Some(path) = r["path"].as_str() {
+                eprintln!("saved {path}");
             }
+            print_export_warnings(&r);
         }
     }
     outln!("{}", serde_json::to_string_pretty(&report.to_json()).unwrap_or_default());

@@ -140,6 +140,35 @@ fn export_writes_the_file_type_its_extension_names() {
     }
 }
 
+#[test]
+fn legacy_extension_export_reports_the_written_path_and_refuses_overwrite() {
+    for mode in ["run", "script"] {
+        let dir = std::env::temp_dir().join(format!("dc-cli-legacy-export-{mode}-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("empty.dcs"), "").unwrap();
+        let args = if mode == "run" {
+            ["run", "--sample", "--export", "x.designcraft"]
+        } else {
+            ["script", "empty.dcs", "--export", "x.designcraft"]
+        };
+        let out = cli().current_dir(&dir).args(args).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{mode}: {err}");
+        assert!(err.lines().any(|line| line == "saved x.ldesign"), "{mode}: {err}");
+        let target = dir.join("x.ldesign");
+        assert!(std::fs::read(&target).unwrap().starts_with(b"PK"));
+
+        std::fs::write(&target, b"existing file").unwrap();
+        let out = cli().current_dir(&dir).args(args).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{mode}: {err}");
+        assert!(err.contains("x.ldesign"), "{mode}: {err}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing file");
+        assert!(!dir.join("x.designcraft").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 /// A file type `--export` does not write is an error, before anything runs or is written.
 #[test]
 fn export_to_an_unknown_file_type_is_an_error() {
@@ -201,12 +230,13 @@ fn script_export_of_the_document_in_the_running_app_saves_a_copy() {
         for line in BufReader::new(stream).lines() {
             let request: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
             asked.push((request["params"]["command"].clone(), request["params"]["params"]["path"].clone()));
-            writeln!(reply, r#"{{"ok": true, "result": {{}}}}"#).unwrap();
+            writeln!(reply, r#"{{"ok": true, "result": {{"path": "copy.ldesign", "warnings": ["test save warning"]}}}}"#).unwrap();
         }
         asked
     });
     let out = cli().args(["script", "-", "--connect", &port, "--export", "copy.ldesign"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("warning: test save warning"));
     assert_eq!(app.join().unwrap(), [(serde_json::json!("file.saveACopy"), serde_json::json!("copy.ldesign"))]);
 }
 

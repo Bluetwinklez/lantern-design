@@ -208,22 +208,47 @@ pub fn write_file(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), String> {
     written.map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Stream into a checked atomic replacement and return its length. Reject a file longer than
-/// [`MAX_FILE_BYTES`] before replacing the destination, so [`read_file`] can open it again.
+/// Stage a checked atomic write and return its length. Reject a file longer than
+/// [`MAX_FILE_BYTES`] before publishing it, so [`read_file`] can open it again.
+/// A rewritten destination may only be created because the caller named a different file.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn write_file_with(path: impl AsRef<Path>, fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> Result<u64, String> {
+pub(crate) fn write_file_with(
+    path: impl AsRef<Path>,
+    rewritten: bool,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<u64, String> {
     let path = path.as_ref();
     touch(path);
     crate::file_access::check_write(path)?;
     let mut bytes = 0;
-    crate::atomic::write_atomic_with(path, |file| {
+    let stage = |file: &mut std::fs::File| {
         fill(file)?;
         bytes = file.metadata()?.len();
         if bytes > MAX_FILE_BYTES {
             return Err(std::io::Error::other(format!("could not write the document: encoded file is longer than {MAX_FILE_BYTES} bytes")));
         }
         Ok(())
-    })
+    };
+    if rewritten {
+        (|| -> std::io::Result<()> {
+            let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+            let mut builder = tempfile::Builder::new();
+            builder.prefix(".lantern-design-save-").suffix(".tmp");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+
+                builder.permissions(std::fs::Permissions::from_mode(0o666)); // NOSONAR
+            }
+            let mut staged = builder.tempfile_in(dir)?;
+            stage(staged.as_file_mut())?;
+            staged.as_file().sync_all()?;
+            staged.persist_noclobber(path).map_err(|e| e.error)?;
+            Ok(())
+        })()
+    } else {
+        crate::atomic::write_atomic_with(path, stage)
+    }
     .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(bytes)
 }
