@@ -238,9 +238,9 @@ fn package_idml_links_the_links_folder_and_embeds_nothing() {
 fn package_leaves_missing_links_missing() {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let dir = std::env::temp_dir().join(format!("dc-package-missing-{}-{nonce}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("art")).unwrap();
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>"##;
-    let (gone, kept) = (dir.join("gone.svg"), dir.join("kept.svg"));
+    let (gone, kept) = (dir.join("art/gone.svg"), dir.join("art/kept.svg"));
     std::fs::write(&gone, svg).unwrap();
     std::fs::write(&kept, svg.replace("<rect", "<circle r=\"9\"/><rect")).unwrap();
     let mut s = Session::new();
@@ -250,6 +250,15 @@ fn package_leaves_missing_links_missing() {
     s.execute("edit.deselectAll", &json!({})).unwrap();
     s.execute("file.place", &json!({"path": kept.to_string_lossy(), "x": 10, "y": 200})).unwrap();
     crate::cmd::native_links::wait(&mut s);
+    s.edit(|doc, _| {
+        for asset in doc.assets.values_mut() {
+            let asset = std::sync::Arc::make_mut(asset);
+            let relative = format!("art/{}", asset.name);
+            asset.set_link(Some(relative), asset.link_fingerprint);
+        }
+        Ok(serde_json::Value::Null)
+    })
+    .unwrap();
     let idml = dir.join("TwoLinks.idml");
     s.execute("file.exportIdml", &json!({"path": idml.to_string_lossy(), "embedImages": false})).unwrap();
     std::fs::remove_file(&gone).unwrap();

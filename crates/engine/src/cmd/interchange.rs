@@ -2,11 +2,8 @@
 //! Interchange formats: IDML (InDesign Markup Language) import and export, and INDD/INDT
 //! import (converted to IDML in memory by indd-utils).
 //!
-//! A package's linked files are read from where the link points on this computer, then from the
-//! link's trailing names beside the package (where a package moved from its author's computer
-//! keeps them). Links to other computers and devices are not followed
-//! ([`crate::io::document_path`]). Only regular files that hold an image or a graphic format are
-//! read, and only up to [`MAX_LINKED_FILE_BYTES`].
+//! Linked graphics are read beside the package, up to [`MAX_LINKED_FILE_BYTES`].
+//! Targets outside that folder are retained as unresolved links.
 
 use lantern_design_doc::Document;
 use serde_json::{Value, json};
@@ -166,6 +163,9 @@ pub(crate) fn import_idml_confined(bytes: &[u8], package: Option<&std::path::Pat
         }
     };
     let mut d = lantern_design_idml::import_idml_with(bytes, &read)?;
+    for asset in d.assets.values_mut() {
+        check_imported_link(asset, package);
+    }
     resolve_pdf_crops(&mut d);
     Ok(d)
 }
@@ -204,26 +204,23 @@ fn import_report_with_previews(
     let lantern_design_idml::Imported { mut document, warnings, story_ids } =
         lantern_design_idml::import_idml_report_with_previews(bytes, &read, previews).map_err(|e| EngineError::Other(e.to_string()))?;
     resolve_pdf_crops(&mut document);
-    #[cfg(not(target_arch = "wasm32"))]
-    let document = {
-        let mut document = document;
-        for asset in document.assets.values_mut() {
-            if let Some((path, fingerprint, len)) = asset.link.as_ref().and_then(|link| resolved.borrow().get(link).cloned()) {
-                // Relocated packages must also use the new path for preflight and link updates.
-                std::sync::Arc::make_mut(asset).set_link(Some(path), fingerprint);
-                // Bytes read from the file stay a link to it; graphics embedded in the IDML (whose
-                // size differs from the file's, or that share no read) stay embedded.
-                if asset.data.embedded_bytes().is_some_and(|b| b.len() as u64 == len) {
-                    link_read_file(std::sync::Arc::make_mut(asset), package);
-                } else if asset.proxy.is_some() {
-                    // An embedded graphic draws its own bytes.
-                    std::sync::Arc::make_mut(asset).proxy = None;
-                }
+    for asset in document.assets.values_mut() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((path, fingerprint, len)) = asset.link.as_ref().and_then(|link| resolved.borrow().get(link).cloned()) {
+            // Relocated packages must also use the new path for preflight and link updates.
+            std::sync::Arc::make_mut(asset).set_link(Some(path), fingerprint);
+            // Bytes read from the file stay a link to it; graphics embedded in the IDML (whose
+            // size differs from the file's, or that share no read) stay embedded.
+            if asset.data.embedded_bytes().is_some_and(|b| b.len() as u64 == len) {
+                link_read_file(std::sync::Arc::make_mut(asset), package);
+            } else if asset.proxy.is_some() {
+                // An embedded graphic draws its own bytes.
+                std::sync::Arc::make_mut(asset).proxy = None;
             }
+            continue;
         }
-        resolve_packaged_links(&mut document, package);
-        document
-    };
+        check_imported_link(asset, package);
+    }
     Ok((document, warnings, story_ids))
 }
 
@@ -361,7 +358,6 @@ pub(crate) fn with_pdf_boxes(d: &Document) -> std::borrow::Cow<'_, Document> {
     std::borrow::Cow::Owned(out)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_LINK_PATH_BYTES: usize = 128 * 1024;
 
 /// How many trailing folders of a link are tried beside the opened package.
@@ -424,8 +420,73 @@ fn is_graphic(bytes: &[u8]) -> bool {
     lantern_design_images::mime(bytes) != "application/octet-stream" || lantern_design_images::is_eps(bytes)
 }
 
-/// Embedded images do not call the IDML resource loader. Rebind their missing links
-/// beside the opened document too, without replacing their embedded image bytes.
+/// Normalize relative link paths consistently across platforms before asking the filesystem.
+fn package_relative(link: &str) -> Result<String, ()> {
+    if link.len() > MAX_LINK_PATH_BYTES || link.starts_with(['/', '\\']) || link.contains([':', '\0']) {
+        return Err(());
+    }
+    let mut parts = Vec::new();
+    for part in link.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop().ok_or(())?;
+            }
+            // Windows can discard these suffixes when opening non-verbatim paths.
+            _ if part.ends_with(['.', ' ']) => return Err(()),
+            _ => parts.push(part),
+        }
+    }
+    Ok(parts.join("/"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn idml_link_candidates(link: &str, package: Option<&std::path::Path>) -> Result<Vec<std::path::PathBuf>, ()> {
+    let relative = package_relative(link)?;
+    let Some(package) = package else { return Ok(Vec::new()) };
+    let package = std::path::absolute(package).map_err(|_| ())?;
+    let folder = package.parent().ok_or(())?;
+    let direct = crate::io::document_path(&relative, Some(&package)).map_err(|_| ())?;
+    if !direct.starts_with(folder) {
+        return Err(());
+    }
+    let mut files = Vec::new();
+    for path in packaged_link_candidates(&relative, Some(&package)) {
+        if crate::io::package_file(folder, &path)? {
+            files.push(path);
+        }
+    }
+    Ok(files)
+}
+
+/// Keep refused paths for Links without passing them to native link checking, saving or export.
+fn check_imported_link(asset: &mut std::sync::Arc<lantern_design_doc::Asset>, package: Option<&std::path::Path>) {
+    let Some(link) = asset.link.as_deref() else { return };
+    #[cfg(not(target_arch = "wasm32"))]
+    let candidates = idml_link_candidates(link, package);
+    #[cfg(target_arch = "wasm32")]
+    let candidates = {
+        let _ = package;
+        package_relative(link).map(|_| Vec::<std::path::PathBuf>::new())
+    };
+    match candidates {
+        Err(()) => {
+            let asset = std::sync::Arc::make_mut(asset);
+            let link = asset.link.take();
+            asset.set_link(None, None);
+            asset.outside_package_link = link;
+            asset.link_relative = None;
+            asset.link_hash = None;
+        }
+        Ok(paths) => {
+            if let Some(path) = paths.first() {
+                std::sync::Arc::make_mut(asset).set_link(Some(path.to_string_lossy().into_owned()), None);
+            }
+        }
+    }
+}
+
+/// Rebind embedded graphics' links when opening a native document, preserving their image bytes.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn resolve_packaged_links(document: &mut Document, package: Option<&std::path::Path>) {
     let Some(package) = package else { return };
@@ -456,12 +517,12 @@ pub(crate) fn resolve_packaged_links(document: &mut Document, package: Option<&s
     }
 }
 
-/// The first candidate for `link` ([`packaged_link_candidates`]) that is a regular file no larger
+/// The first candidate for `link` ([`idml_link_candidates`]) that is a regular file no larger
 /// than [`MAX_LINKED_FILE_BYTES`] holding an image or a graphic, with its path and the size and
 /// time to keep with its bytes ([`super::links::loaded_fingerprint`]).
 #[cfg(not(target_arch = "wasm32"))]
 fn read_packaged_link(link: &str, package: Option<&std::path::Path>) -> Option<(String, Vec<u8>, Option<lantern_design_doc::Fingerprint>)> {
-    for path in packaged_link_candidates(link, package) {
+    for path in idml_link_candidates(link, package).ok()? {
         if !crate::io::is_file(&path) {
             continue;
         }
@@ -667,11 +728,11 @@ mod tests {
     }
 
     #[test]
-    fn opens_nested_packaged_links_from_a_different_computer() {
+    fn opens_nested_relative_packaged_links() {
         let dir = std::env::temp_dir().join(format!("dc-idml-nested-links-{}", std::process::id()));
         let path = dir.join("Links").join("illustrations").join("logo.png");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let (idml, png) = linked_idml("C:\\original-computer\\project\\Links\\illustrations\\logo.png", false).unwrap();
+        let (idml, png) = linked_idml("old/project/Links/illustrations/logo.png", false).unwrap();
         std::fs::write(&path, &png).unwrap();
         // Not written just now: its size and time can vouch for the imported bytes.
         let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
@@ -680,7 +741,7 @@ mod tests {
 
         let doc = import(&idml, Some(&dir.join("x.idml"))).unwrap();
         let asset = doc.assets.values().next().unwrap();
-        assert_eq!(*asset.data.resident().unwrap(), png, "the packaged graphic must render even when its author-machine path no longer exists");
+        assert_eq!(*asset.data.resident().unwrap(), png, "the packaged graphic must render through its nested Links suffix");
         let resolved = std::path::absolute(&path).unwrap();
         assert_eq!(asset.link.as_deref(), resolved.to_str(), "remember the resolved link so update and preflight use the packaged file");
         let expected = super::super::datamerge::fingerprint_from(&std::fs::metadata(&path).unwrap());
@@ -695,7 +756,7 @@ mod tests {
         let path = dir.join("images").join("logo.png");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         // The author's absolute `/images/…` does not exist here; `images/` beside the .idml does.
-        let (idml, png) = linked_idml("/images/logo.png", false).unwrap();
+        let (idml, png) = linked_idml("old/images/logo.png", false).unwrap();
         std::fs::write(&path, &png).unwrap();
 
         let doc = import(&idml, Some(&dir.join("x.idml"))).unwrap();
@@ -711,7 +772,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("dc-idml-flat-links-{}", std::process::id()));
         let path = dir.join("Links").join("logo.png");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let (idml, png) = linked_idml("/original-computer/project/logo.png", false).unwrap();
+        let (idml, png) = linked_idml("old/project/logo.png", false).unwrap();
         std::fs::write(&path, &png).unwrap();
 
         let doc = import(&idml, Some(&dir.join("x.idml"))).unwrap();
@@ -727,7 +788,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("dc-idml-linked-import-{}", std::process::id()));
         let path = dir.join("Links").join("logo.png");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let (idml, png) = linked_idml("/original-computer/project/logo.png", false).unwrap();
+        let (idml, png) = linked_idml("old/project/logo.png", false).unwrap();
         std::fs::write(&path, &png).unwrap();
 
         let doc = import(&idml, Some(&dir.join("x.idml"))).unwrap();
@@ -787,7 +848,8 @@ mod tests {
         let doc = import(&idml, None).unwrap();
         let asset = doc.assets.values().next().unwrap();
         assert_eq!(asset.storage, lantern_design_doc::Storage::Embedded);
-        assert_eq!(asset.link.as_deref(), Some("/original-computer/project/logo.png"));
+        assert!(asset.link.is_none());
+        assert_eq!(asset.outside_package_link.as_deref(), Some("/original-computer/project/logo.png"));
         assert!(asset.data.embedded_bytes().is_some_and(|b| b.is_empty()) && asset.link_hash.is_none());
     }
 
@@ -801,6 +863,7 @@ mod tests {
         let doc = import(&idml, Some(&dir.join("x.idml"))).unwrap();
         let asset = doc.assets.values().next().unwrap();
         assert_eq!(asset.storage, lantern_design_doc::Storage::Embedded);
+        assert!(asset.link.is_none() && asset.outside_package_link.is_some());
         assert_eq!(asset.data.embedded_bytes().map(|b| (**b).clone()), Some(png));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -809,12 +872,12 @@ mod tests {
     fn embedded_link_resolution_preserves_originals_and_image_bytes() {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("dc-embedded-links-{}-{nonce}", std::process::id()));
-        let original = dir.join("original").join("logo.png");
         let package = dir.join("package");
+        let original = package.join("original").join("logo.png");
         let copy = package.join("Links").join("logo.png");
         std::fs::create_dir_all(original.parent().unwrap()).unwrap();
         std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
-        let (idml, png) = linked_idml(original.to_str().unwrap(), true).unwrap();
+        let (idml, png) = linked_idml("original/logo.png", true).unwrap();
         std::fs::write(&original, b"modified original").unwrap();
         std::fs::write(&copy, &png).unwrap();
         let doc = import(&idml, Some(&package.join("x.idml"))).unwrap();
@@ -836,7 +899,7 @@ mod tests {
         for folder in [Some(packaged.as_path()), None] {
             let doc = import(&idml, folder).unwrap();
             let asset = doc.assets.values().next().unwrap();
-            assert_eq!(std::path::Path::new(asset.link.as_deref().unwrap()), original.as_path(), "keep a missing link when there is no candidate");
+            assert_eq!(asset.link.as_deref(), Some("original/logo.png"), "keep a missing relative link when there is no candidate");
             assert_eq!(**asset.data.embedded_bytes().unwrap(), png);
             assert_eq!(super::super::links::status_cached(asset, None, &mut Default::default()), "missing");
         }
@@ -849,6 +912,36 @@ mod tests {
         assert_eq!(asset.link.as_deref(), Some(oversized.as_str()));
         assert_eq!(**asset.data.embedded_bytes().unwrap(), png);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn evil_idml_leaves_outside_package_links_unresolved_without_file_access() {
+        let base = std::env::temp_dir().join(format!("dc-evil-idml-{}", std::process::id()));
+        let package = base.join("package");
+        let outside = base.join("logo.png");
+        let fonts = package.join(lantern_design_fonts::DOCUMENT_FONTS_FOLDER);
+        std::fs::create_dir_all(package.join("Links")).unwrap();
+        std::fs::create_dir_all(&fonts).unwrap();
+        let (_, png) = linked_idml("Links/logo.png", false).unwrap();
+        std::fs::write(&outside, &png).unwrap();
+        std::fs::write(package.join("Links/logo.png"), &png).unwrap();
+        let fixture = package.join("evil.idml");
+        for link in [outside.to_str().unwrap(), "../logo.png", "//192.0.2.1/share/logo.png", "C:/elsewhere/logo.png"] {
+            let (idml, _) = linked_idml(link, false).unwrap();
+            std::fs::write(&fixture, idml).unwrap();
+            let mut session = Session::new();
+            let (rows, seen) = crate::io::touched(|| {
+                session.execute("file.open", &json!({"path": fixture})).unwrap();
+                session.execute("links.list", &json!({})).unwrap()
+            });
+            assert_eq!(rows.as_array().unwrap().len(), 1, "{link}");
+            assert_eq!(rows[0]["status"], "missing", "{link}");
+            assert_eq!(rows[0]["refused"], "outside package", "{link}");
+            let asset = session.doc().unwrap().doc.assets.values().next().unwrap();
+            assert!(asset.data.is_empty() && asset.link.is_none(), "{link}");
+            assert!(seen.iter().all(|p| p == &fixture || p == &fonts), "{link}: {seen:?}");
+        }
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -880,22 +973,12 @@ mod tests {
         for link in links {
             let (idml, _) = linked_idml(link, false).unwrap();
             let (doc, seen) = crate::io::touched(|| import(&idml, Some(&package)).unwrap());
-            // Beside the package, and the link itself where it is on this computer (on Windows,
-            // `/dev/zero` is `\dev\zero` on the package's drive).
-            let itself = crate::io::document_path(link, Some(&package)).ok();
-            assert!(seen.iter().all(|p| p.starts_with(&dir) || itself.as_ref() == Some(p)), "{link}: {seen:?}");
+            assert!(seen.iter().all(|p| p.starts_with(&dir)), "{link}: {seen:?}");
             let asset = doc.assets.values().next().unwrap();
             assert!(asset.data.is_empty(), "{link}");
             assert_eq!(super::super::links::status_cached(asset, None, &mut Default::default()), "missing", "{link}");
         }
-        // An image elsewhere on this computer is read, and so is one beside the package.
-        let away = outside.join("logo.png");
-        std::fs::write(&away, &png).unwrap();
-        let (idml, _) = linked_idml(away.to_str().unwrap(), false).unwrap();
-        let doc = import(&idml, Some(&package)).unwrap();
-        let asset = doc.assets.values().next().unwrap();
-        assert_eq!((&*asset.data.resident().unwrap(), asset.link.as_deref()), (&png, away.to_str()));
-        assert_eq!(super::super::links::status_cached(asset, None, &mut Default::default()), "ok");
+        // A regular graphic beside the package is read.
         std::fs::write(dir.join("Links").join("logo.png"), &png).unwrap();
         let (idml, _) = linked_idml("Links/logo.png", false).unwrap();
         let doc = import(&idml, Some(&package)).unwrap();

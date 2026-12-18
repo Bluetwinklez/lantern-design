@@ -31,6 +31,38 @@ pub fn folder_path(stored: &str, folder: &Path) -> Result<PathBuf, Refused> {
     document_path(stored, Some(&folder.join("-")))
 }
 
+/// Inspect a package member one component at a time without following redirects in the package.
+/// An error marks an outside target; an absent or inaccessible member stays missing.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn package_file(folder: &Path, path: &Path) -> Result<bool, ()> {
+    let relative = path.strip_prefix(folder).map_err(|_| ())?;
+    let mut parent = folder.to_path_buf();
+    let mut is_file = false;
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else { return Err(()) };
+        if crate::file_access::check_read(&parent).is_err() {
+            return Ok(false);
+        }
+        parent.push(name);
+        touch(&parent);
+        let Ok(meta) = std::fs::symlink_metadata(&parent) else { return Ok(false) };
+        if meta.is_symlink() {
+            return Err(());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            // Junctions and other reparse points can redirect an otherwise relative path.
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(());
+            }
+        }
+        is_file = meta.is_file();
+    }
+    Ok(is_file)
+}
+
 #[cfg(test)]
 thread_local! {
     static TOUCHED: std::cell::RefCell<Option<Vec<PathBuf>>> = const { std::cell::RefCell::new(None) };

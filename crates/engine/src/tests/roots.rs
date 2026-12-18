@@ -68,9 +68,16 @@ fn a_link_outside_the_read_root_reads_as_missing() {
 #[test]
 fn idml_links_are_read_through_the_roots() {
     let (base, roots) = folders("idml");
-    std::fs::write(base.join("outside/pic.png"), PNG).unwrap();
-    let mut s = linked_picture(&base.join("outside"));
+    let images = base.join("outside/images");
+    std::fs::create_dir(&images).unwrap();
+    std::fs::write(images.join("pic.png"), PNG).unwrap();
+    let mut s = linked_picture(&images);
     // Linked, not embedded: opening the package has to read the file its link names.
+    s.edit(|doc, _| {
+        let asset = Arc::make_mut(doc.assets.values_mut().next().unwrap());
+        asset.set_link(Some("images/pic.png".into()), None);
+        Ok(Value::Null)
+    }).unwrap();
     let idml = base64_idml(&mut s);
     let linked = |doc: &lantern_design_doc::Document| doc.assets.values().filter(|a| !a.data.is_empty()).count();
     let package = base.join("outside/x.idml");

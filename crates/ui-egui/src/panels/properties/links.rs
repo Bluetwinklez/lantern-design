@@ -123,7 +123,9 @@ pub fn links_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
             if response.clicked() {
                 chosen = Some(aid);
             }
+            let refused = r["refused"].as_str();
             let (txt, col) = match r["status"].as_str().unwrap_or("") {
+                "missing" if refused == Some("outside package") => ("outside package", egui::Color32::from_rgb(0xe5, 0x4b, 0x4b)),
                 "missing" => ("\u{26A0} Missing", egui::Color32::from_rgb(0xe5, 0x4b, 0x4b)),
                 "modified" => ("\u{25B2} Modified", egui::Color32::from_rgb(0xe8, 0xb3, 0x2c)),
                 "embedded" => ("Embedded", t.text_dim),
@@ -140,7 +142,7 @@ pub fn links_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
                 })
                 .inner;
             // Why a link isn't followed (a path on another computer, a device).
-            if let Some(why) = r["refused"].as_str() {
+            if let Some(why) = refused.filter(|why| *why != txt) {
                 status.on_hover_text(why);
             }
             let uses = r["uses"].as_array().cloned().unwrap_or_default();

@@ -5,6 +5,7 @@
 //! Portuguese, Japanese, Italian and Ukrainian tables has a row here, plus a few labels that only
 //! the code or the command table use.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("outside package", "პაკეტის გარეთ"),
     ("Import PDF Settings…", "PDF-ის პარამეტრების შემოტანა…"),
     ("Export PDF Settings…", "PDF-ის პარამეტრების გატანა…"),
     ("Could not import PDF settings.", "PDF-ის პარამეტრების შემოტანა ვერ მოხერხდა."),

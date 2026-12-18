@@ -3,6 +3,7 @@
 //! are welcome. Terminology follows common Polish DTP usage
 //! (rozkładówka, łam, strona wzorcowa, obszar informacyjny) and the sibling Lantern catalogs.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("outside package", "poza pakietem"),
     ("Import PDF Settings…", "Importuj ustawienia PDF…"),
     ("Export PDF Settings…", "Eksportuj ustawienia PDF…"),
     ("Could not import PDF settings.", "Nie udało się zaimportować ustawień PDF."),

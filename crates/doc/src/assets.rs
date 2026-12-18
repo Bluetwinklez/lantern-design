@@ -87,6 +87,7 @@ impl Asset {
     /// ([`Asset::link_fingerprint`]) never outlive it: `loaded` is the new file's when `data` was
     /// read from it, and `None` when it wasn't (a copy of the bytes, a file found again by name).
     pub fn set_link(&mut self, link: Option<String>, loaded: Option<Fingerprint>) {
+        self.outside_package_link = None;
         self.link_fingerprint = loaded.filter(|_| link.is_some());
         self.link = link;
     }
@@ -99,7 +100,7 @@ impl Asset {
         if self.mime != other.mime || self.page != other.page || self.pdf_crop != other.pdf_crop {
             return false;
         }
-        if self.link != other.link {
+        if self.link != other.link || self.outside_package_link != other.outside_package_link {
             return false;
         }
         match (self.data.is_empty(), other.data.is_empty()) {

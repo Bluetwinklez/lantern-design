@@ -155,6 +155,9 @@ pub fn refused(link: &str, document: Option<&Path>) -> Option<crate::io::Refused
 /// asset can hold data while its file is missing: the document's preview of it. `document` is
 /// the document's file, which relative links are resolved against.
 pub fn link_missing(a: &lantern_design_doc::Asset, document: Option<&Path>) -> bool {
+    if a.outside_package_link.is_some() {
+        return true;
+    }
     let Some(link) = &a.link else { return false };
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -335,9 +338,8 @@ fn link_recorded(
 /// relative to the `document` file and the size and time that vouch for the bytes
 /// ([`loaded_fingerprint`]). The caller sets the content hash.
 fn record_file(a: &mut Asset, bytes: &[u8], file: FileLink, document: Option<&Path>) {
-    a.link_fingerprint = loaded_fingerprint(file.before, bytes);
     a.link_relative = document.and_then(|d| super::native_links::relative_to(d, Path::new(&file.path)));
-    a.link = Some(file.path);
+    a.set_link(Some(file.path), loaded_fingerprint(file.before, bytes));
 }
 
 /// Does `bytes` (a file's) hold `a`'s bytes: its recorded hash, or, without one, its bytes?
@@ -452,6 +454,9 @@ fn image_status(
     checks: &mut ImageChecks,
     open: Option<&super::native_links::OpenLinks>,
 ) -> (&'static str, Option<Fingerprint>) {
+    if a.outside_package_link.is_some() {
+        return ("missing", None);
+    }
     if embedded_copy(a) {
         return ("embedded", None);
     }
@@ -805,8 +810,14 @@ fn list(
                 })
                 .collect();
             let pdf_crop = (a.mime == "application/pdf").then(|| a.pdf_crop.name());
-            let why = a.link.as_deref().and_then(|l| refused(l, document)).map(|r| r.to_string());
+            let outside_package = a.outside_package_link.is_some();
+            let why = if outside_package {
+                Some("outside package".to_string())
+            } else {
+                a.link.as_deref().and_then(|l| refused(l, document)).map(|r| r.to_string())
+            };
             let status = match images.as_deref_mut() {
+                _ if outside_package => "missing",
                 Some(images) => {
                     let (status, file) = image_status(a, document, images, open);
                     if let (Some(verified), Some(file)) = (verified.as_deref_mut(), file) {
@@ -822,7 +833,8 @@ fn list(
                 Storage::Linked => "linked",
                 Storage::Embedded => "embedded",
             };
-            Some(json!({"asset": a.id.0, "name": a.name, "path": a.link, "storage": storage, "status": status, "refused": why, "pixels": a.pixels, "pdfCrop": pdf_crop, "uses": uses}))
+            let path = a.link.as_ref().or(a.outside_package_link.as_ref());
+            Some(json!({"asset": a.id.0, "name": a.name, "path": path, "storage": storage, "status": status, "refused": why, "pixels": a.pixels, "pdfCrop": pdf_crop, "uses": uses}))
         })
         .chain(texts)
         .collect()

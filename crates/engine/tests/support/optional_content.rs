@@ -94,6 +94,7 @@ pub fn document(bytes: Vec<u8>, hidden_sets: &[&[&str]]) -> Document {
         mime: "application/pdf".into(),
         data: lantern_design_doc::AssetData::embedded(bytes),
         link: None,
+        outside_package_link: None,
         link_fingerprint: None,
         link_relative: None,
         link_hash: None,

@@ -91,6 +91,7 @@ fn nested_and_item_rotations_are_combined_before_measuring_graphics() {
             name: "Grouped image".into(),
             mime: "image/svg+xml".into(),
             link: None,
+            outside_package_link: None,
             link_fingerprint: None,
             link_relative: None,
             link_hash: None,

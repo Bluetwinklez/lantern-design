@@ -742,6 +742,9 @@ pub struct Asset {
     /// Original location on disk (Links panel), if linked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// An imported IDML link refused by the package boundary. For display and manual relinking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside_package_link: Option<String>,
     /// The size and modification time the linked file had when `data` was read from it, or when
     /// it was last found to hold `data`: link status compares these first instead of reading a
     /// large file from a network share again. They are the file's only together with `link` and

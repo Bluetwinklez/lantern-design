@@ -1772,6 +1772,7 @@ fn eyedropper_samples_a_placed_image_and_matches_other_objects() {
             name: "photo.png".into(),
             mime: "image/png".into(),
             link: None,
+            outside_package_link: None,
             link_fingerprint: None,
             link_relative: None,
             link_hash: None,

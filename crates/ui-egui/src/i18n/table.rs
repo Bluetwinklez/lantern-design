@@ -1,6 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 /// English → [German, French, Spanish, Japanese, Simplified Chinese].
 pub(super) const TABLE: &[(&str, [&str; 5])] = &[
+    ("outside package", ["außerhalb des Pakets", "hors du paquet", "fuera del paquete", "パッケージ外", "位于包外"]),
     (
         "Import PDF Settings…",
         [
