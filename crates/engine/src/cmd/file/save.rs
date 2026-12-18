@@ -27,6 +27,7 @@ fn save_now(s: &mut Session, p: &Value, copy: bool) -> Result<Value> {
 /// A save owns an immutable document snapshot, including its document font scope.
 pub struct SaveRequest {
     uid: u64,
+    identity_epoch: u64,
     revision: u64,
     doc: Arc<super::Document>,
     _fonts: Option<Arc<crate::FontScope>>,
@@ -60,6 +61,7 @@ impl SaveRequest {
             .ok_or_else(|| bad("file.save", "missing `path` (document has never been saved)"))?;
         Ok(Self {
             uid: st.uid,
+            identity_epoch: st.identity_epoch,
             revision: st.revision,
             doc: st.doc.clone(),
             _fonts: st.fonts.clone(),
@@ -132,13 +134,23 @@ impl SaveRequest {
         warnings.extend(written);
         let doc = (!self.copy).then(|| crate::cmd::native_links::after_save(&saved, destination).map_or(saved, Arc::new));
         let value = json!({"path": self.path, "bytes": bytes, "warnings": warnings});
-        Ok(WrittenSave { uid: self.uid, revision: self.revision, original: self.doc, from: self.from, path: self.path, doc, value })
+        Ok(WrittenSave {
+            uid: self.uid,
+            identity_epoch: self.identity_epoch,
+            revision: self.revision,
+            original: self.doc,
+            from: self.from,
+            path: self.path,
+            doc,
+            value,
+        })
     }
 }
 
-/// A successful atomic write. Its state changes are applied only to the snapshot it saved.
+/// A successful atomic write of a document snapshot.
 pub struct WrittenSave {
     uid: u64,
+    identity_epoch: u64,
     revision: u64,
     original: Arc<super::Document>,
     from: Option<String>,
@@ -150,21 +162,33 @@ pub struct WrittenSave {
 impl WrittenSave {
     fn apply(self, s: &mut Session) -> Option<Value> {
         let index = s.docs.iter().position(|st| {
-            st.uid == self.uid && st.revision == self.revision && st.path == self.from && Arc::ptr_eq(&st.doc, &self.original)
+            st.uid == self.uid && st.identity_epoch == self.identity_epoch && st.path == self.from
         })?;
+        let st = &mut s.docs[index];
+        let matches_snapshot = st.revision == self.revision && Arc::ptr_eq(&st.doc, &self.original);
+        let changes_path = self.from.as_deref() != Some(self.path.as_str());
+        if !matches_snapshot && (self.doc.is_none() || !changes_path) {
+            return None;
+        }
         if let Some(doc) = self.doc {
-            let st = &mut s.docs[index];
-            if !Arc::ptr_eq(&doc, &st.doc) {
-                st.doc = doc;
-                st.bump_revision();
+            if matches_snapshot {
+                if !Arc::ptr_eq(&doc, &st.doc) {
+                    st.doc = doc.clone();
+                    st.bump_revision();
+                }
+                st.saved_revision = st.revision;
+            } else {
+                // Save As wrote an older snapshot. Keep the live edits and their revision.
+                st.saved_revision = self.revision;
             }
             st.path = Some(self.path.clone());
-            st.saved_revision = st.revision;
-            st.saved_doc = st.doc.clone();
+            st.saved_doc = doc;
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let recovery_dir = s.recovery_dir.clone();
-                crate::recovery::discard_document(s, index, recovery_dir.as_deref());
+                if !st.is_dirty() {
+                    let recovery_dir = s.recovery_dir.clone();
+                    crate::recovery::discard_document(s, index, recovery_dir.as_deref());
+                }
                 s.prefs.note_recent_file(&self.path);
             }
         }
@@ -210,13 +234,52 @@ mod snapshot_tests {
         let request = SaveRequest::capture(&mut session, &params, false).unwrap();
         session.execute("frame.create", &json!({"rect": [10, 10, 80, 80]})).unwrap();
         let written = request.write().unwrap();
-        let saved = super::super::bytes::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+        let saved = super::super::bytes::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
         assert!(saved.spreads[0].items.is_empty());
-        assert!(written.finish(&mut session, "file.saveAs", params).is_none());
+        assert!(written.finish(&mut session, "file.saveAs", params).is_some());
         let current = session.active().unwrap();
         assert!(current.is_dirty());
-        assert!(current.path.is_none());
+        assert_eq!(current.path.as_deref(), path.to_str());
         assert_eq!(current.doc.spreads[0].items.len(), 1);
+    }
+
+    #[test]
+    fn edit_during_save_as_keeps_new_path_and_stays_dirty() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.ldesign");
+        let destination = dir.path().join("renamed.ldesign");
+        let params = json!({"path": destination});
+        let mut session = Session::new();
+        session.execute("file.new", &json!({})).unwrap();
+        session.execute("file.saveAs", &json!({"path": original})).unwrap();
+        let original_bytes = std::fs::read(&original).unwrap();
+
+        let edit = json!({"rect": [10, 10, 80, 80]});
+        session.execute("frame.create", &edit).unwrap();
+        let snapshot_revision = session.doc().unwrap().revision;
+        let request = SaveRequest::capture(&mut session, &params, false).unwrap();
+        session.execute("frame.create", &edit).unwrap();
+        let edited_revision = session.doc().unwrap().revision;
+        let written = request.write().unwrap();
+        let result = written.finish(&mut session, "file.saveAs", params.clone()).unwrap();
+
+        let current = session.doc().unwrap();
+        assert_eq!(result["path"], json!(destination));
+        assert_eq!(current.path.as_deref(), destination.to_str());
+        assert_eq!(current.saved_revision, snapshot_revision);
+        assert_eq!(current.revision, edited_revision);
+        assert!(current.is_dirty());
+        assert_eq!(current.saved_doc.spreads[0].items.len(), 1);
+        assert_eq!(current.doc.spreads[0].items.len(), 2);
+        assert_eq!(session.prefs.recent_files.first().map(String::as_str), destination.to_str());
+        assert_eq!(session.journal.last(), Some(&("file.saveAs".to_string(), params)));
+
+        let result = session.execute("file.save", &json!({})).unwrap();
+        assert_eq!(result["path"], json!(destination));
+        assert!(!session.doc().unwrap().is_dirty());
+        let saved = super::super::bytes::from_bytes(&std::fs::read(destination).unwrap()).unwrap();
+        assert_eq!(saved.spreads[0].items.len(), 2);
+        assert_eq!(std::fs::read(original).unwrap(), original_bytes);
     }
 }
 
