@@ -2499,7 +2499,7 @@ fn a_header_taller_than_the_column_is_cut_and_flagged() {
     let mut t = filled(2, 1, 1, 300.0);
     t.rows[0].mode = lantern_design_doc::RowHeightMode::Exactly;
     t.rows[0].height = 400.0;
-    let (d, sid, [_, f2, _]) = tall_row_doc(t);
+    let (d, sid, [_, f2, f3]) = tall_row_doc(t);
 
     let cs = compose_story(&d, sid, &ComposeOptions::default());
 
@@ -2507,6 +2507,122 @@ fn a_header_taller_than_the_column_is_cut_and_flagged() {
     let frag = &cs.frame(f2).unwrap().tables[0];
     assert!(frag.rect.y1 <= 350.0 + 1e-6, "the header no longer overruns the frame: {:?}", frag.rect);
     assert!(frag.overset_rows.contains(&0), "{:?}", frag.overset_rows);
+    assert!(frag.cell(1, 0).is_none(), "the body row must wait for room");
+    let last = cs.frame(f3).unwrap();
+    let body = &last.tables[0];
+    assert!(body.cell(0, 0).is_none(), "the repeated header must leave room for the body");
+    assert!(body.overset_rows.is_empty());
+    for row in 1..=2 {
+        assert!(!body.cell(row, 0).unwrap().overset);
+    }
+    let after = d.story(sid).unwrap().len() - "After".len();
+    assert!(last.lines.iter().any(|line| line.range.start == after && line.baseline > body.rect.y1));
+}
+
+#[test]
+fn a_cut_repeated_footer_keeps_its_full_height_in_the_last_fragment() {
+    use lantern_design_doc::{RowHeightMode, Table};
+
+    let mut t = Table::new(77, 2, 1, 0, 1, 300.0);
+    for (row, height) in t.rows.iter_mut().zip([400.0, 20.0, 30.0]) {
+        row.mode = RowHeightMode::Exactly;
+        row.height = height;
+    }
+    let (d, sid, [_, f2, f3]) = tall_row_doc(t);
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+
+    assert!(!cs.is_overset(), "overset at {:?}", cs.overset_at);
+    let first = &cs.frame(f2).unwrap().tables[0];
+    assert_eq!(first.overset_rows, vec![0]);
+    assert!(first.cell(2, 0).unwrap().repeated);
+    let last = &cs.frame(f3).unwrap().tables[0];
+    assert!(last.overset_rows.is_empty());
+    let footer = last.cell(2, 0).unwrap();
+    assert!(!footer.repeated && !footer.overset);
+    assert!((footer.rect.height() - 30.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_header_that_nearly_fills_the_column_leaves_body_rows_for_the_next_frame() {
+    let mut t = filled(2, 1, 1, 300.0);
+    t.rows[0].mode = lantern_design_doc::RowHeightMode::Exactly;
+    t.rows[0].height = 145.0;
+    let (d, sid, [_, f2, f3]) = tall_row_doc(t);
+
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+
+    assert!(!cs.is_overset(), "overset at {:?}", cs.overset_at);
+    let header = &cs.frame(f2).unwrap().tables[0];
+    assert!(header.cell(0, 0).is_some());
+    assert!(header.cell(1, 0).is_none());
+    assert!(header.overset_rows.is_empty());
+    let last = cs.frame(f3).unwrap();
+    let body = &last.tables[0];
+    assert!(body.cell(0, 0).is_none());
+    assert!(body.overset_rows.is_empty());
+    for row in 1..=2 {
+        assert!(!body.cell(row, 0).unwrap().overset);
+    }
+    let after = d.story(sid).unwrap().len() - "After".len();
+    assert!(last.lines.iter().any(|line| line.range.start == after && line.baseline > body.rect.y1));
+}
+
+#[test]
+fn a_cut_header_repeats_at_full_height_in_a_taller_column() {
+    let mut t = filled(2, 1, 1, 300.0);
+    t.rows[0].mode = lantern_design_doc::RowHeightMode::Exactly;
+    t.rows[0].height = 400.0;
+    let (mut d, sid, f1) = doc_with("", Rect::new(0.0, 0.0, 300.0, 150.0), ParaAttrs::default());
+    let lid = d.default_layer();
+    let (f2, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 200.0, 300.0, 800.0), lid, "", ParaFormat::default()).unwrap();
+    d.thread(f1, f2).unwrap();
+    d.story_mut(sid).unwrap().insert_table(0, t);
+    d.check().unwrap();
+
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+
+    assert!(!cs.is_overset(), "overset at {:?}", cs.overset_at);
+    let first = &cs.frame(f1).unwrap().tables[0];
+    assert_eq!(first.overset_rows, vec![0]);
+    assert!(first.cell(1, 0).is_none(), "the body row must wait for room");
+    let last = &cs.frame(f2).unwrap().tables[0];
+    let header = last.cell(0, 0).unwrap();
+    assert!(header.repeated && (header.rect.height() - 400.0).abs() < 1e-6);
+    assert!(last.overset_rows.is_empty());
+    for row in 1..=2 {
+        let cell = last.cell(row, 0).unwrap();
+        assert!(!cell.overset && cell.rect.height() > 0.0);
+    }
+}
+
+#[test]
+fn a_cut_header_is_skipped_when_a_repeat_would_crowd_out_the_body() {
+    let mut t = filled(2, 1, 1, 300.0);
+    t.rows[0].mode = lantern_design_doc::RowHeightMode::Exactly;
+    t.rows[0].height = 400.0;
+    let (mut d, sid, f1) = doc_with("", Rect::new(0.0, 0.0, 300.0, 150.0), ParaAttrs::default());
+    let lid = d.default_layer();
+    let (f2, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 200.0, 300.0, 605.0), lid, "", ParaFormat::default()).unwrap();
+    d.thread(f1, f2).unwrap();
+    let story = d.story_mut(sid).unwrap();
+    story.insert_table(0, t);
+    let after = story.len();
+    story.insert(after, "After");
+    d.check().unwrap();
+
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+
+    assert!(!cs.is_overset(), "overset at {:?}", cs.overset_at);
+    assert_eq!(cs.frame(f1).unwrap().tables[0].overset_rows, vec![0]);
+    let last = cs.frame(f2).unwrap();
+    let frag = &last.tables[0];
+    assert!(frag.cell(0, 0).is_none());
+    assert!(frag.overset_rows.is_empty());
+    for row in 1..=2 {
+        let cell = frag.cell(row, 0).unwrap();
+        assert!(!cell.overset && cell.rect.height() > 0.0);
+    }
+    assert!(last.lines.iter().any(|line| line.range.start == after && line.baseline > frag.rect.y1));
 }
 
 #[test]

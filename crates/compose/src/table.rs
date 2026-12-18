@@ -306,7 +306,9 @@ pub(crate) fn place_table(
     let header = table.header_rows();
     let footer = table.footer_rows();
     let body_end = nr - footer;
-    let mut footer_h = sum_rows(&heights, body_end..nr);
+    let footer_heights = heights[body_end..].to_vec();
+    let footer_h = footer_heights.iter().sum::<f64>();
+    let mut fragment_footer_h = footer_h;
     // Rows cut to fit an empty column (rows don't split across columns yet): overset at the row.
     let mut cut = vec![false; nr];
     let o = &table.options;
@@ -324,7 +326,6 @@ pub(crate) fn place_table(
             *y += heights[r];
         }
     };
-    place_rows(&heights, 0..header, &mut y, false, &mut frag_rows);
     // Table rows do not add story footnotes; cell-local notes are composed separately.
     let column_reserve = |notes: &mut crate::notes::Notes, cur: &Cursor, col: Rect| {
         let note_w = notes.area(&cols[cur.fi], cur.col).map_or(col.width(), |a| a.width());
@@ -340,25 +341,47 @@ pub(crate) fn place_table(
         let ge = group_end[r].min(body_end).max(r + 1);
         let gh = sum_rows(&heights, r..ge);
         let bottom = col.y1 - reserve;
+        let group_fits = |y| y + gh + fragment_footer_h <= bottom + 0.01;
+        let original_header = first_frag && body_placed == 0 && header > 0;
+        let can_repeat_header = !first_frag && body_placed == 0 && header > 0 && o.repeat_header;
+        // Measure the header before placing any rows. A repeat is optional if the group
+        // needs the space, and cutting the original must leave its natural height intact.
+        let header_bottom = if original_header || can_repeat_header { heights[..header].iter().fold(y, |y, &height| y + height) } else { y };
+        let repeat_header = can_repeat_header && header_bottom < bottom - 0.01 && group_fits(header_bottom);
+        let fits = group_fits(if original_header || repeat_header { header_bottom } else { y });
         let at_col_top = cur.last_baseline.is_none() && (top - col.y0).abs() < 1e-6;
-        if y + gh + footer_h <= bottom + 0.01 || (body_placed == 0 && at_col_top && reserve == 0.0) {
-            if y + gh + footer_h > bottom + 0.01 {
+        let can_cut = body_placed == 0 && at_col_top && reserve == 0.0;
+        let has_next_column = cur.col + 1 < cols[cur.fi].len() || cur.fi + 1 < frames.len();
+        let body_fits_without_header = gh + footer_h <= bottom - top + 0.01;
+        let header_only =
+            !fits && can_cut && original_header && (header_bottom >= bottom - 0.01 || (has_next_column && body_fits_without_header));
+        if header_only {
+            // Give the header its own fragment when it fills the column or leaves too little
+            // space for a body group that could fit on its own. Keep the group pending and
+            // preserve the natural header heights for repeats in taller columns.
+            let mut clipped = heights.clone();
+            let mut room = (bottom - top).max(0.0);
+            cut_rows(&mut clipped, 0..header, &mut room, &mut cut);
+            place_rows(&clipped, 0..header, &mut y, false, &mut frag_rows);
+            emit(table, anchor, pi, &frag_rows, &clipped, &cut, &colx, col.x0 + x_off, top, y, first_frag, false, &layouts, &owners, cur, col, out);
+            cut[..header].fill(false);
+            first_frag = false;
+        } else if fits || can_cut {
+            if !fits {
                 // The header, this row group and the footer don't fit an empty column, and rows
                 // don't split across columns yet. Cut the header, then the group, then the footer
                 // to the column and mark the cut rows overset, so the rest of the table and the
                 // text after it still compose instead of the whole table going overset.
                 let mut room = (bottom - top).max(0.0);
-                let placed: Vec<(usize, bool)> = frag_rows.iter().map(|&(row, _, repeated)| (row, repeated)).collect();
-                cut_rows(&mut heights, placed.iter().map(|p| p.0), &mut room, &mut cut);
+                if original_header {
+                    cut_rows(&mut heights, 0..header, &mut room, &mut cut);
+                }
                 cut_rows(&mut heights, r..ge, &mut room, &mut cut);
                 cut_rows(&mut heights, body_end..nr, &mut room, &mut cut);
-                footer_h = sum_rows(&heights, body_end..nr);
-                frag_rows.clear();
-                y = top;
-                for (row, repeated) in placed {
-                    frag_rows.push((row, y, repeated));
-                    y += heights[row];
-                }
+                fragment_footer_h = sum_rows(&heights, body_end..nr);
+            }
+            if original_header || repeat_header {
+                place_rows(&heights, 0..header, &mut y, repeat_header, &mut frag_rows);
             }
             place_rows(&heights, r..ge, &mut y, false, &mut frag_rows);
             body_placed += 1;
@@ -371,9 +394,14 @@ pub(crate) fn place_table(
                 place_rows(&heights, body_end..nr, &mut y, true, &mut frag_rows);
             }
             emit(table, anchor, pi, &frag_rows, &heights, &cut, &colx, col.x0 + x_off, top, y, first_frag, false, &layouts, &owners, cur, col, out);
+            if fragment_footer_h < footer_h {
+                // A footer cut in this fragment can still fit at full height in a later column.
+                heights[body_end..].copy_from_slice(&footer_heights);
+                cut[body_end..].fill(false);
+                fragment_footer_h = footer_h;
+            }
             first_frag = false;
         }
-        let was_first = first_frag;
         cur.next_column(cols);
         if cur.fi >= frames.len() {
             return false;
@@ -384,12 +412,9 @@ pub(crate) fn place_table(
         top = y;
         frag_rows.clear();
         body_placed = 0;
-        // Headers: the first fragment's header moves along; later ones repeat it.
-        if was_first {
-            place_rows(&heights, 0..header, &mut y, false, &mut frag_rows);
-        } else if o.repeat_header {
-            place_rows(&heights, 0..header, &mut y, true, &mut frag_rows);
-        }
+    }
+    if header == body_end {
+        place_rows(&heights, 0..header, &mut y, false, &mut frag_rows);
     }
     place_rows(&heights, body_end..nr, &mut y, false, &mut frag_rows);
     emit(table, anchor, pi, &frag_rows, &heights, &cut, &colx, col.x0 + x_off, top, y, first_frag, true, &layouts, &owners, cur, col, out);
