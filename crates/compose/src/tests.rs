@@ -2520,6 +2520,62 @@ fn a_header_taller_than_the_column_is_cut_and_flagged() {
 }
 
 #[test]
+fn a_tall_header_in_the_last_column_keeps_the_body_row_in_the_fragment() {
+    let mut t = filled(1, 1, 1, 300.0);
+    t.rows[0].mode = lantern_design_doc::RowHeightMode::Exactly;
+    t.rows[0].height = 400.0;
+    let (mut d, sid, fid) = doc_with("", Rect::new(0.0, 0.0, 300.0, 150.0), ParaAttrs::default());
+    d.story_mut(sid).unwrap().insert_table(0, t);
+
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+
+    let frag = &cs.frame(fid).unwrap().tables[0];
+    assert!(frag.first && frag.last);
+    assert_eq!(frag.overset_rows, vec![0, 1]);
+    assert!(frag.rect.y1 <= 150.0 + 1e-6);
+}
+
+#[test]
+fn a_tall_header_merged_into_the_body_stays_with_its_span() {
+    use lantern_design_doc::{CellRange, RowHeightMode};
+
+    let mut t = filled(2, 2, 1, 300.0);
+    t.rows[0].mode = RowHeightMode::Exactly;
+    t.rows[0].height = 400.0;
+    t.merge(CellRange::new(0, 0, 1, 0)).unwrap();
+    let (d, sid, [_, f2, f3]) = tall_row_doc(t);
+
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+
+    assert!(!cs.is_overset(), "overset at {:?}", cs.overset_at);
+    let first = &cs.frame(f2).unwrap().tables[0];
+    assert_eq!(first.overset_rows, vec![0, 1]);
+    assert!(first.cell(0, 0).is_some() && first.cell(1, 1).is_some());
+    let last = &cs.frame(f3).unwrap().tables[0];
+    assert!(last.cell(0, 0).is_none() && last.cell(2, 0).is_some());
+}
+
+#[test]
+fn a_table_with_only_a_tall_footer_is_cut_and_flagged() {
+    use lantern_design_doc::{RowHeightMode, RowKind};
+
+    let mut t = filled(1, 1, 0, 300.0);
+    t.rows[0].kind = RowKind::Footer;
+    t.rows[0].mode = RowHeightMode::Exactly;
+    t.rows[0].height = 400.0;
+    let (d, sid, [_, f2, f3]) = tall_row_doc(t);
+
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+
+    assert!(!cs.is_overset(), "overset at {:?}", cs.overset_at);
+    let frag = &cs.frame(f2).unwrap().tables[0];
+    assert_eq!(frag.overset_rows, vec![0]);
+    assert!(frag.rect.y1 <= 350.0 + 1e-6);
+    let after = d.story(sid).unwrap().len() - "After".len();
+    assert!(cs.frame(f3).unwrap().lines.iter().any(|line| line.range.start == after));
+}
+
+#[test]
 fn a_cut_repeated_footer_keeps_its_full_height_in_the_last_fragment() {
     use lantern_design_doc::{RowHeightMode, Table};
 
