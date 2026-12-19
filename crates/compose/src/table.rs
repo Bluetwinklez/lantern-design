@@ -182,8 +182,8 @@ fn row_part(layouts: &[Option<Arc<CellLayout>>], cells: &[Cell], starts: &[usize
         if let Some(layout) = layout && let Some(frame) = layout.text.frames.first() {
             top = layout.part_top(start);
             let insets = cell.insets[0] + cell.insets[2];
-            if cell.graphic.is_some() || !frame.notes.is_empty() {
-                // Keep graphic content whole and cell-local footnotes with their references.
+            if !frame.notes.is_empty() {
+                // Keep cell-local footnotes with their references.
                 let height = insets + layout.content_h;
                 if start == 0 && height <= room + 0.01 {
                     end = frame.lines.len();
@@ -470,6 +470,8 @@ pub(crate) fn place_table(
         let splittable = ge == r + 1
             && group_end[r] == ge
             && table.rows[r].mode == RowHeightMode::AtLeast
+            // A graphic fills its cell box and has no line range to carry into a continuation.
+            && row_cells.iter().all(|cell| cell.graphic.is_none())
             && !(original_header && header_spans_body);
         let starts = continuation.as_ref().map_or(first_lines.as_slice(), |state| state.starts.as_slice());
         let split_with = |footer_space| {
@@ -755,7 +757,7 @@ fn emit(
                 overset,
                 split: part.is_some(),
                 repeated,
-                graphic: cell.graphic.clone().filter(|_| part.is_none_or(|part| part.lines.start == 0 && !part.lines.is_empty())),
+                graphic: cell.graphic.clone(),
                 diagonals: cell
                     .diagonal
                     .segments(rect)

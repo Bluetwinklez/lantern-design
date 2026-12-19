@@ -190,7 +190,9 @@ pub(super) fn step_frame(app: &mut DesignApp, forward: bool) {
     if n == 0 {
         return;
     }
-    let selected = st.selection.items.first().and_then(|id| st.doc.find(*id))
+    let active = st.selection.text.and_then(|text| super::frames::caret_frame(app, &st.doc, text))
+        .or_else(|| st.selection.items.first().copied());
+    let selected = active.and_then(|id| st.doc.find(id))
         .and_then(|loc| st.doc.spread(loc.spread)?.items.get(loc.top()));
     let selected = selected.and_then(|item| frames.iter().position(|(_, candidate)| candidate.id == item.id));
     let index = match (selected, forward) {

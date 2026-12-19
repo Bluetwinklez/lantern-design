@@ -3332,7 +3332,7 @@ fn compose_run(
     // Composing again after an edit starts at the paragraph above it ([`reuse`]). The entries
     // for the paragraphs before that one are never read: going back over a paragraph abandons the
     // pass.
-    let plain = traced && notes.traceable() && reuse::plain(story, frames, opts, &named_labels, &deleted);
+    let plain = traced && notes.traceable() && reuse::plain(doc, story, frames, opts, &named_labels, &deleted);
     let (mut pass, start) =
         reuse::Pass::new(before, story, plain, reuse::Start { pi, cur, list_counter, info }, &mut out, &mut styles_tab, &mut notes);
     (pi, cur, list_counter, info) = (start.pi, start.cur, start.list_counter, start.info);

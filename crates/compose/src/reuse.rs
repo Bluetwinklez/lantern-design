@@ -12,9 +12,9 @@
 //! they are set. A composition that goes back over a paragraph (keep options, column balancing,
 //! hyphenation across columns) leaves no trace, and a reusing pass that does so starts over.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
-use lantern_design_doc::{CharRun, ListCounter, Story, VerticalJustification};
+use lantern_design_doc::{CharRun, Document, ListCounter, Story, VerticalJustification};
 
 use crate::notes::{NoteState, NoteTrace, Notes};
 use crate::{Above, Band, ComposeOptions, ComposedStory, Cursor, FrameSpec, Line, ParaInfo, RunStyle, Snapshot};
@@ -41,6 +41,7 @@ struct Mark {
     list_counter: ListCounter,
     lines: usize,
     decos: usize,
+    tables: usize,
     styles: usize,
     notes: NoteState,
 }
@@ -64,10 +65,10 @@ fn above_bits(a: Option<Above>) -> Option<[Option<u64>; 6]> {
 
 impl Mark {
     /// The state `snap` holds with `styles` run styles in the table, or `None` when it has state
-    /// a mark does not hold (a split-column block, balanced column bottoms, tables).
+    /// a mark does not hold (a split-column block, balanced column bottoms).
     fn of(snap: &Snapshot, styles: usize, notes: NoteState) -> Option<Mark> {
         let c = &snap.cur;
-        if c.split.is_some() || !c.limits.is_empty() || !c.split_limits.is_empty() || snap.tables != 0 {
+        if c.split.is_some() || !c.limits.is_empty() || !c.split_limits.is_empty() {
             return None;
         }
         Some(Mark {
@@ -83,6 +84,7 @@ impl Mark {
             list_counter: snap.list_counter.clone(),
             lines: snap.lines,
             decos: snap.decos,
+            tables: snap.tables,
             styles,
             notes,
         })
@@ -131,6 +133,7 @@ impl Mark {
             && self.list_counter == other.list_counter
             && self.lines == other.lines
             && self.decos == other.decos
+            && self.tables == other.tables
             && self.styles == other.styles
             && self.notes == other.notes
     }
@@ -188,14 +191,19 @@ impl Plan {
 }
 
 /// Whether a composition of `story` in `frames` can leave a trace, or use one.
-/// Endnotes, tables and anchored objects carry state of their own; named lists and tracked
+/// Endnotes and cells with document-dependent content carry state of their own; named lists and tracked
 /// deletions reach across paragraphs; vertical justification and column rules change a frame
 /// after its lines are set; type on a path sizes its frame from the story; balanced columns are
 /// laid more than once.
-pub(crate) fn plain(story: &Story, frames: &[FrameSpec], opts: &ComposeOptions, labels: &[Option<String>], deleted: &[bool]) -> bool {
+pub(crate) fn plain(doc: &Document, story: &Story, frames: &[FrameSpec], opts: &ComposeOptions, labels: &[Option<String>], deleted: &[bool]) -> bool {
     story.endnotes.is_empty()
-        && story.objects.is_empty()
-        && story.tables.is_empty()
+        && (story.tables.is_empty() || !doc.settings.lists.iter().any(|list| list.continue_across_stories))
+        && story.tables.values().all(|table| table.cells.iter().all(|cell| {
+            let text = &cell.text;
+            text.notes.is_empty() && text.endnotes.is_empty() && text.tables.is_empty()
+                && text.xrefs.is_empty() && !crate::vars::has_vars(text)
+                && !text.text.contains(lantern_design_doc::story::SECTION_MARKER)
+        }))
         && opts.label.is_none()
         && labels.iter().all(Option::is_none)
         && !deleted.contains(&true)
@@ -251,6 +259,10 @@ impl Reuse<'_> {
             || old.xrefs != new.xrefs
             || old.index_refs != new.index_refs
             || old.editorial != new.editorial
+            || old.tables.len() != new.tables.len()
+            || !old.tables.iter().zip(&new.tables).all(|((a_id, a), (b_id, b))| a_id == b_id && Arc::ptr_eq(a, b))
+            || old.objects.len() != new.objects.len()
+            || !old.objects.iter().zip(&new.objects).all(|(a, b)| Arc::ptr_eq(a, b))
             // The unchanged prefix and suffix can keep their footnote indices if the bodies
             // and their order are unchanged.
             || old.notes.len() != new.notes.len()
@@ -321,13 +333,15 @@ impl Reuse<'_> {
         let info = self.trace.info.get(..plan.resume)?.to_vec();
         *styles = before.styles.get(..mark.styles)?.to_vec();
         for (i, (to, from)) in out.frames.iter_mut().zip(&before.frames).enumerate().take(mark.fi.saturating_add(1)) {
-            let (lines, decos) = if i < mark.fi {
-                (from.lines.len(), self.trace.notes.decos(i, from.decos.len()))
+            let (lines, decos, tables) = if i < mark.fi {
+                (from.lines.len(), self.trace.notes.decos(i, from.decos.len()), from.tables.len())
             } else {
-                (mark.lines, mark.decos)
+                (mark.lines, mark.decos, mark.tables)
             };
             to.lines = from.lines.get(..lines)?.iter().map(|l| moved_line(l, 0, 0)).collect();
             to.decos = from.decos.get(..decos)?.to_vec();
+            to.tables = from.tables.get(..tables)?.to_vec();
+            to.objects.extend(from.objects.iter().filter(|object| object.line < lines).cloned());
         }
         notes.restore(&self.trace.notes, mark.notes);
         Some((mark.cursor(plan.resume), mark.list_counter.clone(), info))
@@ -364,10 +378,15 @@ impl Reuse<'_> {
             return false;
         }
         for (i, (to, from)) in out.frames.iter_mut().zip(&before.frames).enumerate().skip(old.fi) {
-            let (lines, decos) = if i == old.fi { (old.lines, old.decos) } else { (0, 0) };
+            let (lines, decos, tables) = if i == old.fi { (old.lines, old.decos, old.tables) } else { (0, 0, 0) };
             to.lines.extend(from.lines.get(lines..).unwrap_or_default().iter().map(|l| moved_line(l, plan.bytes, plan.paras)));
             let end = self.trace.notes.decos(i, from.decos.len());
             to.decos.extend(from.decos.get(decos..end).unwrap_or_default().iter().cloned());
+            to.tables.extend(from.tables.iter().skip(tables).cloned().map(|mut table| {
+                table.anchor = table.anchor.wrapping_add_signed(plan.bytes);
+                table
+            }));
+            to.objects.extend(from.objects.iter().filter(|object| object.line >= lines).cloned());
         }
         out.overset_at = before.overset_at.map(|b| b.wrapping_add_signed(plan.bytes));
         styles.clone_from(&before.styles);
@@ -756,6 +775,32 @@ mod tests {
         let updated = cache.get(&d, sid, None);
         assert!(crate::find_note(&updated, ids[1]).is_none());
         assert_eq!(crate::find_note(&updated, ids[2]).unwrap().1.label, "10");
+    }
+
+    #[test]
+    fn incremental_compose_keeps_tables_and_anchored_objects() {
+        use lantern_design_doc::{AnchorPosition, AnchoredObject, Item, Shape, Table};
+
+        let (mut d, sid, _) = threaded(60, 30);
+        let layer = d.default_layer();
+        let item = Item::new(ItemId(d.alloc()), layer, Shape::Rectangle, lantern_design_geom::shapes::rectangle(Rect::new(0.0, 0.0, 8.0, 8.0)));
+        let story = d.story_mut(sid).unwrap();
+        let at = story.para_ranges()[22].start + 30;
+        story.insert_object(at, AnchoredObject::new(item, AnchorPosition::Inline { y_offset: 0.0 }));
+        let at = story.para_ranges()[24].start;
+        story.insert_table(at, Table::new(700, 2, 1, 0, 0, 180.0));
+
+        let cache = Cache::new();
+        let before = cache.get(&d, sid, None);
+        assert!(before.frames.iter().any(|frame| !frame.objects.is_empty()));
+        assert!(before.frames.iter().any(|frame| !frame.tables.is_empty()));
+        for para in [2, 36] {
+            let story = d.story_mut(sid).unwrap();
+            let at = story.para_ranges()[para].start + 10;
+            story.insert(at, "x");
+            let n = check(&cache, &d, sid, "an edit around a table and an anchored object");
+            assert!(n < 20, "shaped {n} paragraphs after editing paragraph {para}");
+        }
     }
 
     /// Compare edits involving special layout with a cold composition.

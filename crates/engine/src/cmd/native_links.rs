@@ -736,24 +736,42 @@ fn notice(n: usize) -> String {
 /// linked storage, [`resolve`]) whose file has changed since the check is embedded in this save
 /// after all.
 pub(crate) fn for_destination(d: &Document, from: Option<&Path>, destination: &Path) -> Option<Document> {
-    rewrite(d, from, destination, false)
+    rewrite(d, from, destination, Some(false))
+}
+
+/// Rebase the live document after a different snapshot was saved. The live assets keep
+/// their storage and data, including assets added or changed while the save was running.
+pub(crate) fn rebase_after_save_as(d: &Document, from: Option<&Path>, destination: &Path) -> Option<Document> {
+    let mut rebased = rewrite(d, from, destination, None);
+    if !d.data_merge.sources.is_empty() {
+        if let Some(doc) = rebased.as_mut() {
+            super::datamerge::refresh_relative_paths(doc, destination);
+        } else {
+            let mut doc = d.clone();
+            super::datamerge::refresh_relative_paths(&mut doc, destination);
+            if doc.data_merge != d.data_merge {
+                rebased = Some(doc);
+            }
+        }
+    }
+    rebased
 }
 
 /// [`for_destination`] for a recovery snapshot of `d`, whose file is `document`. Embedded images
 /// to be saved as links stay as the document's file has them (embedded, to be compared with their
 /// files again), so a recovered document never depends on a file the user hasn't saved a link to.
 pub(crate) fn for_recovery(d: &Document, document: &Path) -> Option<Document> {
-    rewrite(d, Some(document), document, true)
+    rewrite(d, Some(document), document, Some(true))
 }
 
-fn rewrite(d: &Document, from: Option<&Path>, destination: &Path, recovery: bool) -> Option<Document> {
+fn rewrite(d: &Document, from: Option<&Path>, destination: &Path, recovery: Option<bool>) -> Option<Document> {
     let mut changes: Vec<(AssetId, Option<String>, Option<String>, bool)> = Vec::new();
     for a in d.assets.values() {
         let Some(link) = a.link.as_deref() else { continue };
         let absolute = crate::io::document_path(link, from).ok();
         let new_link = absolute.as_ref().map(|p| p.to_string_lossy().into_owned()).filter(|p| p != link);
         let relative = absolute.as_deref().and_then(|p| relative_to(destination, p)).filter(|r| a.link_relative.as_ref() != Some(r));
-        let embed = a.storage == Storage::Linked && !a.data.is_linked() && (recovery || !still_there(a, from));
+        let embed = a.storage == Storage::Linked && !a.data.is_linked() && recovery.is_some_and(|recovery| recovery || !still_there(a, from));
         if new_link.is_some() || relative.is_some() || embed {
             changes.push((a.id, new_link, relative, embed));
         }
@@ -772,7 +790,7 @@ fn rewrite(d: &Document, from: Option<&Path>, destination: &Path, recovery: bool
         }
         if embed {
             a.storage = Storage::Embedded;
-            if recovery {
+            if recovery == Some(true) {
                 // As the document's file has it: the next open from that file compares it again.
                 a.link_hash = None;
                 a.proxy = None;

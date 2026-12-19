@@ -446,7 +446,9 @@ impl DesignApp {
         use std::sync::mpsc::TryRecvError;
 
         while let Some(drop) = self.drop_inspections.pop_front() {
-            if drop.generation != self.input_generation() {
+            let current = self.input_generation();
+            // A file drop has its own pointer. Widget focus can change while its file is read.
+            if drop.generation.document != current.document || drop.generation.dialog != current.dialog {
                 continue;
             }
             let inspected = match drop.read.as_ref().map(|read| read.try_recv()) {

@@ -199,10 +199,14 @@ impl WrittenSave {
         let matches_snapshot = st.revision == self.revision && Arc::ptr_eq(&st.doc, &self.original);
         let changes_path = self.from.as_deref() != Some(self.path.as_str());
         if !matches_snapshot && (self.doc.is_none() || !changes_path) {
-            #[cfg(not(target_arch = "wasm32"))]
-            if !changes_path && self.doc.is_some() {
+            if let Some(doc) = self.doc {
                 // The snapshot reached disk even though the live edits are still unsaved.
-                st.file_stamp = self.file_stamp;
+                st.saved_revision = self.revision;
+                st.saved_doc = doc;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    st.file_stamp = self.file_stamp;
+                }
             }
             return None;
         }
@@ -215,6 +219,14 @@ impl WrittenSave {
                 st.saved_revision = st.revision;
             } else {
                 // Save As wrote an older snapshot. Keep the live edits and their revision.
+                if let Some(rebased) = crate::cmd::native_links::rebase_after_save_as(
+                    &st.doc,
+                    self.from.as_deref().map(std::path::Path::new),
+                    std::path::Path::new(&self.path),
+                ) {
+                    st.doc = Arc::new(rebased);
+                    st.bump_revision();
+                }
                 st.saved_revision = self.revision;
             }
             st.path = Some(self.path.clone());
@@ -281,6 +293,29 @@ mod snapshot_tests {
         assert!(current.is_dirty());
         assert_eq!(current.path.as_deref(), path.to_str());
         assert_eq!(current.doc.spreads[0].items.len(), 1);
+    }
+
+    #[test]
+    fn in_place_save_records_the_snapshot_even_if_editing_continues() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("snapshot.ldesign");
+        let mut session = Session::new();
+        session.execute("file.new", &json!({})).unwrap();
+        session.execute("file.saveAs", &json!({"path": path})).unwrap();
+        let edit = json!({"rect": [10, 10, 80, 80]});
+        session.execute("frame.create", &edit).unwrap();
+        let revision = session.doc().unwrap().revision;
+        let params = json!({});
+        let request = SaveRequest::capture(&mut session, &params, false).unwrap();
+        session.execute("frame.create", &edit).unwrap();
+        let written = request.write().unwrap();
+        assert!(written.finish(&mut session, "file.save", params).is_none());
+        let live = session.doc().unwrap();
+        assert!(live.is_dirty());
+        assert_eq!(live.saved_revision, revision);
+        assert_eq!(live.saved_doc.spreads[0].items.len(), 1);
+        session.execute("edit.undo", &json!({})).unwrap();
+        assert!(!session.doc().unwrap().is_dirty());
     }
 
     #[test]
