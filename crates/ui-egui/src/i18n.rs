@@ -272,6 +272,9 @@ pub fn workspace_name<'a>(lang: &str, name: &'a str) -> &'a str {
 mod tests;
 
 #[cfg(test)]
+mod literal_tests;
+
+#[cfg(test)]
 mod swedish_tests {
     use super::*;
 

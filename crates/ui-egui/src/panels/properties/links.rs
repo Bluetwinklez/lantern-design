@@ -242,7 +242,7 @@ pub fn links_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
         } else if status == "embedded" {
             #[cfg(not(target_arch = "wasm32"))]
             if ui
-                .button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Unembed\u{2026}")))
+                .button(crate::rtl::widget(ui, crate::i18n::tr(&app.ui.language, "Unembed…")))
                 .on_hover_text(crate::i18n::tr(&app.ui.language, "Keep the graphic in a file and link to it"))
                 .clicked()
             {

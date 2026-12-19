@@ -2900,7 +2900,7 @@ fn preferences(app: &crate::DesignApp, ui: &mut egui::Ui, d: &mut Dialog, max_he
                         ui,
                         egui::RichText::new(crate::i18n::tr(
                             &app.ui.language,
-                            "InDesign Markup: new documents are saved as .idml, and an opened .idml file is saved back to itself.",
+                            "IDML package: new documents are saved as .idml, and an opened .idml file is saved back to itself.",
                         ))
                         .small(),
                     );
