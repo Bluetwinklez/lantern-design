@@ -19,7 +19,9 @@ impl DesignApp {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if (self.saving.is_some() || self.exporting.is_some()) && (close_requested || self.close_requested_pending || self.quit_requested) {
+        if (self.saving.is_some() || self.exporting.is_some() || self.startup_recovery.is_some())
+            && (close_requested || self.close_requested_pending || self.quit_requested)
+        {
             self.close_requested_pending = true;
             self.quit_requested = false;
             if close_requested {

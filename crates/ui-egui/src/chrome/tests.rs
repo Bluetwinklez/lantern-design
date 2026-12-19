@@ -30,8 +30,7 @@ use crate::test_window::{self, wheel};
 const LAST_CONTROL: &str = "Align bottom edges";
 const FIRST_CONTROL: &str = "Rotate 90° Counterclockwise";
 
-/// The start screen and Open Recent menu look a recent file up on disk at most every few
-/// seconds, not every frame.
+/// The start screen's synchronous fallback caches each disk lookup for a few seconds.
 #[test]
 fn recent_files_are_looked_up_on_disk_every_few_seconds() {
     let dir = tempfile::tempdir().unwrap();

@@ -30,6 +30,10 @@ impl DesignApp {
     /// Work whose identity is a consumed queue item, revision or deadline.
     pub(super) fn logic_tick(&mut self, ctx: &egui::Context) {
         self.update_screenshot_epoch(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.host_order_pending() {
+            self.poll_startup_recovery();
+        }
         self.drain_control(ctx);
         updates_ui::tick(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]

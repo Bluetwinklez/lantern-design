@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use lantern_design_doc::{SpreadId, SpreadRef};
 use egui::{Color32, Sense, Stroke, StrokeKind, vec2};
+use lantern_design_doc::{Document, SpreadId, SpreadRef};
+use lantern_design_render::{Rendered, Renderer};
 use serde_json::json;
 
 use crate::theme::Tokens;
@@ -24,9 +25,22 @@ type ThumbKey = (u64, ThumbOf, u32);
 /// The newest thumbnail of each page and parent, with the document revision it shows.
 static THUMBS: Mutex<Option<HashMap<ThumbKey, Thumb>>> = Mutex::new(None);
 
-/// A rendered thumbnail: the document revision, and, when it drew images still decoding in the
-/// background, the image generation and time (s) it was rendered at.
-type Thumb = (u64, Option<(u64, f64)>, egui::TextureHandle);
+struct Thumb {
+    revision: u64,
+    ppp: f32,
+    /// When images were still decoding, their generation and the thumbnail's render time.
+    images_pending: Option<(u64, f64)>,
+    texture: Option<egui::TextureHandle>,
+}
+type ThumbImage = (Rendered, Option<u64>);
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct PendingThumb {
+    key: ThumbKey,
+    revision: u64,
+    ppp: f32,
+    result: std::sync::mpsc::Receiver<Option<ThumbImage>>,
+}
 
 /// How soon (s) a thumbnail drawn with images still decoding is rendered again once more have
 /// finished: a page of photos decoding one after another re-renders a few times, not once each.
@@ -62,6 +76,7 @@ thread_local! {
 /// [`THUMB_REFRESHES_PER_FRAME`] of them are drawn again per frame.
 fn thumb(app: &mut DesignApp, ctx: &egui::Context, of: ThumbOf, h: f32) -> Option<egui::TextureHandle> {
     let st = app.session.active()?;
+    let ppp = ctx.pixels_per_point();
     let key = (st.uid, of, h.round() as u32);
     let clock_id = egui::Id::unique("pages_thumb_clock");
     let (now, frame) = (ctx.input(|i| i.time), ctx.cumulative_frame_nr());
@@ -90,10 +105,12 @@ fn thumb(app: &mut DesignApp, ctx: &egui::Context, of: ThumbOf, h: f32) -> Optio
                 }
         });
     }
-    if let Some((rev, pending, t)) = map.get(&key) {
-        if *rev == st.revision {
+    if let Some(thumb) = map.get(&key) {
+        if thumb.revision == st.revision && thumb.ppp == ppp {
             // Images it drew as decoding have finished since: draw it again, in batches.
-            let stale = pending.and_then(|(images, at)| (images != lantern_design_render::images::generation()).then_some(at + THUMB_IMAGES_SECS - now));
+            let stale = thumb.images_pending.and_then(|(images, at)| {
+                (images != lantern_design_render::images::generation()).then_some(at + THUMB_IMAGES_SECS - now)
+            });
             match stale {
                 Some(wait) if wait <= 0.0 && clock.refreshed < THUMB_REFRESHES_PER_FRAME => {}
                 _ => {
@@ -101,7 +118,7 @@ fn thumb(app: &mut DesignApp, ctx: &egui::Context, of: ThumbOf, h: f32) -> Optio
                         ctx.request_repaint_after(after);
                     }
                     ctx.data_mut(|d| d.insert_temp(clock_id, clock));
-                    return Some(t.clone());
+                    return thumb.texture.clone();
                 }
             }
         }
@@ -109,28 +126,95 @@ fn thumb(app: &mut DesignApp, ctx: &egui::Context, of: ThumbOf, h: f32) -> Optio
         if wait > 0.0 || clock.refreshed >= THUMB_REFRESHES_PER_FRAME {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.0)));
             ctx.data_mut(|d| d.insert_temp(clock_id, clock));
-            return Some(t.clone());
+            return thumb.texture.clone();
         }
         clock.refreshed += 1;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let previous = map.get(&key).and_then(|thumb| thumb.texture.clone());
+    drop(g);
     ctx.data_mut(|d| d.insert_temp(clock_id, clock));
+    let px = f64::from(h) * f64::from(ppp);
+    let revision = st.revision;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.canvas.start_worker(ctx);
+        if app.pages_thumb.is_some() {
+            return previous;
+        }
+        if let Some(worker) = &app.canvas.worker {
+            let (send, result) = std::sync::mpsc::channel();
+            let (doc, cache, fonts) = (st.doc.clone(), app.session.cache.clone(), st.fonts.clone());
+            if worker.submit_thumbnail(move |renderer| {
+                let image = render_thumb(renderer, &doc, &cache, of, px);
+                drop(fonts);
+                let _ = send.send(image);
+            }) {
+                app.pages_thumb = Some(PendingThumb { key, revision, ppp, result });
+            } else {
+                app.canvas.worker = None;
+                ctx.request_repaint();
+            }
+            return previous;
+        }
+        if !cfg!(test) && std::env::var_os("LANTERN_DESIGN_SYNC_RENDER").is_none() {
+            return previous;
+        }
+    }
     #[cfg(test)]
     THUMB_RENDERS.with(|n| n.set(n.get() + 1));
-    let px = h as f64 * ctx.pixels_per_point() as f64;
-    let mut r = lantern_design_render::Renderer::new();
+    let mut r = Renderer::new();
     r.threads = 0;
+    store_thumb(ctx, key, revision, render_thumb(&mut r, &st.doc, &app.session.cache, of, px))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn poll_thumbnail(app: &mut DesignApp, ctx: &egui::Context) {
+    use std::sync::mpsc::TryRecvError;
+    let Some(pending) = app.pages_thumb.take() else { return };
+    match pending.result.try_recv() {
+        Ok(image) => {
+            if app.session.active().is_some_and(|st| st.uid == pending.key.0 && st.revision == pending.revision)
+                && ctx.pixels_per_point() == pending.ppp
+            {
+                let _ = store_thumb(ctx, pending.key, pending.revision, image);
+            }
+        }
+        Err(TryRecvError::Empty) => {
+            app.pages_thumb = Some(pending);
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+        Err(TryRecvError::Disconnected) => {}
+    }
+}
+
+fn store_thumb(ctx: &egui::Context, key: ThumbKey, revision: u64, image: Option<ThumbImage>) -> Option<egui::TextureHandle> {
+    let (images_pending, texture) = image.map_or((None, None), |(img, images)| {
+        let name = match key.1 {
+            ThumbOf::Page(abs) => format!("thumb{abs}_{}", key.2),
+            ThumbOf::Parent(id) => format!("thumbp{}_{}", id.0, key.2),
+        };
+        let ci = egui::ColorImage::from_rgba_premultiplied([img.width as usize, img.height as usize], &img.pixels);
+        let tex = crate::widgets::load_texture(ctx, name, ci, egui::TextureOptions::LINEAR);
+        (images.map(|generation| (generation, ctx.input(|i| i.time))), Some(tex))
+    });
+    let thumb = Thumb { revision, ppp: ctx.pixels_per_point(), images_pending, texture: texture.clone() };
+    THUMBS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(key, thumb);
+    texture
+}
+
+fn render_thumb(r: &mut Renderer, doc: &Document, cache: &lantern_design_compose::Cache, of: ThumbOf, px: f64) -> Option<ThumbImage> {
     // Thumbnails don't wait for decodes: images still decoding are drawn when they finish.
     let opts = lantern_design_render::RenderOptions { printing_only: true, defer_images: true, ..Default::default() };
     let images = lantern_design_render::images::generation();
-    let (img, name) = match of {
+    let img = match of {
         ThumbOf::Page(abs) => {
-            let page = st.doc.page(abs)?;
-            let img = r.render_page(&st.doc, &app.session.cache, abs, px / page.height.max(1e-6), false, &opts)?;
-            (img, format!("thumb{abs}"))
+            let page = doc.page(abs)?;
+            r.render_page(doc, cache, abs, px / page.height.max(1e-6), false, &opts)?
         }
         ThumbOf::Parent(id) => {
-            let i = st.doc.parent_index(id)?;
-            let b = st.doc.parents.get(i)?.bounds();
+            let i = doc.parent_index(id)?;
+            let b = doc.parents.get(i)?.bounds();
             if !(b.width() > 0.0 && b.height() > 0.0) {
                 return None;
             }
@@ -139,13 +223,10 @@ fn thumb(app: &mut DesignApp, ctx: &egui::Context, of: ThumbOf, h: f32) -> Optio
             let view = lantern_design_geom::Affine::scale(scale) * lantern_design_geom::Affine::translate(-b.origin().to_vec2());
             let o = lantern_design_render::RenderOptions { background: Some([255, 255, 255, 255]), ..opts };
             let placed = [lantern_design_render::Placed { spread: SpreadRef::Parent(i), xf: lantern_design_geom::Affine::IDENTITY }];
-            (r.render(&st.doc, &app.session.cache, &placed, (w, h), view, &o), format!("thumbp{}", id.0))
+            r.render(doc, cache, &placed, (w, h), view, &o)
         }
     };
-    let ci = egui::ColorImage::from_rgba_premultiplied([img.width as usize, img.height as usize], &img.pixels);
-    let tex = crate::widgets::load_texture(ctx, format!("{name}_{}", h.round()), ci, egui::TextureOptions::LINEAR);
-    map.insert(key, (st.revision, r.images_pending().then_some((images, now)), tex.clone()));
-    Some(tex)
+    Some((img, r.images_pending().then_some(images)))
 }
 
 /// Thumbnail sizes of the Pages panel (Panel Options › Size), InDesign's six.
@@ -375,6 +456,8 @@ fn parent_icon(app: &mut DesignApp, ui: &egui::Ui, right: egui::Pos2, row: &Pare
 }
 
 pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
+    #[cfg(not(target_arch = "wasm32"))]
+    poll_thumbnail(app, ui.ctx());
     let t = Tokens::get(ui.ctx());
     let Some(st) = app.session.active() else { return };
     let uid = st.uid;

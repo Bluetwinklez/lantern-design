@@ -146,6 +146,10 @@ impl DesignApp {
             #[cfg(not(target_arch = "wasm32"))]
             opening: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
+            startup_recovery: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            pages_thumb: None,
+            #[cfg(not(target_arch = "wasm32"))]
             saving: None,
             #[cfg(not(target_arch = "wasm32"))]
             exporting: None,

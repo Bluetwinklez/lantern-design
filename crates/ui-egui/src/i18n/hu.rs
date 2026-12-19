@@ -4,6 +4,7 @@
 //! Further terminology and in-context UI review is welcome.
 //! Uncatalogued keys fall back to English.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Recovering documents…", "Dokumentumok helyreállítása…"),
     ("Import Shortcut Set from Text", "Gyorsbillentyűkészlet importálása szövegből"),
     ("Shortcut Set (Show Set text)", "Gyorsbillentyűkészlet (készlet megjelenítése, szöveg)"),
     ("Clipping path from image", "Vágógörbe a képből"),

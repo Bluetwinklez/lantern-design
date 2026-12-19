@@ -331,6 +331,10 @@ pub struct DesignApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) opening: Vec<app::opening::Opening>,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) startup_recovery: Option<app::opening::Recovering>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) pages_thumb: Option<panels::pages::PendingThumb>,
+    #[cfg(not(target_arch = "wasm32"))]
     saving: Option<app::saving::Saving>,
     #[cfg(not(target_arch = "wasm32"))]
     exporting: Option<app::saving::Exporting>,

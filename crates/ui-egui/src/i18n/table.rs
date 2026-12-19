@@ -7,6 +7,16 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
     ("Clipping path from image", ["Beschneidungspfad aus dem Bild", "Masque provenant de l’image", "Trazado de recorte de la imagen", "画像のクリッピングパス", "图像中的剪切路径"]),
     // File operations, recovery notices and engine errors.
     (
+        "Recovering documents…",
+        [
+            "Dokumente werden wiederhergestellt …",
+            "Récupération des documents…",
+            "Recuperando documentos…",
+            "ドキュメントを復元中…",
+            "正在恢复文档…",
+        ],
+    ),
+    (
         "Portable mode is off: {dir} cannot be written, so settings are kept in the usual place.",
         [
             "Der portable Modus ist deaktiviert: In {dir} kann nicht geschrieben werden. Die Einstellungen werden am üblichen Ort gespeichert.",

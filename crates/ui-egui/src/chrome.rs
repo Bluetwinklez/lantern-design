@@ -22,7 +22,9 @@ use app_bar::search_id;
 pub use app_bar::{app_bar, search_had_focus};
 pub use control_bar::control_bar;
 pub(crate) use control_bar::{icon_field, swatch_field};
-pub(crate) use start_screen::recent_file_stat;
+pub(crate) use start_screen::recent_file_exists;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use start_screen::RECENT_METADATA_CALLS;
 pub use start_screen::start_screen;
 #[cfg(test)]
 use start_screen::{RECENT_STAT_MS, recent_file_stat_at};

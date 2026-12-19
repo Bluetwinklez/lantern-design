@@ -1,7 +1,6 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
-//! Background canvas rendering (native): a thread that owns its own `Renderer` and renders
-//! requested regions while the UI keeps drawing the previous texture (shifted/scaled).
-//! On wasm the canvas renders synchronously.
+//! Background canvas and thumbnail rendering on native builds. The UI keeps drawing the
+//! previous texture while the worker renders the requested region or thumbnail.
 
 use std::sync::Arc;
 
@@ -44,25 +43,51 @@ pub struct Done {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+enum Request {
+    Canvas(Job),
+    Thumbnail(Box<dyn FnOnce(&mut lantern_design_render::Renderer) + Send>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Worker {
-    tx: std::sync::mpsc::Sender<Job>,
+    tx: std::sync::mpsc::Sender<Request>,
     rx: std::sync::mpsc::Receiver<Done>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Worker {
     pub fn spawn(ctx: egui::Context) -> Option<Self> {
-        let (tx, jobs) = std::sync::mpsc::channel::<Job>();
+        let (tx, jobs) = std::sync::mpsc::channel::<Request>();
         let (done_tx, rx) = std::sync::mpsc::channel::<Done>();
         std::thread::Builder::new()
             .name("lantern-design-render".into())
             .spawn(move || {
                 let mut r = lantern_design_render::Renderer::new();
                 r.threads = lantern_design_render::default_threads();
-                while let Ok(mut job) = jobs.recv() {
-                    // Only the newest job matters.
+                let mut thumbnails = None;
+                let mut next = None;
+                while let Some(request) = next.take().or_else(|| jobs.recv().ok()) {
+                    let mut job = match request {
+                        Request::Canvas(job) => job,
+                        Request::Thumbnail(draw) => {
+                            draw(thumbnails.get_or_insert_with(|| {
+                                let mut renderer = lantern_design_render::Renderer::new();
+                                renderer.threads = 0;
+                                renderer
+                            }));
+                            ctx.request_repaint();
+                            continue;
+                        }
+                    };
+                    // Only the newest canvas job matters. Keep thumbnail requests in order.
                     while let Ok(newer) = jobs.try_recv() {
-                        job = newer;
+                        match newer {
+                            Request::Canvas(newer) => job = newer,
+                            thumbnail => {
+                                next = Some(thumbnail);
+                                break;
+                            }
+                        }
                     }
                     let t0 = crate::now_ms();
                     let mut update = job.patch.as_ref().and_then(|patch| {
@@ -97,7 +122,10 @@ impl Worker {
         Some(Worker { tx, rx })
     }
     pub fn submit(&self, job: Job) -> bool {
-        self.tx.send(job).is_ok()
+        self.tx.send(Request::Canvas(job)).is_ok()
+    }
+    pub(crate) fn submit_thumbnail(&self, draw: impl FnOnce(&mut lantern_design_render::Renderer) + Send + 'static) -> bool {
+        self.tx.send(Request::Thumbnail(Box::new(draw))).is_ok()
     }
     pub fn poll(&self) -> Result<Option<Done>, std::sync::mpsc::TryRecvError> {
         use std::sync::mpsc::TryRecvError;

@@ -3,6 +3,7 @@
 //! Common phrases are adapted from the MIT OR Apache-2.0 Lantern sibling catalogs
 //! (Lantern Vector, Lantern Photo, Lantern Word and Lantern Deck); see ASSETS.md for pinned sources.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Recovering documents…", "Відновлення документів…"),
     ("Export Presentation (.pptx)…", "Експортувати презентацію (.pptx)…"),
     ("Import Shortcut Set from Text", "Імпортувати набір комбінацій клавіш із тексту"),
     ("Shortcut Set (Show Set text)", "Набір комбінацій клавіш (текст команди «Показати набір»)"),

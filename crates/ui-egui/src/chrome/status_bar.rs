@@ -173,7 +173,7 @@ pub fn status_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
                 let small = egui::FontId::proportional(10.5);
                 let show_status = |ui: &mut egui::Ui, app: &DesignApp| {
                     #[cfg(not(target_arch = "wasm32"))]
-                    if let Some(label) = app.export_progress() {
+                    if let Some(label) = app.export_progress().or_else(|| app.startup_recovery.as_ref().map(|_| "Recovering documents…")) {
                         ui.add(egui::Spinner::new().size(12.0));
                         ui.label(egui::RichText::new(crate::i18n::tr(&app.ui.language, label)).font(small.clone()).color(t.text_dim));
                         return;

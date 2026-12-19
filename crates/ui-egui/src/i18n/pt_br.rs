@@ -2,6 +2,7 @@
 //! Original Brazilian Portuguese interface translations, written from the English source
 //! using ordinary Brazilian Portuguese computing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Recovering documents…", "Recuperando documentos…"),
     ("Shortcut Set (Show Set text)", "Conjunto de atalhos (Mostrar conjunto, texto)"),
     ("Clipping path from image", "Caminho de recorte da imagem"),
     // File operations, recovery notices and engine errors.

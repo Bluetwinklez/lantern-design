@@ -267,7 +267,7 @@ fn recent_menu_items(app: &mut DesignApp, ui: &mut egui::Ui) {
             Item::Cmd { label, id, params, .. } => {
                 let path = params["index"].as_u64().and_then(|i| app.session.prefs.recent_files.get(i as usize)).cloned().unwrap_or_default();
                 let mut text = egui::RichText::new(label);
-                if !crate::chrome::recent_file_stat(ui.ctx(), &path).exists {
+                if !crate::chrome::recent_file_exists(ui.ctx(), &path) {
                     text = text.color(dim);
                 }
                 if ui.button(crate::rtl::widget(ui, text)).on_hover_text(&path).clicked() {
@@ -280,6 +280,27 @@ fn recent_menu_items(app: &mut DesignApp, ui: &mut egui::Ui) {
             }
             Item::Sub(..) => {}
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn drawing_open_recent_does_not_call_metadata_on_the_ui_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing.ldesign").to_string_lossy().into_owned();
+    let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+    app.session.prefs.recent_files.push(path.clone());
+    let ctx = egui::Context::default();
+    let before = crate::chrome::RECENT_METADATA_CALLS.with(std::cell::Cell::get);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        ctx.run_ui(egui::RawInput::default(), |ui| recent_menu_items(&mut app, ui)).textures_delta.clear();
+        assert_eq!(crate::chrome::RECENT_METADATA_CALLS.with(std::cell::Cell::get), before);
+        if !crate::chrome::recent_file_exists(&ctx, &path) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the background probe did not report the missing file");
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 

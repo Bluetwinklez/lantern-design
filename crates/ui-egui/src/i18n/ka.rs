@@ -5,6 +5,7 @@
 //! Portuguese, Japanese, Italian and Ukrainian tables has a row here, plus a few labels that only
 //! the code or the command table use.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Recovering documents…", "დოკუმენტები აღდგება…"),
     ("Shortcut Set (Show Set text)", "მალსახმობების ნაკრები (ნაკრების ჩვენების ტექსტი)"),
     ("Clipping path from image", "გამოსახულების ამოსაჭრელი კონტური"),
     // File operations, recovery notices and engine errors.

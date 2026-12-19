@@ -2,6 +2,7 @@
 //! Original Italian interface translations, written from the English source
 //! using ordinary Italian desktop-publishing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Recovering documents…", "Recupero dei documenti…"),
     ("Export Presentation (.pptx)…", "Esporta presentazione (.pptx)…"),
     ("Import Shortcut Set from Text", "Importa set di scorciatoie da testo"),
     ("Shortcut Set (Show Set text)", "Set di scorciatoie (Mostra set, testo)"),

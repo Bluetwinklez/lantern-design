@@ -131,7 +131,7 @@ fn recent_files(app: &mut DesignApp, ui: &mut egui::Ui) {
         for (i, path) in rows {
             #[cfg(not(target_arch = "wasm32"))]
             let (there, preview) = if app.opens_in_background() {
-                recent_card(ui.ctx(), &path)
+                recent_card(ui.ctx(), &path, true)
             } else {
                 recent_card_sync(ui.ctx(), &path)
             };
@@ -180,7 +180,7 @@ pub(super) const RECENT_STAT_MS: f64 = 3000.0;
 
 /// A recent file as last seen on disk.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RecentStat {
+pub(super) struct RecentStat {
     pub exists: bool,
     pub modified: Option<std::time::SystemTime>,
     checked: f64,
@@ -188,7 +188,7 @@ pub(crate) struct RecentStat {
 
 /// Whether recent file `path` is there and when it last changed, looked up again at most every
 /// [`RECENT_STAT_MS`].
-pub(crate) fn recent_file_stat(ctx: &egui::Context, path: &str) -> RecentStat {
+fn recent_file_stat(ctx: &egui::Context, path: &str) -> RecentStat {
     recent_file_stat_at(ctx, path, crate::now_ms())
 }
 
@@ -205,8 +205,28 @@ pub(super) fn recent_file_stat_at(ctx: &egui::Context, path: &str, now: f64) -> 
 }
 
 fn recent_stat_on_disk(path: &str, now: f64) -> RecentStat {
+    #[cfg(test)]
+    RECENT_METADATA_CALLS.with(|count| count.set(count.get() + 1));
     let meta = lantern_design_engine::io::metadata(path).ok().filter(lantern_design_engine::io::Metadata::is_file);
     RecentStat { exists: meta.is_some(), modified: meta.and_then(|m| m.modified().ok()), checked: now }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static RECENT_METADATA_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A recent menu entry stays enabled and undimmed until the background probe says it is missing.
+pub(crate) fn recent_file_exists(ctx: &egui::Context, path: &str) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        recent_card(ctx, path, false).0
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let key = egui::Id::unique(("recent_stat", path));
+        ctx.data(|d| d.get_temp::<RecentStat>(key)).is_none_or(|stat| stat.exists)
+    }
 }
 
 fn recent_card_sync(ctx: &egui::Context, path: &str) -> (bool, Option<egui::TextureHandle>) {
@@ -215,7 +235,14 @@ fn recent_card_sync(ctx: &egui::Context, path: &str) -> (bool, Option<egui::Text
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-type PreviewRead = std::sync::mpsc::Receiver<Result<(RecentStat, Option<lantern_design_engine::cmd::RecentPreview>), String>>;
+struct ProbedRecent {
+    stat: RecentStat,
+    // None for a metadata-only probe, Some(None) when the file has no preview.
+    preview: Option<Option<lantern_design_engine::cmd::RecentPreview>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type PreviewRead = std::sync::mpsc::Receiver<Result<ProbedRecent, String>>;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Default)]
@@ -223,12 +250,13 @@ struct RecentCard {
     last: Option<RecentStat>,
     texture: Option<egui::TextureHandle>,
     pending: Option<std::sync::Arc<std::sync::Mutex<PreviewRead>>>,
+    preview_due: Option<f64>,
     next_check: f64,
 }
 
 /// Look up recent files and decode their previews off the first visible frame.
 #[cfg(not(target_arch = "wasm32"))]
-fn recent_card(ctx: &egui::Context, path: &str) -> (bool, Option<egui::TextureHandle>) {
+fn recent_card(ctx: &egui::Context, path: &str, want_preview: bool) -> (bool, Option<egui::TextureHandle>) {
     use std::sync::{Arc, Mutex, PoisonError, mpsc::TryRecvError};
 
     let key = egui::Id::unique(("recent_card", path));
@@ -237,9 +265,14 @@ fn recent_card(ctx: &egui::Context, path: &str) -> (bool, Option<egui::TextureHa
     if let Some(pending) = card.pending.take() {
         let result = pending.lock().unwrap_or_else(PoisonError::into_inner).try_recv();
         match result {
-            Ok(Ok((mut stat, preview))) => {
+            Ok(Ok(ProbedRecent { mut stat, preview })) => {
                 if !same_recent_version(card.last.as_ref(), &stat) {
+                    card.texture = None;
+                    card.preview_due = stat.exists.then_some(now);
+                }
+                if let Some(preview) = preview {
                     card.texture = preview.and_then(|preview| preview_texture(ctx, path, preview));
+                    card.preview_due = None;
                 }
                 stat.checked = now;
                 let stat_key = egui::Id::unique(("recent_stat", path));
@@ -248,22 +281,26 @@ fn recent_card(ctx: &egui::Context, path: &str) -> (bool, Option<egui::TextureHa
                 card.next_check = now + RECENT_STAT_MS;
             }
             Err(TryRecvError::Empty) => card.pending = Some(pending),
-            _ => card.next_check = now + RECENT_STAT_MS,
+            _ => {
+                card.next_check = now + RECENT_STAT_MS;
+                card.preview_due = card.preview_due.map(|_| card.next_check);
+            }
         }
     }
-    if card.pending.is_none() && now >= card.next_check {
+    if card.pending.is_none() && (now >= card.next_check || want_preview && card.preview_due.is_some_and(|due| now >= due)) {
         let previous = card.last.clone();
+        let missing_preview = card.preview_due.is_some();
         let path = path.to_string();
         let read = crate::app::opening::spawn_file_job(
             "lantern-design-recent-preview", Some(ctx.clone()), "The recent preview could not be read".into(),
             move || {
                 let stat = recent_stat_on_disk(&path, now);
-                let preview = if stat.exists && !same_recent_version(previous.as_ref(), &stat) {
-                    lantern_design_engine::cmd::recent_preview(&path)
+                let preview = if want_preview && stat.exists && (missing_preview || !same_recent_version(previous.as_ref(), &stat)) {
+                    Some(lantern_design_engine::cmd::recent_preview(&path))
                 } else {
                     None
                 };
-                Ok((stat, preview))
+                Ok(ProbedRecent { stat, preview })
             },
         );
         match read {
@@ -271,8 +308,12 @@ fn recent_card(ctx: &egui::Context, path: &str) -> (bool, Option<egui::TextureHa
             Err(e) => {
                 log::warn!("could not start loading a recent preview: {e}");
                 card.next_check = now + RECENT_STAT_MS;
+                card.preview_due = card.preview_due.map(|_| card.next_check);
             }
         }
+    }
+    if !want_preview && card.pending.is_none() {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((card.next_check - now).max(0.0) / 1000.0));
     }
     let there = card.last.as_ref().is_none_or(|stat| stat.exists);
     let texture = card.texture.clone();

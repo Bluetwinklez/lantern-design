@@ -260,10 +260,7 @@ pub(super) fn render_texture(
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if !app.canvas.worker_started {
-            app.canvas.worker_started = true;
-            app.canvas.worker = render_worker_spawn(ctx);
-        }
+        app.canvas.start_worker(ctx);
         if let Some(worker) = app.canvas.worker.as_ref() {
             let patch = patch_base.zip(old).map(|(shown, old)| crate::render_worker::Patch {
                 old, layout: layout.clone(), shown, ppp,
@@ -384,14 +381,18 @@ fn upload_patch(app: &mut DesignApp, origin: [usize; 2], img: lantern_design_ren
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn render_worker_spawn(ctx: &egui::Context) -> Option<crate::render_worker::Worker> {
-    // Images decoded in the background are drawn by the next render.
-    let wake = ctx.clone();
-    lantern_design_render::images::set_waker(move || wake.request_repaint());
-    if cfg!(test) || std::env::var_os("LANTERN_DESIGN_SYNC_RENDER").is_some() {
-        return None;
+impl crate::state::CanvasCache {
+    pub(crate) fn start_worker(&mut self, ctx: &egui::Context) {
+        if !self.worker_started {
+            self.worker_started = true;
+            // Images decoded in the background are drawn by the next render.
+            let wake = ctx.clone();
+            lantern_design_render::images::set_waker(move || wake.request_repaint());
+            if self.worker.is_none() && !cfg!(test) && std::env::var_os("LANTERN_DESIGN_SYNC_RENDER").is_none() {
+                self.worker = crate::render_worker::Worker::spawn(ctx.clone());
+            }
+        }
     }
-    crate::render_worker::Worker::spawn(ctx.clone())
 }
 
 /// What the canvas does to a render before showing it: Proof Colors. The texture and the

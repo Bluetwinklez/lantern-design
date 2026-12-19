@@ -328,6 +328,25 @@ fn parent_thumbnails_follow_panel_options() {
     assert_eq!(parent_thumb_heights(false), Vec::<u32>::new());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_render_worker_supplies_page_thumbnails() {
+    let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    let ctx = egui::Context::default();
+    app.canvas.worker = Some(crate::render_worker::Worker::spawn(ctx.clone()).unwrap());
+    let before = THUMB_RENDERS.with(std::cell::Cell::get);
+    assert!(thumb(&mut app, &ctx, ThumbOf::Page(0), THUMB_H).is_none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.pages_thumb.is_some() {
+        poll_thumbnail(&mut app, &ctx);
+        assert!(std::time::Instant::now() < deadline, "thumbnail render timed out");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(thumb(&mut app, &ctx, ThumbOf::Page(0), THUMB_H).is_some());
+    assert_eq!(THUMB_RENDERS.with(std::cell::Cell::get), before, "the UI thread did not render a thumbnail");
+}
+
 /// Page thumbnails are rendered only for rows in view. After an edit the previous thumbnails stay
 /// until the document has been unchanged for `THUMB_QUIET_SECS`, and then one is drawn again per
 /// frame. Thumbnails of deleted pages are dropped.

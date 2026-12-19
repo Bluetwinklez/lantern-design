@@ -4,6 +4,7 @@
 //! The translations are our own; counted nouns are genitive plurals because the caption puts the
 //! category before the number ("страниц: 5"), see `count_label`.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Recovering documents…", "Восстановление документов…"),
     ("Shortcut Set (Show Set text)", "Набор сочетаний клавиш (текст из команды «Показать набор»)"),
     ("Clipping path from image", "Обтравочный контур из изображения"),
     // File operations, recovery notices and engine errors.

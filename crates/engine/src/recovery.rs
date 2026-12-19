@@ -1756,6 +1756,39 @@ pub fn open(s: &mut Session, dir: &Path) -> Result<Vec<usize>> {
     open_with_publisher(s, dir, |path, bytes| publish_recovery_file(path, bytes, false))
 }
 
+/// The documents and checkpoint ownership prepared by the native startup worker.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct StartupRecovery {
+    docs: Vec<DocState>,
+    dir: PathBuf,
+    owner: Owner,
+    error: Option<EngineError>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StartupRecovery {
+    /// Open and republish checkpoints on the worker before handing the prepared tabs to the UI.
+    pub fn read(dir: PathBuf) -> Self {
+        let mut session = Session::new();
+        session.recovery_dir = Some(dir.clone());
+        let error = session.execute("file.recovery.open", &json!({})).err();
+        Self { docs: session.docs, dir, owner: session.recovery_owner, error }
+    }
+
+    /// Install the prepared tabs without changing an existing selection or active tab.
+    /// The live session only starts using the recovery folder after this handoff.
+    pub fn install(mut self, session: &mut Session) -> (usize, Option<EngineError>) {
+        let count = self.docs.len();
+        session.docs.append(&mut self.docs);
+        if session.active.is_none() && count > 0 {
+            session.active = Some(session.docs.len() - 1);
+        }
+        session.recovery_dir = Some(self.dir);
+        session.recovery_owner = self.owner;
+        (count, self.error)
+    }
+}
+
 fn open_with_publisher(s: &mut Session, dir: &Path, mut publish: impl FnMut(&Path, &[u8]) -> Result<()>) -> Result<Vec<usize>> {
     #[cfg(not(target_arch = "wasm32"))]
     validate_recovery_dir(dir)?;

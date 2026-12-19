@@ -1,6 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! Original Arabic interface translations, stored in logical Unicode order.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Recovering documents…", "جارٍ استعادة المستندات…"),
     ("Export Presentation (.pptx)…", "تصدير عرض تقديمي (.pptx)…"),
     ("Import Shortcut Set from Text", "استيراد مجموعة اختصارات من نص"),
     ("Shortcut Set (Show Set text)", "مجموعة اختصارات (نص عرض المجموعة)"),

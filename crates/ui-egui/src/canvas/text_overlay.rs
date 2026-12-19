@@ -1,7 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 use super::caret;
 use super::frames::{item_canvas_xf, layer_color, path_screen};
-use super::render::{display_key, screen_options};
+use super::render::display_key;
 use super::{Affine, CanvasLayout, Color32, DesignApp, Document, Point, Pos2, Rect, Stroke, Xf, compose, pos2};
 use crate::{ScreenMode, theme::Tokens};
 
@@ -177,11 +177,6 @@ fn draw_cell_selection(
     }
 }
 
-thread_local! {
-    /// Renders what lies under a text highlight, apart from the canvas renderer and its worker.
-    static HIGHLIGHT_RENDERER: std::cell::RefCell<Option<lantern_design_render::Renderer>> = const { std::cell::RefCell::new(None) };
-}
-
 /// The `w` × `h` premultiplied pixels of `img` from (`x0`, `y0`), the pasteboard colour `back`
 /// where that reaches past the image.
 fn crop(img: &lantern_design_render::Rendered, x0: i64, y0: i64, w: u32, h: u32, back: [u8; 3]) -> Vec<u8> {
@@ -203,8 +198,8 @@ fn crop(img: &lantern_design_render::Rendered, x0: i64, y0: i64, w: u32, h: u32,
 /// InDesign draws selected text inverted: whatever lies under the highlight (paper, the frame's
 /// fill, a placed image, the selected glyphs themselves) shows in its inverse colour. Black text
 /// on white paper turns white on black, and white text on a dark fill turns dark on a light
-/// highlight instead of vanishing into a black bar. The area under the selection is rendered from
-/// the document into a small screen-space texture and inverted inside the highlight quads.
+/// highlight instead of vanishing into a black bar. The canvas pixels under the selection are
+/// inverted inside the highlight quads.
 fn draw_inverse_highlight(
     app: &DesignApp,
     painter: &egui::Painter,
@@ -243,12 +238,16 @@ fn draw_inverse_highlight(
     // options the canvas texture is redrawn for (Rich Black, Overprint Preview, quality …) and
     // the proof setup and pasteboard behind them.
     let display = (format!("{:?}", display_key(app)), app.ui.proof_colors.then(|| format!("{:?}", app.ui.proof_setup)), back.to_array());
-    // What the canvas shows under the highlight: cut from the canvas's own pixels when its texture
-    // is at this zoom (no second render; Preview mode's clipping included), else rendered here.
+    // The canvas's own pixels already include Preview mode's clipping and proof colors.
     // The texture's pixel at the highlight's top left, kept in canvas space so scrolling (which
     // only shifts the texture) reuses the highlight.
-    let from_canvas =
-        app.canvas.shown.zip(app.canvas.pixels.clone()).filter(|(sh, _)| (sh.zoom - xf.zoom).abs() < 1e-9 && xf.rot == 0).map(|(sh, px)| {
+    let from_canvas = app.canvas.shown.zip(app.canvas.pixels.as_deref())
+        .filter(|(sh, _)| {
+            sh.doc == (st.uid, std::sync::Arc::as_ptr(&st.doc) as u64, st.revision, preview)
+                && sh.pixels_per_point == f64::from(ppp) && (sh.zoom - xf.zoom).abs() < 1e-9 && xf.rot == 0
+                && app.ui.separations.is_none()
+        })
+        .map(|(sh, px)| {
             let c = xf.to_canvas(bbox.min);
             let k = sh.zoom * ppp as f64;
             (((c.x - sh.origin.x) * k).round() as i64, ((c.y - sh.origin.y) * k).round() as i64, px)
@@ -259,13 +258,9 @@ fn draw_inverse_highlight(
     } else {
         layout.slots.iter().map(|slot| super::page_decor::shown_area(app, doc, xf, slot).intersect(painter.clip_rect())).collect()
     };
-    // Without the canvas's pixels the area would be rendered here, on the UI thread. That is not
-    // done on a frame of a zoom or right after text is selected, when the worker is already
-    // bringing a texture with its pixels, nor in a turned view, whose texture never matches (every
-    // zoom or selection change would render again): there, and with Separations Preview on (which
-    // shows a plate, not the composite the canvas pixels hold), a plain highlight.
-    let waiting = from_canvas.is_none() && app.canvas.pending.is_some();
-    if app.ui.separations.is_some() || waiting || xf.rot != 0 {
+    // The canvas requests a render when text is selected and its pixels are missing. Draw the
+    // plain highlight while waiting, and for turned views or plate previews.
+    let Some((x0, y0, pixels)) = from_canvas else {
         for clip in &clips {
             let painter = painter.with_clip_rect(*clip);
             for (m, quads) in runs {
@@ -276,13 +271,11 @@ fn draw_inverse_highlight(
             }
         }
         return;
-    }
-    let at = from_canvas.as_ref().map(|(x, y, _)| (*x, *y));
+    };
     let key = egui::Id::unique(("inverse_sel", st.uid, st.revision, std::sync::Arc::as_ptr(&st.doc) as usize, story.0))
         .with(&display)
         .with((runs.iter().map(|r| r.1.len()).sum::<usize>(), w, h, preview))
-        .with((at, app.canvas.pixels_generation, xf.zoom.to_bits(), xf.rot, st.selection.text.map(|t| (t.anchor, t.focus))))
-        .with(at.is_none().then(|| (bbox.min.x.to_bits(), bbox.min.y.to_bits())));
+        .with(((x0, y0), app.canvas.pixels_generation, xf.zoom.to_bits(), st.selection.text.map(|t| (t.anchor, t.focus))));
     let cache_id = egui::Id::unique("inverse_sel_tex");
     let cached: Option<(egui::Id, egui::TextureHandle)> = ctx.data(|d| d.get_temp(cache_id));
     let tex = match cached {
@@ -308,29 +301,7 @@ fn draw_inverse_highlight(
             let mut mask = vello_cpu::Pixmap::new(w as u16, h as u16);
             let mut res = vello_cpu::Resources::new();
             rc.render(&mut mask, &mut res);
-            let under = match &from_canvas {
-                Some((x0, y0, px)) => crop(px, *x0, *y0, w, h, [back.r(), back.g(), back.b()]),
-                None => {
-                    // Rendered with the canvas's own options and colours, on this thread only (a
-                    // pool per frame of a drag would cost more than the render).
-                    let placed: Vec<lantern_design_render::Placed> =
-                        layout.slots.iter().map(|s| lantern_design_render::Placed { spread: s.spread, xf: s.xf }).collect();
-                    let opts = screen_options(app, layout, preview, ppp as f64);
-                    let mut under = HIGHLIGHT_RENDERER.with(|r| {
-                        let mut r = r.borrow_mut();
-                        r.get_or_insert_with(|| {
-                            let mut r = lantern_design_render::Renderer::new();
-                            r.threads = 0;
-                            r
-                        })
-                        .render(doc, &app.session.cache, &placed, (w, h), view, &opts)
-                    });
-                    if app.ui.proof_colors {
-                        lantern_design_render::proof_view(&mut under, &app.ui.proof_setup);
-                    }
-                    under.pixels
-                }
-            };
+            let under = crop(pixels, x0, y0, w, h, [back.r(), back.g(), back.b()]);
             let pixels = inverse_under(mask.data_as_u8_slice(), &under, [back.r(), back.g(), back.b()]);
             let ci = egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], &pixels);
             let t = crate::widgets::load_texture(ctx, "inverse_selection", ci, egui::TextureOptions::NEAREST);

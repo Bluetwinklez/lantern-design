@@ -1,5 +1,5 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
-//! Opening a document file without stopping the UI: the file is read and parsed on a worker
+//! Opening documents and crash recovery without stopping the UI. A file is read and parsed on a worker
 //! thread ([`lantern_design_engine::cmd::read_document`]), and `file.open` opens what it read on a
 //! later frame. A large file with embedded images takes seconds to read; the status line says
 //! which file is opening, and Esc stops waiting for it.
@@ -10,6 +10,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use lantern_design_engine::EngineError;
 use lantern_design_engine::cmd::ReadDocument;
+use lantern_design_engine::recovery::StartupRecovery;
 
 use super::{DesignApp, Value, json};
 use crate::i18n::{engine_error, tr};
@@ -47,6 +48,8 @@ pub(crate) struct Opening {
     read: Receiver<Result<(ReadDocument, Vec<Value>), OpenFailure>>,
 }
 
+pub(crate) type Recovering = Receiver<Result<Option<StartupRecovery>, String>>;
+
 enum OpenFailure {
     Engine(EngineError),
     ReadFailed,
@@ -60,6 +63,65 @@ impl Drop for Opening {
 }
 
 impl DesignApp {
+    /// Locate and read the previous session's checkpoints without delaying the first frame.
+    pub fn start_recovery(&mut self, ctx: &egui::Context, locate: impl FnOnce() -> Option<std::path::PathBuf> + Send + 'static) {
+        if self.startup_recovery.is_some() || self.session.recovery_dir.is_some() {
+            return;
+        }
+        match spawn_file_job("lantern-design-recovery-open", Some(ctx.clone()), "recovery worker panicked".into(), move || {
+            Ok(locate().map(StartupRecovery::read))
+        }) {
+            Ok(read) => self.startup_recovery = Some(read),
+            Err(e) => self.recovery_open_error(&e.to_string()),
+        }
+    }
+
+    pub(super) fn poll_startup_recovery(&mut self) {
+        let Some(read) = self.startup_recovery.take() else { return };
+        match read.try_recv() {
+            Ok(result) => self.apply_startup_recovery(result),
+            Err(TryRecvError::Empty) => self.startup_recovery = Some(read),
+            Err(TryRecvError::Disconnected) => self.recovery_open_error("recovery worker disconnected"),
+        }
+    }
+
+    /// An orderly host exit can bypass the normal quit flow. Wait at teardown if new edits need
+    /// a recovery folder so the caller can preserve them.
+    pub fn finish_startup_recovery_on_exit(&mut self) {
+        if self.session.documents().iter().any(|doc| doc.is_dirty())
+            && let Some(read) = self.startup_recovery.take()
+        {
+            match read.recv() {
+                Ok(result) => self.apply_startup_recovery(result),
+                Err(_) => self.recovery_open_error("recovery worker disconnected"),
+            }
+        }
+    }
+
+    fn apply_startup_recovery(&mut self, result: Result<Option<StartupRecovery>, String>) {
+        let recovered = match result {
+            Ok(Some(recovered)) => recovered,
+            Ok(None) => return,
+            Err(error) => {
+                self.recovery_open_error(&error);
+                return;
+            }
+        };
+        let (count, error) = recovered.install(&mut self.session);
+        if let Some(error) = error {
+            self.recovery_open_error(&error.to_string());
+        } else if count == 1 {
+            self.status(tr(&self.ui.language, "Recovered 1 unsaved document from the last session."));
+        } else if count > 1 {
+            self.status(tr(&self.ui.language, "Recovered {n} unsaved documents from the last session.").replace("{n}", &count.to_string()));
+        }
+    }
+
+    fn recovery_open_error(&mut self, error: &str) {
+        log::warn!("could not open recovery data: {error}");
+        self.status_error("Recover Documents", error);
+    }
+
     /// Read the file at `path` on a worker thread; [`Self::poll_opening`] opens it when it is in.
     /// The same file asked for again while it is read opens once, moved to the end of the queue.
     pub(crate) fn open_in_background(&mut self, path: String, recent: bool) -> Result<Value, String> {
@@ -153,6 +215,47 @@ impl DesignApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_recovery_keeps_the_live_tab_and_transfers_checkpoint_ownership() {
+        let dir = tempfile::tempdir().unwrap();
+        let recovery_dir = dir.path().to_path_buf();
+        let mut writer = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+        writer.session.recovery_dir = Some(recovery_dir.clone());
+        writer.run("file.new", json!({"title": "From the last session"})).unwrap();
+        writer.run("frame.create", json!({"rect": [36, 36, 200, 200]})).unwrap();
+        writer.run("file.recovery.save", json!({})).unwrap();
+        drop(writer);
+
+        let (resume, wait) = std::sync::mpsc::channel();
+        let ctx = egui::Context::default();
+        let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+        app.start_recovery(&ctx, move || wait.recv().ok().map(|()| recovery_dir));
+        app.run("file.new", json!({"title": "Current session"})).unwrap();
+        let live_uid = app.session.active().unwrap().uid;
+        app.poll_startup_recovery();
+        assert!(app.startup_recovery.is_some());
+        assert!(app.session.recovery_dir.is_none());
+        assert_eq!(app.session.documents().len(), 1);
+
+        resume.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.startup_recovery.is_some() {
+            app.poll_startup_recovery();
+            assert!(std::time::Instant::now() < deadline, "startup recovery timed out");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+
+        assert_eq!(app.session.recovery_dir.as_deref(), Some(dir.path()));
+        assert_eq!(app.session.active().unwrap().uid, live_uid);
+        let recovered = &app.session.documents()[1];
+        assert_eq!(recovered.doc.title, "From the last session");
+        assert!(recovered.is_dirty());
+        let checkpoint = dir.path().join(format!("{}.designcraft", recovered.uid));
+        assert!(checkpoint.is_file());
+        app.run("file.close", json!({"index": 1})).unwrap();
+        assert!(!checkpoint.exists(), "closing the recovered tab removes its checkpoint");
+    }
 
     #[test]
     fn background_open_accepts_legacy_extensions() {

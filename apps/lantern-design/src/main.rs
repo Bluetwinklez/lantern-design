@@ -144,6 +144,7 @@ fn discard_marked_text() {
 /// Orderly OS termination can bypass egui's cancelable close event. Finish only a complete,
 /// current quit plan; otherwise preserve every live document, including edits after the timer.
 fn preserve_documents_on_exit(app: &mut DesignApp) -> Result<(), String> {
+    app.finish_startup_recovery_on_exit();
     app.finish_confirmed_quit()?;
     if app.session.documents().is_empty() {
         return Ok(());
@@ -607,11 +608,7 @@ fn main() -> std::process::ExitCode {
                         ));
                     }
                 }
-                let mut session = Session::new();
-                // Crash recovery: reopen what a previous run left unsaved, then keep it current.
-                session.recovery_dir = profile::recovery_dir();
-                let recovered = session.execute("file.recovery.open", &serde_json::json!({})).ok();
-                let mut app = DesignApp::new(session, services());
+                let mut app = DesignApp::new(Session::new(), services());
                 if nightly {
                     // Installed and updated by the Launcher: never check the stable feed from here.
                     app.set_updates_managed(Some("Lantern"));
@@ -620,16 +617,6 @@ fn main() -> std::process::ExitCode {
                     app.status(line);
                 }
                 load_prefs(&mut app);
-                // Recovered documents matter more than the graphics note; both are in the log.
-                if let Some(n) = recovered.as_ref().and_then(|r| r["opened"].as_array()).map(Vec::len).filter(|n| *n > 0) {
-                    use lantern_design_ui_egui::i18n::tr;
-                    let line = if n == 1 {
-                        tr(&app.ui.language, "Recovered 1 unsaved document from the last session.").to_string()
-                    } else {
-                        tr(&app.ui.language, "Recovered {n} unsaved documents from the last session.").replace("{n}", &n.to_string())
-                    };
-                    app.status(line);
-                }
                 // Off unless Preferences turned it on; a Nightly never checks (the Launcher updates it).
                 if !nightly {
                     app.set_startup_update_check(lantern_design_ui_egui::updates_ui::startup_check_enabled(&app.ui));
@@ -662,6 +649,7 @@ fn main() -> std::process::ExitCode {
                     let rx = control_server::start(port, cc.egui_ctx.clone());
                     app = app.with_control(rx);
                 }
+                app.start_recovery(&cc.egui_ctx, profile::recovery_dir);
                 if sample {
                     let _ = app.run("file.newSample", serde_json::json!({}));
                 }
