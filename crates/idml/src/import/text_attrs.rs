@@ -46,7 +46,7 @@ impl<'r> Importer<'r> {
         }
         // "Nothing" leaves the style unset: it comes from the paragraph style.
         a.font_style = values.font_style.filter(|s| !matches!(s.trim(), "Nothing" | "$ID/Nothing"));
-        a.size = values.point_size;
+        a.size = values.point_size.and_then(lantern_design_doc::attrs::imported_type_size);
         a.leading = values.leading.as_deref().and_then(|leading| names::leading_in(leading.trim()));
         // Automatic kerning may carry an inactive numeric value (including the
         // 1e11 IDML sentinel). It must not become a multi-million-em advance.

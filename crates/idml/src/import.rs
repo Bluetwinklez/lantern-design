@@ -116,6 +116,7 @@ pub fn import_idml_report_with_previews(
         e => e,
     })?;
     warnings.extend(finishing);
+    document.sanitize_table_and_type_sizes();
     warnings.extend(document.fix_parent_bases());
     document.check().map_err(|e| IdmlError::Invalid(e.to_string()))?;
     Ok(Imported { document, warnings, story_ids })

@@ -121,14 +121,14 @@ impl<'r> Importer<'r> {
                 values.based_on.map(|r| self.cell_style_ref(&r)).or_else(|| Some(lantern_design_doc::NO_CELL_STYLE.into())).filter(|n| *n != name);
             cs.fill = values.fill.as_deref().map(|c| self.swatch_ref(c));
             cs.fill_tint = tint(values.fill_tint);
-            cs.inset_overrides = values.insets;
+            cs.inset_overrides = values.insets.map(|inset| inset.filter(|v| v.is_finite()));
             if let [Some(top), Some(left), Some(bottom), Some(right)] = cs.inset_overrides {
                 cs.insets = Some([top, left, bottom, right]);
                 cs.inset_overrides = [None; 4];
             }
             cs.vj = values.vertical_justification.as_deref().map(names::vj_in);
             cs.first_baseline = values.first_baseline.as_deref().map(names::first_baseline_in);
-            cs.first_baseline_min = values.first_baseline_min;
+            cs.first_baseline_min = values.first_baseline_min.filter(|v| v.is_finite());
             cs.strokes = values.edge_strokes.map(|stroke| self.map_stroke_values(stroke));
             if let Some(stroke) = uniform_cell_stroke(&cs.strokes) {
                 cs.stroke = Some(stroke);

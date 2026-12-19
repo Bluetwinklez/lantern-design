@@ -108,7 +108,7 @@ impl<'r> Importer<'r> {
             t.rows[r].height = if auto { re.minimum_height().unwrap_or(3.0) } else { re.single_row_height().unwrap_or(12.0) };
         }
         for (c, ce) in cols.iter().enumerate() {
-            t.columns[c].width = ce.single_column_width().unwrap_or(72.0).max(3.0);
+            t.columns[c].width = ce.single_column_width().unwrap_or(72.0);
         }
         let h = table_options.header_rows.unwrap_or(0.0) as usize;
         let f = table_options.footer_rows.unwrap_or(0.0) as usize;
@@ -199,8 +199,8 @@ impl<'r> Importer<'r> {
             cell.fill_tint = tint;
         }
         for (i, inset) in options.insets.iter().enumerate() {
-            if let Some(v) = inset {
-                cell.insets[i] = v.max(0.0);
+            if let Some(v) = inset.filter(|v| v.is_finite()) {
+                cell.insets[i] = v;
             }
         }
         if let Some(vj) = options.vertical_justification.as_deref() {
@@ -209,8 +209,8 @@ impl<'r> Importer<'r> {
         if let Some(fb) = options.first_baseline_offset.as_deref() {
             cell.first_baseline = names::first_baseline_in(fb);
         }
-        if let Some(min) = options.minimum_first_baseline_offset {
-            cell.first_baseline_min = min.clamp(0.0, 8640.0);
+        if let Some(min) = options.minimum_first_baseline_offset.filter(|v| v.is_finite()) {
+            cell.first_baseline_min = min;
         }
         cell.rotation = options.rotation_angle.unwrap_or(cell.rotation);
         if cell.rotation != 0.0 {

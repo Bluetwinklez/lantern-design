@@ -34,6 +34,7 @@ pub mod otf;
 pub mod package_limits;
 pub mod page;
 pub mod ruby;
+mod sanitize;
 pub mod selection;
 mod slice;
 pub mod story;

@@ -4,7 +4,7 @@
 //! ```text
 //! lantern-design-cli run [--in FILE.ldesign|FILE.idml | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--outline-text] [--export OUT.png|.jpg|.pdf|.ldesign|.idml|.epub|.pptx|.html|.rtf|.txt] [--all-pages DIR]
 //!                                      # --page, --scale, --pdf-options and --outline-text apply to the exports that follow them
-//!                                      # .rtf and .txt hold the story being edited or of the selected frame
+//!                                      # .rtf and .txt use the text target or, with none, the longest story
 //! lantern-design-cli commands [FILTER]   # list commands (JSON), optionally only ids/labels/menus containing FILTER
 //! lantern-design-cli describe ID          # one command: label, menu, shortcut, parameters
 //! lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT|HOST:PORT] [--allow-remote] [--save OUT] [--export OUT] [--keep-going]
@@ -23,7 +23,7 @@
 //! lantern-design-cli --version               # print the version
 //! ```
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
-use std::process::ExitCode;
+use std::{io::Read, process::ExitCode};
 
 /// `println!` that ends the program quietly when stdout is closed (`lantern-design-cli commands |
 /// head`) instead of panicking with "failed printing to stdout: Broken pipe (os error 32)".
@@ -39,7 +39,7 @@ macro_rules! outln {
 mod automation_args;
 mod perf;
 
-use lantern_design_engine::Session;
+use lantern_design_engine::{EngineError, Session};
 use serde_json::{Value, json};
 
 /// The usage block. Shared by `--help` (stdout, success) and an unknown command (stderr, failure).
@@ -205,19 +205,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("run") => report(run(&args[1..])),
-        Some("commands") => {
-            let s = Session::new();
-            let filter = args.get(1).map(|f| f.to_lowercase());
-            let list: Vec<Value> = serde_json::to_value(s.commands())
-                .ok()
-                .and_then(|v| v.as_array().cloned())
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|c| filter.as_ref().is_none_or(|f| c.to_string().to_lowercase().contains(f.as_str())))
-                .collect();
-            outln!("{}", serde_json::to_string_pretty(&list).unwrap_or_default());
-            ExitCode::SUCCESS
-        }
+        Some("commands") => report(commands(args.get(1).map(String::as_str))),
         Some("describe") => report(describe(args.get(1).map(String::as_str))),
         Some("script") => report(script(&args[1..])),
         Some("app") => report(app(&args[1..])),
@@ -256,6 +244,32 @@ fn report(r: Result<(), String>) -> ExitCode {
     }
 }
 
+fn print_json(encoded: serde_json::Result<String>) -> Result<(), String> {
+    let text = encoded.map_err(|e| format!("cannot serialize JSON output: {e}"))?;
+    outln!("{text}");
+    Ok(())
+}
+
+const MAX_PDF_BYTES: u64 = 256 << 20;
+const MAX_SCRIPT_BYTES: u64 = 16 << 20;
+
+fn read_bounded(reader: impl Read, source: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes).map_err(|e| format!("{source}: {e}"))?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("{source}: input exceeds the limit of {limit} bytes"));
+    }
+    Ok(bytes)
+}
+
+fn read_bounded_file(path: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let file = lantern_design_engine::io::open(path).map_err(|e| format!("{path}: {e}"))?;
+    if file.metadata().map_err(|e| format!("{path}: {e}"))?.len() > limit {
+        return Err(format!("{path}: input exceeds the limit of {limit} bytes"));
+    }
+    read_bounded(file, path, limit)
+}
+
 /// Whether a `--standard` value names PDF/UA-1 (`ua`, `pdfua`, `ua1`, `PDF/UA-1`).
 fn is_pdfua(standard: &str) -> bool {
     let k: String = standard.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
@@ -287,7 +301,10 @@ fn validate_pdf(args: &[String]) -> Result<(), String> {
     if ua && standard.is_some() {
         return Err(USAGE.into());
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let bytes = read_bounded_file(path, MAX_PDF_BYTES)?;
+    if !bytes.starts_with(b"%PDF-") {
+        return Err(format!("{path}: not a PDF (missing %PDF- header)"));
+    }
     let (name, issues) = if ua {
         ("PDF/UA-1", lantern_design_pdf::check_pdfua(&bytes))
     } else {
@@ -307,7 +324,7 @@ fn validate_pdf(args: &[String]) -> Result<(), String> {
     let warnings: Vec<&str> = warnings.iter().map(|w| w.trim_start_matches("warning: ")).collect();
     let valid = issues.is_empty();
     let report = json!({"path": path, "standard": name, "valid": valid, "issues": issues, "warnings": warnings});
-    outln!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+    print_json(serde_json::to_string_pretty(&report))?;
     if valid { Ok(()) } else { Err(format!("{path} failed {name} validation")) }
 }
 
@@ -522,6 +539,16 @@ fn values_present(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn check_new_page_count(id: &str, params: &Value) -> Result<(), String> {
+    if id == "file.new"
+        && let Some(pages) = params.get("pages").filter(|v| !v.is_null())
+        && !pages.as_u64().is_some_and(|n| (1..=9999).contains(&n))
+    {
+        return Err(format!("{id}: pages must be an integer from 1 to 9999 (got {pages})"));
+    }
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     // Before the order check and before any export: a value error is about the line as written,
     // and reporting it must not cost a file that was already there.
@@ -569,11 +596,12 @@ fn run(args: &[String]) -> Result<(), String> {
                 let p = lantern_design_engine::script::resolve(&p, &results).map_err(|e| format!("--cmd {id}: {e}"))?;
                 // A key the command's description doesn't name is an error, not a default (#776).
                 lantern_design_engine::check_params(id, &p).map_err(|e| e.to_string())?;
+                check_new_page_count(id, &p)?;
                 let r = s.execute(id, &p).map_err(|e| e.to_string())?;
-                results.push(r.clone());
                 if !r.is_null() {
-                    outln!("{}", serde_json::to_string(&r).unwrap_or_default());
+                    print_json(serde_json::to_string(&r))?;
                 }
+                results.push(r);
             }
             "--page" => page = val()?.parse().map_err(|_| "bad --page")?,
             "--scale" => {
@@ -634,7 +662,17 @@ fn handle_export(s: &mut Session, out: &str, page: usize, scale: f64, pdf_opts: 
             print_export_warnings(&r);
         }
         Export::Command(cmd) => {
-            let r = s.execute(cmd, &json!({"path": out})).map_err(|e| e.to_string())?;
+            let params = json!({"path": out});
+            let r = match s.execute(cmd, &params) {
+                Err(EngineError::Disabled(..)) if cmd == "file.exportText" => {
+                    let doc = &s.doc().map_err(|e| e.to_string())?.doc;
+                    let id = doc.stories.values().max_by_key(|story| story.text.len()).map(|story| story.id.0)
+                        .ok_or_else(|| format!("{out}: document has no stories to export"))?;
+                    s.execute(cmd, &json!({"path": out, "story": id}))
+                }
+                result => result,
+            }
+            .map_err(|e| e.to_string())?;
             eprintln!("wrote {out} ({} bytes)", r["bytes"]);
             print_export_warnings(&r);
         }
@@ -650,17 +688,30 @@ fn print_export_warnings(result: &Value) {
 
 /// A page as PNG, or as JPEG for `.jpg` and `.jpeg`.
 fn export(s: &mut Session, out: &str, page: usize, scale: f64) -> Result<(), String> {
+    use lantern_design_render::{MAX_PAGE_PIXELS, MAX_SIDE};
     let st = s.doc().map_err(|e| e.to_string())?;
+    if st.doc.page_loc(page).is_none() {
+        return Err(format!("no such page {page}"));
+    }
     let mut r = lantern_design_render::Renderer::new();
     let t = std::time::Instant::now();
     let img = r
         .render_page(&st.doc, &s.cache, page, scale, true, &lantern_design_render::RenderOptions { printing_only: true, ..Default::default() })
-        .ok_or("no such page")?;
+        .ok_or_else(|| format!("page {page}: image too large (max {MAX_SIDE} pixels per side and {MAX_PAGE_PIXELS} pixels total)"))?;
     let jpeg = lantern_file_formats::detect(out, &[]) == Some(lantern_file_formats::Format::Jpeg);
     let bytes = if jpeg { img.to_jpeg(90) } else { img.to_png() };
     lantern_design_engine::atomic::write_atomic(std::path::Path::new(out), &bytes).map_err(|e| format!("{out}: {e}"))?;
     eprintln!("wrote {out} ({}×{}, {:.1} ms, {} glyphs)", img.width, img.height, t.elapsed().as_secs_f64() * 1000.0, r.stats.glyphs);
     Ok(())
+}
+
+fn commands(filter: Option<&str>) -> Result<(), String> {
+    let filter = filter.map(str::to_lowercase);
+    let mut list = serde_json::to_value(Session::new().commands()).map_err(|e| format!("cannot serialize command list: {e}"))?;
+    if let Some(commands) = list.as_array_mut() {
+        commands.retain(|c| filter.as_ref().is_none_or(|f| c.to_string().to_lowercase().contains(f.as_str())));
+    }
+    print_json(serde_json::to_string_pretty(&list))
 }
 
 /// `describe ID`: one command's documentation.
@@ -685,8 +736,7 @@ fn describe(id: Option<&str>) -> Result<(), String> {
         o.remove("enabled");
         o.remove("disabled_reason");
     }
-    outln!("{}", serde_json::to_string_pretty(&c).unwrap_or_default());
-    Ok(())
+    print_json(serde_json::to_string_pretty(&c))
 }
 
 /// `script`: run a command script headless (or in the running app with `--connect`).
@@ -725,14 +775,12 @@ fn script(args: &[String]) -> Result<(), String> {
             other => return Err(format!("unknown script option `{other}`")),
         }
     }
-    let text = match file.as_deref() {
-        None | Some("-") => {
-            let mut t = String::new();
-            std::io::Read::read_to_string(&mut std::io::stdin(), &mut t).map_err(|e| e.to_string())?;
-            t
-        }
-        Some(f) => std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?,
+    let source = file.as_deref().filter(|f| *f != "-");
+    let bytes = match source {
+        None => read_bounded(std::io::stdin().lock(), "stdin", MAX_SCRIPT_BYTES)?,
+        Some(path) => read_bounded_file(path, MAX_SCRIPT_BYTES)?,
     };
+    let text = String::from_utf8(bytes).map_err(|e| format!("{}: {e}", source.unwrap_or("stdin")))?;
     let steps = lantern_design_engine::script::parse(&text)?;
     let mut backend: Box<dyn Backend> = match &connect {
         Some(c) => {
@@ -745,7 +793,10 @@ fn script(args: &[String]) -> Result<(), String> {
         None => Box::new(Headless::with_document()),
     };
     let b = &mut *backend;
-    let exec = |b: &mut dyn Backend, id: &str, p: Value| b.call("engine.execute", json!({"command": id, "params": p}));
+    let exec = |b: &mut dyn Backend, id: &str, p: Value| {
+        check_new_page_count(id, &p)?;
+        b.call("engine.execute", json!({"command": id, "params": p}))
+    };
     for (c, p) in &setup {
         exec(b, c, p.clone())?;
     }
@@ -787,7 +838,7 @@ fn script(args: &[String]) -> Result<(), String> {
             print_export_warnings(&r);
         }
     }
-    outln!("{}", serde_json::to_string_pretty(&report.to_json()).unwrap_or_default());
+    print_json(serde_json::to_string_pretty(&report.to_json()))?;
     match report.failed {
         Some((i, c, e)) => Err(format!("step {i} ({c}) failed: {e}")),
         None => Ok(()),
@@ -822,6 +873,26 @@ fn app(args: &[String]) -> Result<(), String> {
             r.call("engine.execute", json!({"command": cmd, "params": json_arg(rest.get(1))?}))?
         }
     };
-    outln!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    Ok(())
+    print_json(serde_json::to_string_pretty(&out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_serialization_failure_reports_failure_status() {
+        let invalid = std::collections::BTreeMap::from([((1, 2), "JSON object keys must be strings")]);
+        let result = print_json(serde_json::to_string_pretty(&invalid));
+        assert!(result.as_ref().is_err_and(|e| e.starts_with("cannot serialize JSON output:")));
+        assert_eq!(report(result), ExitCode::FAILURE);
+    }
+
+    #[test]
+    fn bounded_input_reads_at_most_one_byte_beyond_the_limit() {
+        let mut input: &[u8] = b"abcdef";
+        assert!(read_bounded(&mut input, "stdin", 3).is_err_and(|e| e.contains("stdin") && e.contains("3 bytes")));
+        assert_eq!(input, b"ef");
+        assert_eq!(read_bounded(input, "stdin", 2), Ok(b"ef".to_vec()));
+    }
 }

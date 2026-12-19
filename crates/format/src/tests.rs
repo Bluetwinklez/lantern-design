@@ -700,6 +700,34 @@ fn r7a_assert_nullable_defaults_survive(d: &Document) {
 }
 
 #[test]
+fn native_load_repairs_non_finite_table_values_and_extreme_type_size() {
+    let mut doc = Document::new(&NewDocument { primary_text_frame: true, ..Default::default() });
+    let table_id = doc.alloc();
+    let story_id = doc.settings.primary_story.unwrap();
+    let mut table = lantern_design_doc::Table::new(table_id, 1, 2, 0, 0, 120.0);
+    table.rows[0].height = f64::NAN;
+    table.columns[0].width = f64::INFINITY;
+    table.columns[1].width = 1e300;
+    let cell = table.cell_mut(0, 0).unwrap();
+    cell.insets = [f64::NAN, 1e300, 2.0, 3.0];
+    cell.first_baseline_min = f64::NAN;
+    cell.text.insert(0, "Cell");
+    cell.text.format_chars(0..4, |f| f.over.size = Some(1e300));
+    doc.story_mut(story_id).unwrap().insert_table(0, table);
+
+    for bytes in [serde_json::to_vec(&doc).unwrap(), save_v1(&doc)] {
+        let loaded = load(&bytes).unwrap();
+        let table = &loaded.story(story_id).unwrap().tables[&table_id];
+        assert_eq!(table.rows[0].height, 3.0);
+        assert_eq!((table.columns[0].width, table.columns[1].width), (72.0, 10_000.0));
+        let cell = table.cell(0, 0).unwrap();
+        assert_eq!(cell.insets, [4.0, lantern_design_doc::MAX_MEASURE, 2.0, 3.0]);
+        assert_eq!(cell.first_baseline_min, 0.0);
+        assert_eq!(cell.text.char_format_at(0).over.size, None);
+    }
+}
+
+#[test]
 fn r7a_native_local_default_text_overrides_survive_zip_and_legacy_json() {
     r7a_assert_nullable_defaults_survive(&r7a_nullable_document(true, false));
 }

@@ -22,6 +22,7 @@ pub enum RowKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Row {
+    #[serde(deserialize_with = "row_height_from_file")]
     pub height: f64,
     pub mode: RowHeightMode,
     pub kind: RowKind,
@@ -36,7 +37,17 @@ impl Default for Row {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Column {
+    #[serde(deserialize_with = "column_width_from_file")]
     pub width: f64,
+}
+
+// JSON encodes non-finite floats as null. Keep missing-field defaults independent.
+fn row_height_from_file<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Option::<f64>::deserialize(d).map(|value| value.unwrap_or(3.0))
+}
+
+fn column_width_from_file<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Option::<f64>::deserialize(d).map(|value| value.unwrap_or(72.0))
 }
 
 /// One cell edge or the table border.
@@ -210,6 +221,14 @@ fn default_insets() -> [f64; 4] {
     [4.0; 4]
 }
 
+fn insets_from_file<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f64; 4], D::Error> {
+    crate::sanitize::optional_insets_from_file(d).map(|values| values.unwrap_or_else(default_insets))
+}
+
+fn baseline_min_from_file<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Option::<f64>::deserialize(d).map(Option::unwrap_or_default)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cell {
@@ -224,7 +243,7 @@ pub struct Cell {
     #[serde(default = "full")]
     pub fill_tint: f32,
     /// Top, left, bottom, right.
-    #[serde(default = "default_insets")]
+    #[serde(default = "default_insets", deserialize_with = "insets_from_file")]
     pub insets: [f64; 4],
     #[serde(default)]
     pub vj: VerticalJustification,
@@ -232,7 +251,7 @@ pub struct Cell {
     /// top inset (IDML `FirstBaselineOffset`), and its minimum (`MinimumFirstBaselineOffset`).
     #[serde(default, skip_serializing_if = "is_ascent")]
     pub first_baseline: FirstBaseline,
-    #[serde(default, skip_serializing_if = "is_zero_min")]
+    #[serde(default, skip_serializing_if = "is_zero_min", deserialize_with = "baseline_min_from_file")]
     pub first_baseline_min: f64,
     /// Text rotation in degrees (only 0 is composed for now).
     #[serde(default)]

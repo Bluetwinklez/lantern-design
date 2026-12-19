@@ -519,7 +519,7 @@ pub struct CellStyle {
     pub fill: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill_tint: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::sanitize::optional_insets_from_file")]
     pub insets: Option<[f64; 4]>,
     /// Per-side values override `insets`; top, left, bottom, right.
     #[serde(skip_serializing_if = "no_inset_attrs")]

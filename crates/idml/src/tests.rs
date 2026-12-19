@@ -1187,6 +1187,32 @@ fn round_trips_tables() {
 }
 
 #[test]
+fn nan_table_and_type_size_fixture_imports_with_safe_values() {
+    let story = r#"<idPkg:Story xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging">
+<Story Self="s1"><ParagraphStyleRange><CharacterStyleRange>
+<Table HeaderRowCount="0" FooterRowCount="0">
+  <Row Name="0" MinimumHeight="NaN"/><Row Name="1" MinimumHeight="1e300"/>
+  <Column Name="0" SingleColumnWidth="inf"/><Column Name="1" SingleColumnWidth="1e300"/>
+  <Cell Name="0:0" TopInset="NaN" LeftInset="1e300" BottomInset="2">
+    <ParagraphStyleRange>
+      <CharacterStyleRange PointSize="NaN"><Content>A</Content></CharacterStyleRange>
+      <CharacterStyleRange PointSize="1e300"><Content>B</Content></CharacterStyleRange>
+      <CharacterStyleRange PointSize="18"><Content>C</Content></CharacterStyleRange>
+    </ParagraphStyleRange>
+  </Cell>
+</Table></CharacterStyleRange></ParagraphStyleRange></Story></idPkg:Story>"#;
+    let doc = import_idml(&fixture_with_story(story)).unwrap();
+    let table = doc.stories.values().flat_map(|s| s.tables.values()).next().unwrap();
+    assert_eq!((table.rows[0].height, table.rows[1].height), (3.0, 10_000.0));
+    assert_eq!((table.columns[0].width, table.columns[1].width), (72.0, 10_000.0));
+    let cell = table.cell(0, 0).unwrap();
+    assert_eq!(cell.insets, [4.0, lantern_design_doc::MAX_MEASURE, 2.0, 4.0]);
+    assert_eq!(cell.text.char_format_of(0).over.size, None);
+    assert_eq!(cell.text.char_format_of(1).over.size, None);
+    assert_eq!(cell.text.char_format_of(2).over.size, Some(18.0));
+}
+
+#[test]
 fn imports_and_round_trips_explicit_cell_border_overrides() {
     // Hand-written IDML: the outer cell edge may explicitly suppress or replace the
     // table border. An absent/zero priority keeps the table border's precedence.

@@ -180,6 +180,7 @@ pub fn load(bytes: &[u8]) -> Result<Document, LoadError> {
     // Both ZIP markers use the same layout. The shared reader reads its entries by name.
     let loaded = lantern_lantern_design_format::load::<Document>(bytes).map_err(LoadError::Format)?;
     let mut doc = loaded.document;
+    doc.sanitize_table_and_type_sizes();
     let fingerprint = std::collections::hash_map::RandomState::new();
     let mut dedup: HashMap<u64, Vec<AssetData>> = HashMap::new();
     for (raw_id, bytes) in loaded.assets {

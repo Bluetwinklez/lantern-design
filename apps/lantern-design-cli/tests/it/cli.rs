@@ -69,6 +69,56 @@ fn validate_pdf_ua_reports_an_untagged_file() {
 }
 
 #[test]
+fn validate_pdf_rejects_a_non_pdf_before_reporting_conformance() {
+    let path = std::env::temp_dir().join(format!("dc-cli-non-pdf-{}.pdf", std::process::id()));
+    std::fs::write(&path, b"PK\x03\x04not a PDF").unwrap();
+    for standard in ["x4", "x1a", "ua"] {
+        let out = cli().args(["validate-pdf", path.to_str().unwrap(), "--standard", standard]).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(err.contains("missing %PDF- header"), "{err}");
+        assert!(out.stdout.is_empty());
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn run_distinguishes_a_missing_page_from_an_oversized_render_and_rejects_page_clamping() {
+    let path = std::env::temp_dir().join(format!("dc-cli-render-limit-{}.png", std::process::id()));
+    for (option, value, expected) in [
+        ("--scale", "1e9", "image too large (max"),
+        ("--page", "100000", "no such page 100000"),
+        ("--cmd", r#"file.new={"pages":100000}"#, "pages must be an integer from 1 to 9999"),
+        ("--cmd", r#"file.new={"pages":0}"#, "pages must be an integer from 1 to 9999"),
+    ] {
+        let out = cli().args(["run", "--sample", option, value, "--export", path.to_str().unwrap()]).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(err.contains(expected), "{err}");
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn script_rejects_oversized_input_and_out_of_range_page_counts() {
+    let path = std::env::temp_dir().join(format!("dc-cli-script-limit-{}.dcs", std::process::id()));
+    std::fs::File::create(&path).unwrap().set_len((16 << 20) + 1).unwrap();
+    let out = cli().arg("script").arg(&path).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("input exceeds the limit"), "{err}");
+    assert!(out.stdout.is_empty());
+
+    std::fs::write(&path, r#"file.new {"pages":100000}"#).unwrap();
+    let out = cli().arg("script").arg(&path).output().unwrap();
+    std::fs::remove_file(path).unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("step 0 (file.new) failed"), "{err}");
+    assert!(err.contains("pages must be an integer from 1 to 9999"), "{err}");
+}
+
+#[test]
 fn bench_without_spreads_reports_an_error_instead_of_panicking() {
     struct Fixture(std::path::PathBuf);
     impl Drop for Fixture {
@@ -162,6 +212,28 @@ fn export_writes_the_file_type_its_extension_names() {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[test]
+fn run_exports_the_selected_story_or_falls_back_to_the_longest() {
+    let dir = std::env::temp_dir().join(format!("dc-cli-story-export-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let long = r#"frame.create={"rect":[72,72,400,200],"content":"text","text":"The longest story"}"#;
+    let short = r#"frame.create={"rect":[72,210,400,300],"content":"text","text":"Short"}"#;
+    let out = cli()
+        .current_dir(&dir)
+        .args([
+            "run", "--cmd", long, "--cmd", short, "--export", "selected.txt",
+            "--cmd", "edit.deselectAll", "--export", "default.txt", "--export", "default.rtf",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::read(dir.join("selected.txt")).unwrap(), b"Short");
+    assert_eq!(std::fs::read(dir.join("default.txt")).unwrap(), b"The longest story");
+    let rtf = std::fs::read_to_string(dir.join("default.rtf")).unwrap();
+    assert!(rtf.starts_with("{\\rtf") && rtf.contains("The longest story"), "{rtf}");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
