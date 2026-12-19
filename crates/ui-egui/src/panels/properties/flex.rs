@@ -144,9 +144,10 @@ pub(super) fn flex_section(app: &mut DesignApp, ui: &mut Ui) {
                 if linked
                     && let (Some(r), Some(len)) = (rect, len)
                     && len > 1e-9
+                    && let Some(fields) = p.as_object_mut()
                 {
                     let other = if key == "width" { ("height", r.height()) } else { ("width", r.width()) };
-                    p[other.0] = json!(other.1 * v / len);
+                    fields.insert(other.0.into(), json!(other.1 * v / len));
                 }
                 set = Some(p);
             }

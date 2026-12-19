@@ -68,7 +68,7 @@ pub fn open(app: &mut DesignApp, page: &str) {
 /// Every effect's settings, those still at their defaults included (the document leaves them out).
 pub(crate) fn effects_json(e: &lantern_design_doc::Effects) -> Value {
     use lantern_design_doc::{Bevel, DirectionalFeather, DropShadow, FeatherOptions, GradientFeather, InnerGlow, InnerShadow, OuterGlow, Satin};
-    let mut fx = serde_json::to_value(e).unwrap_or_else(|_| json!({}));
+    let mut fx = serde_json::to_value(e).ok().filter(Value::is_object).unwrap_or_else(|| json!({}));
     let defaults = [
         ("dropShadow", serde_json::to_value(DropShadow::default())),
         ("innerShadow", serde_json::to_value(InnerShadow::default())),
@@ -80,11 +80,13 @@ pub(crate) fn effects_json(e: &lantern_design_doc::Effects) -> Value {
         ("gradientFeather", serde_json::to_value(GradientFeather::default())),
         ("featherOptions", serde_json::to_value(FeatherOptions::default())),
     ];
-    for (k, v) in defaults {
-        if !fx[k].is_object()
-            && let Ok(v) = v
-        {
-            fx[k] = v;
+    if let Some(fields) = fx.as_object_mut() {
+        for (k, v) in defaults {
+            if !fields.get(k).is_some_and(Value::is_object)
+                && let Ok(v) = v
+            {
+                fields.insert(k.into(), v);
+            }
         }
     }
     fx
@@ -95,13 +97,18 @@ pub(crate) fn turn_on(fx: &mut Value, page: &str) {
     match page {
         "transparency" => {}
         "feather" => {
-            if fx["feather"].as_f64().unwrap_or(0.0) <= 0.0 {
-                fx["feather"] = json!(9.0);
+            if fx.is_null() {
+                *fx = json!({});
+            }
+            if let Some(fields) = fx.as_object_mut()
+                && fields.get("feather").and_then(Value::as_f64).unwrap_or(0.0) <= 0.0
+            {
+                fields.insert("feather".into(), json!(9.0));
             }
         }
         _ => {
-            if fx[page].is_object() {
-                fx[page]["on"] = json!(true);
+            if let Some(effect) = fx.as_object_mut().and_then(|fields| fields.get_mut(page)).and_then(Value::as_object_mut) {
+                effect.insert("on".into(), json!(true));
             }
         }
     }
@@ -172,13 +179,19 @@ fn num(d: &Dialog, path: &[&str]) -> f64 {
 fn set(d: &mut Dialog, path: &[&str], value: Value) {
     let Some((last, parents)) = path.split_last() else { return };
     let Some(mut v) = d.fields.get_mut("fx") else { return };
-    for k in parents {
-        if !v[*k].is_object() {
-            v[*k] = json!({});
-        }
-        v = &mut v[*k];
+    if v.is_null() {
+        *v = json!({});
     }
-    v[*last] = value;
+    for k in parents {
+        let Some(fields) = v.as_object_mut() else { return };
+        v = fields.entry(*k).or_insert(Value::Null);
+        if !v.is_object() {
+            *v = json!({});
+        }
+    }
+    if let Some(fields) = v.as_object_mut() {
+        fields.insert((*last).into(), value);
+    }
 }
 
 /// A distance in the document's unit (stored in points).
@@ -730,6 +743,31 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effect_edits_guard_non_object_values() {
+        for malformed in [json!(true), json!("bad"), json!([1])] {
+            let mut fx = malformed.clone();
+            turn_on(&mut fx, "feather");
+            turn_on(&mut fx, "dropShadow");
+            assert_eq!(fx, malformed);
+
+            let mut d = Dialog::new(ID, json!({"fx": malformed}));
+            set(&mut d, &["feather"], json!(4.0));
+            set(&mut d, &["dropShadow", "distance"], json!(7.0));
+            assert_eq!(d.fields.get("fx"), Some(&malformed));
+        }
+        let mut fx = json!({"dropShadow": false, "opacity": 0.5});
+        turn_on(&mut fx, "dropShadow");
+        assert_eq!(fx["dropShadow"], false);
+        let mut d = Dialog::new(ID, json!({"fx": fx}));
+        set(&mut d, &["dropShadow", "distance"], json!(7.0));
+        assert_eq!(d.fields.get("fx"), Some(&json!({"dropShadow": {"distance": 7.0}, "opacity": 0.5})));
+
+        let mut fx = Value::Null;
+        turn_on(&mut fx, "feather");
+        assert_eq!(fx, json!({"feather": 9.0}));
+    }
 
     #[test]
     fn setting_an_empty_path_changes_nothing() {

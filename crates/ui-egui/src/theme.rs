@@ -272,31 +272,57 @@ impl Tokens {
 }
 
 /// Install the UI fonts for the interface language `lang` (it orders the CJK fallbacks).
-/// Returns false while the installed fonts are still being cataloged: the built-in faces are
-/// installed without waiting, and the caller installs again once they are (see
-/// [`system_fonts_ready`]) to add the installed faces for the scripts they lack.
+/// Returns false while the desktop worker prepares the installed fallbacks. The first frame
+/// uses the cached bundled faces.
 pub fn install_fonts(ctx: &egui::Context, lang: &str) -> bool {
-    let lantern = lantern_design_fonts::LANTERN_FONTS;
-    let mut defs = font_definitions(lantern, lang);
-    let system = system_ui_fonts();
-    let found = system.is_some();
-    if let Some(system) = &system {
-        add_system_fallbacks(&mut defs, system, lang);
+    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    {
+        let prepared = UI_FONT_DEFINITIONS.get();
+        let index = match cjk_script(lang) {
+            "Hans" => 1,
+            "Hant" => 2,
+            "Kore" => 3,
+            _ => 0,
+        };
+        let defs = prepared.and_then(Option::as_ref).map_or_else(|| bundled_ui_fonts(lang), |defs| &defs[index]);
+        ctx.set_fonts(defs.clone());
+        prepared.is_some()
     }
-    ctx.set_fonts(defs);
-    found
+    #[cfg(any(target_arch = "wasm32", test))]
+    {
+        let lantern = lantern_design_fonts::LANTERN_FONTS;
+        #[cfg(test)]
+        let mut defs = font_definitions(lantern, lang);
+        #[cfg(not(test))]
+        let mut defs = bundled_ui_fonts(lang).clone();
+        let db = lantern_design_fonts::FontDb::global();
+        // Tests install controlled faces, so they must see the current database on every call.
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let _ = db.load_system_fonts();
+        add_system_fallbacks(&mut defs, &installed_ui_fonts(db, lantern), lang);
+        ctx.set_fonts(defs);
+        true
+    }
 }
 
 /// Whether [`install_fonts`] would find the installed fonts cataloged.
 pub fn system_fonts_ready() -> bool {
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-    return SYSTEM_FACES.get().is_some();
+    return UI_FONT_DEFINITIONS.get().is_some();
     #[cfg(any(target_arch = "wasm32", test))]
     return true;
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-static SYSTEM_FACES: std::sync::OnceLock<Vec<SystemFont>> = std::sync::OnceLock::new();
+static UI_FONT_DEFINITIONS: std::sync::OnceLock<Option<[FontDefinitions; 4]>> = std::sync::OnceLock::new();
+
+#[cfg(not(test))]
+fn bundled_ui_fonts(lang: &str) -> &'static FontDefinitions {
+    static JAPANESE: std::sync::OnceLock<FontDefinitions> = std::sync::OnceLock::new();
+    static CHINESE: std::sync::OnceLock<FontDefinitions> = std::sync::OnceLock::new();
+    let (defs, lang) = if matches!(cjk_script(lang), "Hans" | "Hant") { (&CHINESE, "zh") } else { (&JAPANESE, "ja") };
+    defs.get_or_init(|| font_definitions(lantern_design_fonts::LANTERN_FONTS, lang))
+}
 
 /// Catalog installed fonts and load the UI fallback files after bundled fonts have had a frame.
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
@@ -305,14 +331,20 @@ pub(crate) fn start_system_ui_fonts(ctx: &egui::Context) {
     START.call_once(|| {
         let ctx = ctx.clone();
         let result = std::thread::Builder::new().name("lantern-design-ui-fonts".into()).spawn(move || {
-            let _ = SYSTEM_FACES.set(std::panic::catch_unwind(|| {
-                installed_ui_fonts(lantern_design_fonts::FontDb::global(), lantern_design_fonts::LANTERN_FONTS)
-            }).unwrap_or_default());
+            let _ = UI_FONT_DEFINITIONS.set(std::panic::catch_unwind(|| {
+                let lantern = lantern_design_fonts::LANTERN_FONTS;
+                let system = installed_ui_fonts(lantern_design_fonts::FontDb::global(), lantern);
+                ["ja", "zh", "zh-hant", "ko"].map(|lang| {
+                    let mut defs = bundled_ui_fonts(lang).clone();
+                    add_system_fallbacks(&mut defs, &system, lang);
+                    defs
+                })
+            }).ok());
             ctx.request_repaint();
         });
         if let Err(e) = result {
             log::warn!("could not start loading installed UI fonts: {e}");
-            let _ = SYSTEM_FACES.set(Vec::new());
+            let _ = UI_FONT_DEFINITIONS.set(None);
         }
     });
 }
@@ -391,20 +423,6 @@ const SYSTEM_UI_FONTS: &[(&str, char, &[&str])] = &[
 /// Traditional Chinese (font names in the font menus), Indic, Southeast Asian and other scripts
 /// in any build. egui can't find system fonts itself; the document font scan (not on the web)
 /// does.
-fn system_ui_fonts() -> Option<Vec<SystemFont>> {
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-    return SYSTEM_FACES.get().cloned();
-    #[cfg(any(target_arch = "wasm32", test))]
-    {
-        let db = lantern_design_fonts::FontDb::global();
-        // Tests install controlled faces, so they must see the current database on every call.
-        #[cfg(all(test, not(target_arch = "wasm32")))]
-        let _ = db.load_system_fonts();
-        Some(installed_ui_fonts(db, lantern_design_fonts::LANTERN_FONTS))
-    }
-}
-
-/// The faces of [`SYSTEM_UI_FONTS`] that `db` has, for the scripts `lantern` doesn't cover.
 fn installed_ui_fonts(db: &lantern_design_fonts::FontDb, lantern: &[lantern_design_fonts::LanternFont]) -> Vec<SystemFont> {
     let mut faces: Vec<SystemFont> = Vec::new();
     for (script, sample, families) in SYSTEM_UI_FONTS {

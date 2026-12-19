@@ -89,7 +89,7 @@ fn render_png_page(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn export_command(app: &mut DesignApp, cmd: &str, path: &str, mut params: Value) -> Result<Value, String> {
+pub(super) fn export_command(app: &mut DesignApp, cmd: &str, path: &str, mut params: Value) -> Result<Value, String> {
     app.check_file_write_idle()?;
     let snapshot = lantern_design_engine::cmd::ExportSnapshot::capture(&mut app.session, cmd, &params)
         .map_err(|error| crate::i18n::engine_error(&app.ui.language, &error))?;

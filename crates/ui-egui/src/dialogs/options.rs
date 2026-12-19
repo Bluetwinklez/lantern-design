@@ -319,11 +319,14 @@ pub fn layer_options(app: &DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
 }
 
 pub fn confirm_layer_options(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
-    let mut p = json!({"id": d.fields.get("id").cloned().unwrap_or(Value::Null), "name": d.s("name"), "color": d.fields.get("rgb").cloned().unwrap_or(Value::Null)});
+    let mut p = Map::new();
+    p.insert("id".into(), d.fields.get("id").cloned().unwrap_or(Value::Null));
+    p.insert("name".into(), json!(d.s("name")));
+    p.insert("color".into(), d.fields.get("rgb").cloned().unwrap_or(Value::Null));
     for k in ["visible", "locked", "printable", "showGuides", "lockGuides", "suppressWrapWhenHidden"] {
-        p[k] = json!(d.b(k));
+        p.insert(k.into(), json!(d.b(k)));
     }
-    app.run("layer.set", p)
+    app.run("layer.set", Value::Object(p))
 }
 
 #[cfg(test)]

@@ -447,7 +447,7 @@ impl ExportSnapshot {
         match id {
             "file.exportPdf" | "file.exportEpub" | "file.exportFixedEpub" | "file.exportIdml"
             | "file.exportHtml" | "file.exportPptx" | "file.exportXml" | "file.exportText" | "file.printBooklet"
-            | "file.exportBatch" | "file.package" | "file.print" => {
+            | "file.exportBatch" | "file.package" | "file.print" | "swatch.save" => {
                 find_command(id).ok_or_else(|| crate::EngineError::UnknownCommand(id.into()))
             }
             _ => Err(bad(id, "unsupported background export")),

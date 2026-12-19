@@ -89,10 +89,11 @@ pub struct Services {
     /// pointer events fills no frame: an image loads the place cursor, and other files land in the
     /// middle of the view (`canvas::drop_point`).
     pub pointer: Option<PointerFn>,
-    /// Documents the person opens (File › Open, Open Recent, a drop, the operating system) are
-    /// read on a worker thread while the UI keeps running, with "Opening …" in the status line.
-    /// Off: they open within the command, as scripts' opens always do.
+    /// Use native file workers for user-initiated document opens, drop inspection, PDF
+    /// placement inspection and script file loading. Control commands open synchronously.
     pub open_in_background: bool,
     /// Run native menu saves on a worker and complete them on a later frame.
     pub save_in_background: bool,
+    /// Allow native export workers to write filesystem paths directly, independently of saves.
+    pub export_in_background: bool,
 }

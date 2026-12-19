@@ -98,11 +98,59 @@ fn report_err(app: &mut DesignApp, feature: &str, e: String) -> Result<serde_jso
     Ok(serde_json::Value::Null)
 }
 
-/// Scripts › Load…: the chosen script becomes a new, selected one. Read through the host's
-/// reader, like every other file the UI opens: this crate has no file system of its own.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct ScriptLoad {
+    path: String,
+    selection: egui::Id,
+    read: std::sync::mpsc::Receiver<Result<String, String>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn poll_script_loads(app: &mut DesignApp) {
+    use std::sync::mpsc::TryRecvError;
+
+    while let Some(load) = app.script_loads.pop_front() {
+        let result = match load.read.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => {
+                app.script_loads.push_front(load);
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err(script_read_error(app, &load.path)),
+        };
+        finish_script_load(app, &load.path, load.selection, result);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn script_read_error(app: &DesignApp, path: &str) -> String {
+    crate::i18n::tr(&app.ui.language, "{path}: the file could not be read").replace("{path}", path)
+}
+
+/// Scripts › Load…: the chosen script becomes a new, selected one.
 fn load_script(app: &mut DesignApp, path: &str, sel_id: egui::Id) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.opens_in_background() {
+        let worker_path = path.to_owned();
+        let failed = script_read_error(app, path);
+        match crate::app::opening::spawn_file_job("lantern-design-script-load", app.egui_ctx.clone(), failed, move || {
+            let bytes = lantern_design_engine::io::read_file(worker_path)?;
+            String::from_utf8(bytes).map_err(|e| e.to_string())
+        }) {
+            Ok(read) => app.script_loads.push_back(ScriptLoad { path: path.to_owned(), selection: sel_id, read }),
+            Err(error) => {
+                let message = crate::i18n::tr(&app.ui.language, "Could not start opening the file");
+                app.status_error("Scripts", format!("{path}: {message}: {error}"));
+            }
+        }
+        return;
+    }
     let read = app.services.read.as_mut().map_or_else(|| Err("no file access".to_string()), |r| r(path));
-    match read.and_then(|bytes| String::from_utf8(bytes).map_err(|e| e.to_string())) {
+    finish_script_load(app, path, sel_id, read.and_then(|bytes| String::from_utf8(bytes).map_err(|e| e.to_string())));
+}
+
+fn finish_script_load(app: &mut DesignApp, path: &str, sel_id: egui::Id, result: Result<String, String>) {
+    match result {
         Ok(text) => {
             let name = std::path::Path::new(path).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Script".into());
             app.ui.scripts.push((name, text));

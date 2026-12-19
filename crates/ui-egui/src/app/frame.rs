@@ -41,6 +41,11 @@ impl DesignApp {
         if self.fonts_ready && !self.host_order_pending() {
             #[cfg(not(target_arch = "wasm32"))]
             self.handle_file_dialog_answers();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.poll_drop_inspections();
+                crate::panels::library::poll_script_loads(self);
+            }
             self.drain_inbox();
             self.open_os_documents();
             #[cfg(not(target_arch = "wasm32"))]

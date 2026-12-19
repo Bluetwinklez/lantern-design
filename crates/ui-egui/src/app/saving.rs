@@ -211,6 +211,26 @@ mod tests {
     }
 
     #[test]
+    fn swatch_export_uses_a_worker_with_background_saves_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Swatches.ase");
+        let services = crate::Services { export_in_background: true, ..Default::default() };
+        let mut app = DesignApp::new(Session::new(), services);
+        app.run("file.new", json!({})).unwrap();
+        let synchronous = app.run("swatch.save", json!({})).unwrap();
+        let expected = lantern_design_engine::cmd::base64_decode(synchronous["base64"].as_str().unwrap());
+        assert_eq!(app.run("app.saveSwatches", json!({"path": path})).unwrap()["waiting"], true);
+        let ctx = egui::Context::default();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.exporting.is_some() {
+            app.poll_exporting(&ctx);
+            assert!(Instant::now() < deadline, "swatch export worker did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(std::fs::read(path).unwrap(), expected);
+    }
+
+    #[test]
     fn control_saves_reject_an_in_flight_background_save() {
         use crate::control::{ControlRequest, Outcome, handle};
 
@@ -409,7 +429,7 @@ pub(crate) struct Exporting {
 
 impl DesignApp {
     pub(crate) fn background_exports_enabled(&self) -> bool {
-        self.services.save_in_background && !self.in_control
+        (self.services.export_in_background || self.services.save_in_background) && !self.in_control
     }
 
     pub(crate) fn check_file_write_idle(&self) -> Result<(), String> {

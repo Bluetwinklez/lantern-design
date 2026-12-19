@@ -15,7 +15,7 @@ mod clipboard;
 mod commands;
 mod control;
 pub(crate) mod file_dialogs;
-mod files;
+pub(crate) mod files;
 mod frame;
 mod ime;
 mod input;
@@ -50,6 +50,10 @@ impl DesignApp {
             inspecting_pdf: None,
             #[cfg(not(target_arch = "wasm32"))]
             prepared_pdf: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            script_loads: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            drop_inspections: Default::default(),
             pending_pdf_rest: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             file_dialogs: file_dialogs::new_dialogs(dialog_wake.clone()),

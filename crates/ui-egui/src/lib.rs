@@ -159,6 +159,10 @@ pub struct DesignApp {
     inspecting_pdf: Option<app::placing_pdf::InspectingPdf>,
     #[cfg(not(target_arch = "wasm32"))]
     prepared_pdf: Option<app::placing_pdf::NativePdf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    script_loads: std::collections::VecDeque<panels::library::ScriptLoad>,
+    #[cfg(not(target_arch = "wasm32"))]
+    drop_inspections: std::collections::VecDeque<app::files::DropInspection>,
     /// The files of the batch after `pending_pdf`, which wait for its Import Options.
     pending_pdf_rest: Vec<ImportedFile>,
     /// File and message dialogs: asked for during a frame, shown by the host at its end, answered

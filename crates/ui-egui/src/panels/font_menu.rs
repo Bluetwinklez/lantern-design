@@ -117,9 +117,9 @@ fn kinds(ctx: &egui::Context, fonts: &lantern_design_fonts::ScopedFonts<'static>
         let (job_ctx, job_kinds, job_fonts) = (ctx.clone(), shared.clone(), fonts.clone());
         let job = move || read_kinds(&job_ctx, &job_kinds, &job_fonts, scope);
         #[cfg(not(target_arch = "wasm32"))]
-        if std::thread::Builder::new().name("font-kinds".into()).spawn(job).is_err() {
-            // No thread to spare: read them here.
-            read_kinds(ctx, &shared, fonts, scope);
+        if let Err(error) = std::thread::Builder::new().name("font-kinds".into()).spawn(job) {
+            log::warn!("could not start reading font kinds: {error}");
+            lock(&shared).done = true;
         }
         // The web has no threads, and only its few bundled fonts.
         #[cfg(target_arch = "wasm32")]

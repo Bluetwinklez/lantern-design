@@ -525,6 +525,10 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                     run_ui(app, "app.saveSwatches", &with_path(&p, "path", path)).unwrap_or(Ok(Value::Null))
                 }));
             };
+            #[cfg(not(target_arch = "wasm32"))]
+            if app.background_exports_enabled() {
+                return Some(super::export::export_command(app, "swatch.save", &path, json!({})));
+            }
             let r = match app.run("swatch.save", json!({})) {
                 Ok(r) => r,
                 Err(e) => return Some(Err(e)),

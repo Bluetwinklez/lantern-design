@@ -7,6 +7,25 @@ use crate::Inbox;
 #[cfg(test)]
 use crate::test_window;
 
+type DropPaths = Vec<(String, Option<egui::Pos2>)>;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct DropInspection {
+    paths: DropPaths,
+    generation: crate::InputGeneration,
+    read: Option<std::sync::mpsc::Receiver<Result<Vec<bool>, ()>>>,
+}
+
+fn sniff_drop_document(path: &str) -> bool {
+    needs_drop_sniff(path)
+        && lantern_design_engine::io::read_capped(path, lantern_design_engine::cmd::DOCUMENT_SNIFF_BYTES)
+            .is_ok_and(|bytes| lantern_design_engine::cmd::is_document(&bytes))
+}
+
+fn needs_drop_sniff(path: &str) -> bool {
+    std::path::Path::new(path).extension().is_none()
+}
+
 impl DesignApp {
     /// Ask the host for a file to open (`open`) or place (`place`). A native dialog answers on a
     /// later frame ([`Self::open_picked`]); in a browser the file arrives through the inbox.
@@ -392,14 +411,71 @@ impl DesignApp {
     /// Import Options, an alert): unlike File › Place with several chosen, nothing waits for a
     /// PDF's options to be confirmed.
     pub fn open_dropped_batch(&mut self, drops: Vec<(String, Option<egui::Pos2>)>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.opens_in_background()
+            && (!self.drop_inspections.is_empty() || drops.iter().any(|(path, _)| needs_drop_sniff(path)))
+        {
+            if let Err(error) = self.inspect_drops(drops) {
+                self.status(error);
+            }
+            return;
+        }
+        self.apply_dropped_batch(drops, |_, path| sniff_drop_document(path));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn inspect_drops(&mut self, paths: DropPaths) -> Result<Value, String> {
+        let generation = self.input_generation();
+        let read = if paths.iter().any(|(path, _)| needs_drop_sniff(path)) {
+            let names: Vec<_> = paths.iter().map(|(path, _)| path.clone()).collect();
+            Some(
+                super::opening::spawn_file_job("lantern-design-drop-inspect", self.egui_ctx.clone(), (), move || {
+                    Ok(names.iter().map(|path| sniff_drop_document(path)).collect())
+                })
+                .map_err(|error| format!("{}: {error}", crate::i18n::tr(&self.ui.language, "Could not start opening the file")))?,
+            )
+        } else {
+            None
+        };
+        self.drop_inspections.push_back(DropInspection { paths, generation, read });
+        Ok(Value::Null)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn poll_drop_inspections(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+
+        while let Some(drop) = self.drop_inspections.pop_front() {
+            if drop.generation != self.input_generation() {
+                continue;
+            }
+            let inspected = match drop.read.as_ref().map(|read| read.try_recv()) {
+                Some(Ok(Ok(documents))) => Some(documents),
+                Some(Err(TryRecvError::Empty)) => {
+                    self.drop_inspections.push_front(drop);
+                    return;
+                }
+                Some(Ok(Err(())) | Err(TryRecvError::Disconnected)) => {
+                    if let Some((path, _)) = drop.paths.first() {
+                        self.status(crate::i18n::tr(&self.ui.language, "{path}: the file could not be read").replace("{path}", path));
+                    }
+                    continue;
+                }
+                None => None,
+            };
+            self.apply_dropped_batch(drop.paths, |index, _| inspected.as_ref().and_then(|documents| documents.get(index)).copied().unwrap_or(false));
+        }
+    }
+
+    fn apply_dropped_batch(&mut self, drops: DropPaths, mut document: impl FnMut(usize, &str) -> bool) {
         let several = drops.iter().filter(|(p, _)| is_cursor_image(p)).count() > 1;
         // Only the first graphic of a drop fills the frame under the pointer.
         let mut frame_free = true;
         let mut images = Vec::new();
         // `None` at the end flushes the images left.
-        for drop in drops.into_iter().map(Some).chain([None]) {
+        for drop in drops.into_iter().enumerate().map(Some).chain([None]) {
             if several
-                && let Some((path, _)) = &drop
+                && let Some((_, (path, _))) = &drop
                 && is_cursor_image(path)
             {
                 images.push(path.clone());
@@ -409,12 +485,12 @@ impl DesignApp {
             if !images.is_empty() {
                 let _ = self.place_paths(std::mem::take(&mut images));
             }
-            let Some((path, pointer)) = drop else { break };
+            let Some((index, (path, pointer))) = drop else { break };
             if self.ui.dialog.is_some() {
                 self.status(crate::i18n::tr(&self.ui.language, "Place cancelled while a dialog is open"));
                 return;
             }
-            let _ = self.place_dropped(&path, pointer, &mut frame_free);
+            let _ = self.place_classified_drop(&path, pointer, &mut frame_free, document(index, &path));
         }
     }
 
@@ -422,6 +498,10 @@ impl DesignApp {
     /// it; elsewhere an image is placed where it lands (or queued when the place cursor holds images), and another graphic's top left lands
     /// where the file was dropped on the canvas; text goes to a new frame on the document page there.
     pub fn open_dropped_at(&mut self, path: &str, pointer: Option<egui::Pos2>) -> Result<Value, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.opens_in_background() && (!self.drop_inspections.is_empty() || needs_drop_sniff(path)) {
+            return self.inspect_drops(vec![(path.to_owned(), pointer)]);
+        }
         self.place_dropped(path, pointer, &mut true)
     }
 
@@ -430,14 +510,14 @@ impl DesignApp {
     /// the pointer when there is none, and clears the flag, so the files after it land at the
     /// pointer instead of replacing that graphic.
     pub(crate) fn place_dropped(&mut self, path: &str, pointer: Option<egui::Pos2>, frame_free: &mut bool) -> Result<Value, String> {
+        self.place_classified_drop(path, pointer, frame_free, sniff_drop_document(path))
+    }
+
+    fn place_classified_drop(&mut self, path: &str, pointer: Option<egui::Pos2>, frame_free: &mut bool, document: bool) -> Result<Value, String> {
         if lantern_file_formats::detect(path, &[]) == Some(lantern_file_formats::Format::Ase) {
             return self.run("swatch.load", json!({"path": path}));
         }
-        let document = opens_as_document(path)
-            || (std::path::Path::new(path).extension().is_none()
-                && lantern_design_engine::io::read_capped(path, lantern_design_engine::cmd::DOCUMENT_SNIFF_BYTES)
-                    .is_ok_and(|b| lantern_design_engine::cmd::is_document(&b)));
-        if document {
+        if document || opens_as_document(path) {
             return self.open_document(path.to_string());
         }
         // A graphic dropped on a frame that takes one fills it, as File > Place does. Text keeps
@@ -713,6 +793,36 @@ pub fn opens_as_document(name: &str) -> bool {
         lantern_design_engine::cmd::detect_format(name, &[]),
         Some(lantern_file_formats::Format::LanternDesign | lantern_file_formats::Format::Idml | lantern_file_formats::Format::Indd)
     )
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn native_drop_classifies_extensionless_files_and_opens_legacy_files_in_order() {
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let services = Services { open_in_background: true, ..Default::default() };
+    let mut app = DesignApp::new(Session::new(), services);
+    app.run("file.new", json!({})).unwrap();
+    let result = app.run("file.serialize", json!({})).unwrap();
+    let bytes = lantern_design_engine::cmd::base64_decode(result["base64"].as_str().unwrap());
+    let paths = ["Brochure", "Brochure.designcraft", "Brochure.dcdoc"].map(|name| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, &bytes).unwrap();
+        path.to_string_lossy().into_owned()
+    });
+    app.open_dropped_batch(paths.iter().cloned().map(|path| (path, None)).collect());
+    assert!(app.opening.is_empty(), "the batch waits for the sniff result");
+    let ctx = egui::Context::default();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.drop_inspections.is_empty() || !app.opening.is_empty() {
+        app.poll_drop_inspections();
+        app.poll_opening(&ctx);
+        assert!(Instant::now() < deadline, "drop workers did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let opened: Vec<_> = app.session.documents().iter().filter_map(|doc| doc.path.as_deref()).collect();
+    assert_eq!(opened, paths.iter().map(String::as_str).collect::<Vec<_>>());
 }
 
 #[cfg(test)]
