@@ -7,8 +7,9 @@
 //!
 //! Zoom levels follow the canvas: 100% on a 2880×1800 HiDPI canvas is 2 device pixels per point.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::Instant;
 
 use lantern_design_compose::Cache;
@@ -45,23 +46,80 @@ fn load_average() -> Option<f64> {
     text.split_whitespace().map(|t| t.trim_matches(|c| c == '{' || c == '}')).find_map(|t| t.parse().ok())
 }
 
-/// Compose every story into a fresh cache on `threads` threads.
-fn compose_all(doc: &Document, threads: usize) -> Arc<Cache> {
+fn compose_serial(doc: &Document) -> Arc<Cache> {
     let cache = Arc::new(Cache::new());
-    let ids: Vec<StoryId> = doc.stories.keys().copied().collect();
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|s| {
-        for _ in 0..threads.max(1) {
-            s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(id) = ids.get(i) else { break };
-                    drop(cache.get(doc, *id, None));
-                }
-            });
-        }
-    });
+    for &id in doc.stories.keys() {
+        drop(cache.get(doc, id, None));
+    }
     cache
+}
+
+fn compose_threads(stories: usize, text_bytes: usize, cores: usize) -> usize {
+    // Budget at least 8 KiB of top-level story text per worker to amortize dispatch and shared
+    // cache contention. Also bound the pool on hosts with many cores.
+    const BYTES_PER_WORKER: usize = 8 * 1024;
+    cores.min(8).min(stories).min(text_bytes / BYTES_PER_WORKER).max(1)
+}
+
+struct ComposeBatch {
+    cache: Arc<Cache>,
+    next: AtomicUsize,
+    // Disconnect the completion channel when the last worker releases this batch, even on unwind.
+    _done: mpsc::Sender<()>,
+}
+
+fn time_compose(runs: usize, mut compose: impl FnMut() -> Arc<Cache>) -> (f64, Arc<Cache>) {
+    let mut cache = Arc::new(Cache::new());
+    let ms = median_ms(runs, || cache = compose());
+    (ms, cache)
+}
+
+fn time_pooled_compose(doc: &Document, runs: usize, threads: usize) -> Option<(f64, Arc<Cache>)> {
+    let ids: Vec<StoryId> = doc.stories.keys().copied().collect();
+    // Start one pool for all cold-cache repetitions. Scoped workers borrow the document
+    // and shut down before rendering, when their senders are dropped and the scope joins them.
+    thread::scope(|scope| {
+        let ids = ids.as_slice();
+        let workers: Vec<_> = (0..threads)
+            .filter_map(|_| {
+                let (send, receive) = mpsc::channel::<Arc<ComposeBatch>>();
+                let _worker = thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        for batch in receive {
+                            while let Some(&id) = ids.get(batch.next.fetch_add(1, Ordering::Relaxed)) {
+                                drop(batch.cache.get(doc, id, None));
+                            }
+                        }
+                    })
+                    .ok()?;
+                Some(send)
+            })
+            .collect();
+        (workers.len() > 1).then(|| {
+            time_compose(runs, || {
+                let (done, finished) = mpsc::channel();
+                let cache = Arc::new(Cache::new());
+                let batch = Arc::new(ComposeBatch { cache: cache.clone(), next: AtomicUsize::new(0), _done: done });
+                for worker in &workers {
+                    // The scope propagates any worker panic after the senders are dropped.
+                    let _ = worker.send(batch.clone());
+                }
+                drop(batch);
+                let _ = finished.recv();
+                cache
+            })
+        })
+    })
+}
+
+/// Return the automatic and 1-thread cold-compose medians, plus the automatic run's cache.
+fn measure_compose(doc: &Document, runs: usize, text_bytes: usize, cores: usize) -> (f64, f64, Arc<Cache>) {
+    let threads = compose_threads(doc.stories.len(), text_bytes, cores);
+    let pooled = if threads > 1 { time_pooled_compose(doc, runs, threads) } else { None };
+    let (serial_ms, serial_cache) = time_compose(runs, || compose_serial(doc));
+    // When both rows use the serial path, share its timing so clock noise cannot create a difference.
+    let (auto_ms, cache) = pooled.unwrap_or((serial_ms, serial_cache));
+    (auto_ms, serial_ms, cache)
 }
 
 /// All spreads stacked vertically, centred on x = 0 (like the canvas).
@@ -106,14 +164,14 @@ fn measure(doc: &Document, runs: usize) -> Result<Vec<Row>, String> {
     let chars: usize = doc.stories.values().map(|s| s.text.len()).sum();
     // Budget: 250 ms per 300k characters (MT), scaled to this document.
     let compose_budget = 250.0 * (chars as f64 / 300_000.0).max(1.0);
-    let mut cache = Arc::new(Cache::new());
+    let (auto_ms, serial_ms, cache) = measure_compose(doc, runs.min(3), chars, cores);
     row(
         &mut rows,
         format!("compose all stories cold, MT ({} stories, {}k chars)", doc.stories.len(), chars / 1000),
-        median_ms(runs.min(3), || cache = compose_all(doc, cores)),
+        auto_ms,
         Some(compose_budget),
     );
-    row(&mut rows, "compose all stories cold, 1 thread", median_ms(1, || drop(compose_all(doc, 1))), None);
+    row(&mut rows, "compose all stories cold, 1 thread", serial_ms, None);
 
     let placed = layout(doc);
     let all: Vec<Placed> = placed.iter().map(|p| p.0).collect();
@@ -373,4 +431,38 @@ pub fn bench(args: &[String]) -> Result<(), String> {
     outln!("{file}: {} pages, {} stories, {} assets (opened in {open:.0} ms)", doc.page_count(), doc.stories.len(), doc.assets.len());
     let rows = measure(&doc, runs)?;
     print("", &rows, noisy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Document, Rect, SpreadRef, compose_threads, measure_compose, time_pooled_compose};
+    use lantern_design_doc::build::NewDocument;
+
+    #[test]
+    fn sample_cold_compose_mt_is_no_slower_than_one_thread() {
+        let doc = lantern_design_engine::sample::magazine();
+        let text_bytes = doc.stories.values().map(|story| story.text.len()).sum();
+        assert!(doc.stories.len() > 1);
+        // Use the audit VM's core count regardless of the runner's available parallelism.
+        assert_eq!(compose_threads(doc.stories.len(), text_bytes, 5), 1);
+        let (mt_ms, one_thread_ms, cache) = measure_compose(&doc, 3, text_bytes, 5);
+        assert!(mt_ms <= one_thread_ms, "sample cold compose: MT {mt_ms:.2} ms, 1T {one_thread_ms:.2} ms");
+        assert!(doc.stories.keys().all(|&id| cache.composed_for(&doc, id).is_some()));
+    }
+
+    #[test]
+    fn pooled_cold_compose_populates_the_cache_on_repeated_runs() {
+        let mut doc = Document::new(&NewDocument::default());
+        let layer = doc.default_layer();
+        let text = "A paragraph to compose.\n".repeat(400);
+        for y in [0.0, 100.0] {
+            assert!(doc.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, y, 250.0, y + 90.0), layer, &text, Default::default()).is_ok());
+        }
+
+        let text_bytes = doc.stories.values().map(|story| story.text.len()).sum();
+        let threads = compose_threads(doc.stories.len(), text_bytes, 2);
+        assert_eq!(threads, 2);
+        assert!(time_pooled_compose(&doc, 3, threads)
+            .is_some_and(|(_, cache)| doc.stories.keys().all(|&id| cache.composed_for(&doc, id).is_some())));
+    }
 }
