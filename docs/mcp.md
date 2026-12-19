@@ -47,6 +47,9 @@ lantern-design --control 7979
 claude mcp add lantern-design-app -- lantern-design-cli mcp --connect 7979
 ```
 
+`mcp --connect`, `script --connect`, and `app --port` accept a port number, `localhost:PORT`, or a
+numeric loopback address by default. Pass `--allow-remote` to use any other host.
+
 Other MCP clients use the same command line, e.g. in a JSON config:
 
 ```json
@@ -99,6 +102,10 @@ CLI too. An independently installed CLI is unaffected, and the DMG adds nothing 
 
 ## Confining file access
 
+Headless MCP now uses the working directory it inherits from the MCP client as both its read and
+write root. Existing automation that uses files outside that directory must supply explicit roots
+or pass `--unrestricted` to restore unrestricted filesystem access.
+
 ```sh
 lantern-design-cli mcp --automation-read-root /work/project --automation-write-root /work/project/out
 lantern-design-cli mcp --automation-read-root /work/project --automation-read-root /work/shared-assets \
@@ -136,7 +143,6 @@ config works across the suite) keep the agent to the folders you give it:
   their common parent (which the roots don't grant). A folder given twice counts once.
 - Read and write access are separate. Give the same folder to both flags for both. A kind left out
   grants none of its access: with only `--automation-read-root` nothing can be written to disk.
-  Without either flag nothing changes.
 - A path is made absolute against the server's working directory, then its links are followed: a
   file (or folder) link that leads out of the roots is outside them. For a file that doesn't exist yet,
   its nearest existing folder's links are followed and the rest must be plain names, so `..` below a
@@ -154,7 +160,7 @@ config works across the suite) keep the agent to the folders you give it:
 - The roots must be existing folders; a missing one stops the server with an error. Each flag takes
   one folder per use (`--flag <dir>` or `--flag=<dir>`) and may be used again for more.
 
-The flags confine the in-process server, so `--connect` together with them is an error: the server
+The root flags and `--unrestricted` apply to the in-process server and conflict with `--connect`. The server
 would otherwise talk to an app that isn't confined. Lantern Design's desktop app has no equivalent flags
 yet, so a running app (`lantern-design --control`) is not confined. `--sample` is the operator's own
 choice and is opened before the roots apply.

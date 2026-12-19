@@ -7,11 +7,11 @@
 //!                                      # .rtf and .txt hold the story being edited or of the selected frame
 //! lantern-design-cli commands [FILTER]   # list commands (JSON), optionally only ids/labels/menus containing FILTER
 //! lantern-design-cli describe ID          # one command: label, menu, shortcut, parameters
-//! lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]
+//! lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT|HOST:PORT] [--allow-remote] [--save OUT] [--export OUT] [--keep-going]
 //!                                      # run a command script (crates/engine/src/script.rs): `$N.path` references
-//! lantern-design-cli app [--port PORT] COMMAND [JSON]   # run a command in the running app (lantern-design --control PORT)
-//! lantern-design-cli app [--port PORT] --method METHOD [JSON]   # any control-channel method (ui.screenshot, ui.render, …)
-//! lantern-design-cli mcp [--connect PORT] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]...
+//! lantern-design-cli app [--port PORT|HOST:PORT] [--allow-remote] COMMAND [JSON]   # run a command in the running app (lantern-design --control PORT)
+//! lantern-design-cli app [--port PORT|HOST:PORT] [--allow-remote] --method METHOD [JSON]   # any control-channel method (ui.screenshot, ui.render, …)
+//! lantern-design-cli mcp [--connect PORT|HOST:PORT] [--allow-remote] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]... [--unrestricted]
 //!                                      # MCP server over stdio (docs/mcp.md); the roots confine the files it reads and writes
 //! lantern-design-cli perf [--pages N] [--frames N] [--chars N] [--images N] [--runs N] [--strict]  # budgets on a synthetic stress document
 //! lantern-design-cli bench FILE [--runs N]  # the same measurements on one document
@@ -43,13 +43,14 @@ use lantern_design_engine::Session;
 use serde_json::{Value, json};
 
 /// The usage block. Shared by `--help` (stdout, success) and an unknown command (stderr, failure).
-const USAGE: &str = "usage: lantern-design-cli run [--in FILE | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--outline-text] [--export OUT] [--all-pages DIR]\n         (--page, --scale, --pdf-options and --outline-text apply to the exports that follow them)\n       lantern-design-cli commands [FILTER]\n       lantern-design-cli describe COMMAND\n       lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]\n       lantern-design-cli app [--port PORT] COMMAND [JSON] | --method METHOD [JSON]\n       lantern-design-cli mcp [--connect PORT] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]...\n         the roots confine every file the agent's commands read (open, placed images, data sources, libraries) and\n         write (save, export, package) to those folders, links followed. Each may be given more than once; a kind\n         left out grants none of its access.\n         They run the in-process server, so they conflict with --connect (a running app is not confined by them).\n       lantern-design-cli perf [--pages N] [--frames N] [--chars N] [--images N] [--runs N] [--strict]\n       lantern-design-cli bench FILE [--runs N]\n       lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a|ua] [--ua]  # built-in PDF/X checks (including visible unembedded fonts; the standard defaults to the file's own), or PDF/UA-1 with --ua\n       lantern-design-cli thumbnail FILE.ldesign OUT.png [SIZE]  # the saved first-page preview, at most SIZE px\n       lantern-design-cli links\n       lantern-design-cli --version";
+const USAGE: &str = "usage: lantern-design-cli run [--in FILE | --sample] [--cmd ID[=JSON]]... [--page N] [--scale S] [--pdf-options JSON] [--outline-text] [--export OUT] [--all-pages DIR]\n         (--page, --scale, --pdf-options and --outline-text apply to the exports that follow them)\n       lantern-design-cli commands [FILTER]\n       lantern-design-cli describe COMMAND\n       lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT|HOST:PORT] [--allow-remote] [--save OUT] [--export OUT] [--keep-going]\n       lantern-design-cli app [--port PORT|HOST:PORT] [--allow-remote] COMMAND [JSON] | --method METHOD [JSON]\n       lantern-design-cli mcp [--connect PORT|HOST:PORT] [--allow-remote] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]... [--unrestricted]\n         Control connections are loopback-only unless --allow-remote is given.\n         Headless MCP reads and writes within the working directory by default.\n         The roots confine every file the agent's commands read (open, placed images, data sources, libraries) and\n         write (save, export, package) to those folders, links followed. Each may be given more than once; a kind\n         left out grants none of its access.\n         --unrestricted permits file access outside the working directory and conflicts with explicit roots.\n         Root flags and --unrestricted apply to headless MCP and conflict with --connect.\n       lantern-design-cli perf [--pages N] [--frames N] [--chars N] [--images N] [--runs N] [--strict]\n       lantern-design-cli bench FILE [--runs N]\n       lantern-design-cli validate-pdf FILE.pdf [--standard x4|x1a|ua] [--ua]  # built-in PDF/X checks (including visible unembedded fonts; the standard defaults to the file's own), or PDF/UA-1 with --ua\n       lantern-design-cli thumbnail FILE.ldesign OUT.png [SIZE]  # the saved first-page preview, at most SIZE px\n       lantern-design-cli links\n       lantern-design-cli --version";
 
 /// `script --help`: the script syntax, otherwise only in `describe script.run` and docs/agents.md.
-const SCRIPT_HELP: &str = r#"usage: lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT] [--save OUT] [--export OUT] [--keep-going]
+const SCRIPT_HELP: &str = r#"usage: lantern-design-cli script [FILE|-] [--in FILE | --sample] [--connect PORT|HOST:PORT] [--allow-remote] [--save OUT] [--export OUT] [--keep-going]
 
 Runs a command script from FILE (stdin when FILE is `-` or missing), headless or, with
 --connect PORT, in the running app (lantern-design --control PORT).
+Control connections are loopback-only unless --allow-remote is given.
 
 Script text, one step per line:
   command.id {"param": 1}     also `command.id={json}`, or `command.id` alone
@@ -372,6 +373,8 @@ fn mcp(args: &[String]) -> Result<(), String> {
     use lantern_design_engine::file_access::{self, AutomationRoots};
     use lantern_design_mcp::{Backend, Headless, Remote, Server, control_addr};
     let mut connect: Option<String> = None;
+    let mut allow_remote = false;
+    let mut unrestricted = false;
     let mut sample = false;
     let mut roots_args = automation_args::AutomationArgs::default();
     let mut it = args.iter().cloned();
@@ -381,31 +384,40 @@ fn mcp(args: &[String]) -> Result<(), String> {
         }
         match a.as_str() {
             "--connect" => connect = Some(value(&a, it.next().as_ref())?),
+            "--allow-remote" => allow_remote = true,
+            "--unrestricted" => unrestricted = true,
             "--sample" => sample = true,
             other => {
-                return Err(format!(
-                    "unknown mcp option `{other}` (usage: lantern-design-cli mcp [--connect PORT] [--sample] [--automation-read-root DIR]... [--automation-write-root DIR]...)"
-                ));
+                return Err(format!("unknown mcp option `{other}`\n{}", usage_for("mcp")));
             }
         }
     }
     let read: Vec<&std::path::Path> = roots_args.read_roots.iter().map(std::path::PathBuf::as_path).collect();
     let write: Vec<&std::path::Path> = roots_args.write_roots.iter().map(std::path::PathBuf::as_path).collect();
-    let roots = AutomationRoots::new(&read, &write)?;
-    if roots.is_some() && connect.is_some() {
+    let has_roots = !read.is_empty() || !write.is_empty();
+    if has_roots && connect.is_some() {
         return Err("--automation-read-root and --automation-write-root confine the in-process server; a running app is not confined by them, \
 so drop --connect (or use --connect without the roots)"
             .into());
+    }
+    if unrestricted && (has_roots || connect.is_some()) {
+        return Err("--unrestricted is for headless MCP and conflicts with explicit automation roots and --connect".into());
     }
     let backend: Box<dyn Backend> = match connect {
         Some(c) => {
             let addr = control_addr(&c);
             Box::new(
-                Remote::connect(&addr)
+                Remote::connect_with_remote(&addr, allow_remote)
                     .map_err(|e| format!("cannot connect to the Lantern Design app at {addr}: {e} (start it with `lantern-design --control PORT`)"))?,
             )
         }
         None => {
+            let roots = if !has_roots && !unrestricted {
+                let cwd = std::path::Path::new(".");
+                AutomationRoots::new(&[cwd], &[cwd])?
+            } else {
+                AutomationRoots::new(&read, &write)?
+            };
             let mut h = Headless::with_document();
             // `--sample` is the operator's own choice, made before the roots come into force.
             if sample {
@@ -683,6 +695,7 @@ fn script(args: &[String]) -> Result<(), String> {
     let mut file: Option<String> = None;
     let mut setup: Vec<(String, Value)> = Vec::new();
     let mut connect: Option<String> = None;
+    let mut allow_remote = false;
     let mut save: Option<String> = None;
     let mut export: Vec<(Export, String)> = Vec::new();
     let mut keep_going = false;
@@ -697,6 +710,7 @@ fn script(args: &[String]) -> Result<(), String> {
             }
             "--sample" => setup.push(("file.newSample".into(), json!({}))),
             "--connect" => connect = Some(val()?),
+            "--allow-remote" => allow_remote = true,
             "--save" => save = Some(val()?),
             "--export" => {
                 let out = val()?;
@@ -724,7 +738,7 @@ fn script(args: &[String]) -> Result<(), String> {
         Some(c) => {
             let addr = control_addr(c);
             Box::new(
-                Remote::connect(&addr)
+                Remote::connect_with_remote(&addr, allow_remote)
                     .map_err(|e| format!("cannot connect to the Lantern Design app at {addr}: {e} (start it with `lantern-design --control PORT`)"))?,
             )
         }
@@ -784,18 +798,20 @@ fn script(args: &[String]) -> Result<(), String> {
 fn app(args: &[String]) -> Result<(), String> {
     use lantern_design_mcp::{Backend, Remote, control_addr};
     let mut port = "7979".to_string();
+    let mut allow_remote = false;
     let mut method: Option<String> = None;
     let mut rest: Vec<String> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--port" | "--connect" => port = it.next().cloned().ok_or("--port needs a value")?,
+            "--port" | "--connect" => port = value(a, it.next())?,
+            "--allow-remote" => allow_remote = true,
             "--method" => method = Some(it.next().cloned().ok_or("--method needs a value")?),
             _ => rest.push(a.clone()),
         }
     }
     let addr = control_addr(&port);
-    let mut r = Remote::connect(&addr)
+    let mut r = Remote::connect_with_remote(&addr, allow_remote)
         .map_err(|e| format!("cannot connect to the Lantern Design app at {addr}: {e} (start it with `lantern-design --control {port}`)"))?;
     let json_arg =
         |s: Option<&String>| -> Result<Value, String> { s.map_or(Ok(json!({})), |t| serde_json::from_str(t).map_err(|e| format!("bad JSON: {e}"))) };

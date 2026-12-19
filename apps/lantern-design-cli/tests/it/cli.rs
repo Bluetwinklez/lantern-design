@@ -480,7 +480,11 @@ fn raster_export_preserves_an_existing_reader_and_private_symlink_target() {
 /// Send `calls` (tool name, arguments) to `lantern-design-cli mcp <args>`; returns whether it exited
 /// cleanly, its stderr, and the stdout lines after `initialize`, one per call.
 fn mcp_session(args: &[&str], calls: &[(&str, serde_json::Value)]) -> (bool, String, Vec<serde_json::Value>) {
-    let mut child = cli().arg("mcp").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    mcp_session_with(cli(), args, calls)
+}
+
+fn mcp_session_with(mut command: Command, args: &[&str], calls: &[(&str, serde_json::Value)]) -> (bool, String, Vec<serde_json::Value>) {
+    let mut child = command.arg("mcp").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     {
         let stdin = child.stdin.as_mut().unwrap();
         writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#).unwrap();
@@ -576,11 +580,41 @@ fn mcp_automation_roots_confine_the_server() {
     assert_eq!(replies[0]["result"]["isError"], true);
     assert!(text(&replies[0]).contains("read authority is absent"), "{}", text(&replies[0]));
 
-    // No flags: nothing is confined.
-    let (success, _, replies) = mcp_session(&[], &calls[1..2]);
-    assert!(success);
+    // The explicit opt-out restores read and write access outside the roots.
+    let outside = [calls[1].clone(), calls[3].clone()];
+    let (success, stderr, replies) = mcp_session(&["--unrestricted"], &outside);
+    assert!(success, "{stderr}");
     assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
+    assert_eq!(replies[1]["result"]["isError"], false, "{}", replies[1]);
+    assert!(elsewhere.join("saved.ldesign").is_file());
     let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn mcp_defaults_to_the_working_directory_for_reads_and_writes() {
+    let base = std::env::temp_dir().join(format!("dc-cli-roots-cwd-{}", std::process::id()));
+    let work = base.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    make_document(&base.join("outside.ldesign"));
+    std::fs::copy(base.join("outside.ldesign"), work.join("inside.designcraft")).unwrap();
+    let calls = [
+        ("open_document", serde_json::json!({"path": "inside.designcraft"})),
+        ("save_document", serde_json::json!({"path": "./inside-copy.ldesign"})),
+        ("open_document", serde_json::json!({"path": base.join("outside.ldesign")})),
+        ("save_document", serde_json::json!({"path": base.join("outside-copy.ldesign")})),
+    ];
+    let mut command = cli();
+    command.current_dir(&work);
+    let (success, stderr, replies) = mcp_session_with(command, &[], &calls);
+    assert!(success, "{stderr}");
+    assert_eq!(replies.len(), calls.len());
+    assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
+    assert_eq!(replies[1]["result"]["isError"], false, "{}", replies[1]);
+    assert!(text(&replies[2]).contains("outside the read root"), "{}", replies[2]);
+    assert!(text(&replies[3]).contains("outside the write root"), "{}", replies[3]);
+    assert!(work.join("inside-copy.ldesign").is_file());
+    assert!(!base.join("outside-copy.ldesign").exists());
+    std::fs::remove_dir_all(base).unwrap();
 }
 
 /// #1552: each root flag may be given more than once. A path inside any root of its kind passes;
@@ -694,6 +728,8 @@ fn mcp_automation_root_flags_are_checked_up_front() {
     // The flags confine the in-process server, so they cannot be combined with --connect.
     fails(&["--connect", "7979", "--automation-read-root", dir], "--connect");
     fails(&["--automation-write-root", dir, "--connect", "7979"], "--connect");
+    fails(&["--unrestricted", "--connect", "7979"], "--unrestricted");
+    fails(&["--unrestricted", "--automation-read-root", dir], "--unrestricted");
     // #1552: a flag may be given again, but every folder it names must exist and be given.
     fails(&["--automation-read-root", dir, "--automation-read-root", missing.to_str().unwrap()], "cannot open the automation read root");
     fails(&["--automation-write-root", missing.to_str().unwrap(), "--automation-write-root", dir], "cannot open the automation write root");
@@ -714,6 +750,7 @@ fn usage_lists_the_automation_root_flags() {
     let out = cli().arg("--help").output().unwrap();
     let usage = String::from_utf8_lossy(&out.stdout);
     assert!(usage.contains("--automation-read-root DIR") && usage.contains("--automation-write-root DIR"), "{usage}");
+    assert!(usage.contains("--unrestricted") && usage.contains("--allow-remote"), "{usage}");
 }
 
 /// Width and height from a PNG's IHDR chunk.

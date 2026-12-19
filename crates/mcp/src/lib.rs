@@ -29,7 +29,7 @@ pub use tools::{ToolResult, call_tool, tool_definitions};
 /// Default control-channel port of the desktop app.
 pub const DEFAULT_PORT: u16 = 7979;
 
-/// `"7979"` → `"127.0.0.1:7979"`; `"host:port"` is kept as is.
+/// Expand a bare port to a loopback address. [`Remote`] validates the address when connecting.
 pub fn control_addr(s: &str) -> String {
     if s.parse::<u16>().is_ok() { format!("127.0.0.1:{s}") } else { s.to_string() }
 }

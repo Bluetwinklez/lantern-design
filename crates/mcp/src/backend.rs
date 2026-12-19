@@ -2,7 +2,7 @@
 //! Where MCP tool calls end up: a control-channel method call.
 
 use std::io::{self, BufRead, BufReader, Write};
-use std::net::{IpAddr, Ipv4Addr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use lantern_design_engine::control_token;
@@ -34,9 +34,15 @@ pub struct Remote {
 }
 
 impl Remote {
-    /// Connect to `addr` (`127.0.0.1:7979`), failing fast when nothing is listening.
+    /// Connect to a loopback control address, failing fast when nothing is listening.
     pub fn connect(addr: &str) -> std::io::Result<Self> {
-        let mut r = Self { addr: addr.to_string(), conn: None, token: None, next_id: 1 };
+        Self::connect_with_remote(addr, false)
+    }
+
+    /// Connect to a control address. Non-loopback addresses and hostname resolution require opt-in.
+    pub fn connect_with_remote(addr: &str, allow_remote: bool) -> io::Result<Self> {
+        let addr = connection_addr(addr, allow_remote)?;
+        let mut r = Self { addr, conn: None, token: None, next_id: 1 };
         r.reconnect()?;
         Ok(r)
     }
@@ -109,6 +115,23 @@ impl Remote {
     }
 }
 
+fn connection_addr(addr: &str, allow_remote: bool) -> io::Result<String> {
+    if allow_remote {
+        return Ok(addr.to_owned());
+    }
+    // Resolve localhost ourselves so neither this connection nor a reconnect depends on DNS.
+    let local = addr.rsplit_once(':').and_then(|(host, port)| {
+        if host.eq_ignore_ascii_case("localhost") {
+            port.parse::<u16>().ok().map(|port| SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+        } else {
+            addr.parse::<SocketAddr>().ok().filter(|socket| socket.ip().is_loopback())
+        }
+    });
+    local.map(|socket| socket.to_string()).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "expected a loopback control address (use --allow-remote for other hosts)")
+    })
+}
+
 impl Backend for Remote {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_id;
@@ -150,6 +173,17 @@ impl Backend for Remote {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn control_connections_require_loopback_unless_opted_in() {
+        for (addr, expected) in [("127.0.0.2:7979", "127.0.0.2:7979"), ("[::1]:7979", "[::1]:7979"), ("LOCALHOST:7979", "127.0.0.1:7979")] {
+            assert_eq!(connection_addr(addr, false).unwrap(), expected);
+        }
+        for addr in ["192.0.2.1:7979", "[2001:db8::1]:7979", "example.invalid:7979", "0.0.0.0:7979", "localhost:bad"] {
+            assert!(connection_addr(addr, false).is_err(), "{addr}");
+            assert_eq!(connection_addr(addr, true).unwrap(), addr);
+        }
+    }
 
     fn closed_remote() -> (Remote, String) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

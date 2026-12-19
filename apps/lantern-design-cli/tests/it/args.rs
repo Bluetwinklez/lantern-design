@@ -59,6 +59,20 @@ fn closed_port() -> String {
     port.to_string()
 }
 
+#[test]
+fn control_commands_reject_remote_hosts_by_default() {
+    let addr = "192.0.2.1:7979";
+    for args in [
+        vec!["mcp", "--connect", addr],
+        vec!["script", "-", "--connect", addr],
+        vec!["app", "--port", addr, "document.list"],
+        vec!["app", "--connect", addr, "document.list"],
+    ] {
+        let err = run(&args).failed(&format!("{args:?}"));
+        assert!(err.contains("expected a loopback control address") && err.contains("--allow-remote"), "{args:?}: {err}");
+    }
+}
+
 /// A directory of this test's own, removed when the test ends.
 fn temp_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("dc-args-{name}-{}", std::process::id()));
