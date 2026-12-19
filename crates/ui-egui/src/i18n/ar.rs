@@ -1,6 +1,15 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! Original Arabic interface translations, stored in logical Unicode order.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Document Canvas", "مساحة عمل المستند"),
+    ("Page Down selects the next frame. Page Up selects the previous frame.", "يحدد مفتاح Page Down الإطار التالي. يحدد مفتاح Page Up الإطار السابق."),
+    ("Page {page}", "الصفحة {page}"),
+    ("Selected table cells", "خلايا الجدول المحددة"),
+    ("Text cursor", "مؤشر النص"),
+    ("Selected text", "النص المحدد"),
+    ("Selected objects: {count}", "العناصر المحددة: {count}"),
+    ("Selected guides: {count}", "الأدلة المحددة: {count}"),
+    ("Selected page", "الصفحة المحددة"),
     ("Recovering documents…", "جارٍ استعادة المستندات…"),
     ("Export Presentation (.pptx)…", "تصدير عرض تقديمي (.pptx)…"),
     ("Import Shortcut Set from Text", "استيراد مجموعة اختصارات من نص"),

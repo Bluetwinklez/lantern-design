@@ -4,6 +4,15 @@
 //! Further terminology and in-context UI review is welcome.
 //! Uncatalogued keys fall back to English.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Document Canvas", "Dokumentumvászon"),
+    ("Page Down selects the next frame. Page Up selects the previous frame.", "A Page Down a következő, a Page Up az előző keretet jelöli ki."),
+    ("Page {page}", "{page}. oldal"),
+    ("Selected table cells", "Kijelölt táblázatcellák"),
+    ("Text cursor", "Szövegkurzor"),
+    ("Selected text", "Kijelölt szöveg"),
+    ("Selected objects: {count}", "Kijelölt objektumok: {count}"),
+    ("Selected guides: {count}", "Kijelölt segédvonalak: {count}"),
+    ("Selected page", "Kijelölt oldal"),
     ("Recovering documents…", "Dokumentumok helyreállítása…"),
     ("Import Shortcut Set from Text", "Gyorsbillentyűkészlet importálása szövegből"),
     ("Shortcut Set (Show Set text)", "Gyorsbillentyűkészlet (készlet megjelenítése, szöveg)"),

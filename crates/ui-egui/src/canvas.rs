@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::{DesignApp, ScreenMode, View, theme::Tokens};
 
+mod accessibility;
 mod caret;
 mod column_guides;
 mod frames;
@@ -292,6 +293,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     let clip = painter.clip_rect();
     let in_sight: Vec<&SpreadSlot> = visible_slots(&layout, ordered, &xf, clip)
         .iter().filter(|slot| in_view(&xf, clip, slot.bounds, 2.0)).collect();
+    accessibility::report(app, &resp, st, &layout, &in_sight, &xf, clip);
     // Page shadow: a hard 1.5 pt black offset on the right and bottom (InDesign 2026).
     for slot in &in_sight {
         let r = xf.rect(slot.bounds);

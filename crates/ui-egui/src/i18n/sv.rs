@@ -3,6 +3,15 @@
 //! Swedish software vocabulary; no other catalog and no proprietary localisation was used.
 //! AI-drafted with Claude Code; spot-checked by a native Swedish speaker, not every string reviewed.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Document Canvas", "Dokumentets arbetsyta"),
+    ("Page Down selects the next frame. Page Up selects the previous frame.", "Page Down markerar nästa ram. Page Up markerar föregående ram."),
+    ("Page {page}", "Sida {page}"),
+    ("Selected table cells", "Markerade tabellceller"),
+    ("Text cursor", "Textmarkör"),
+    ("Selected text", "Markerad text"),
+    ("Selected objects: {count}", "Markerade objekt: {count}"),
+    ("Selected guides: {count}", "Markerade stödlinjer: {count}"),
+    ("Selected page", "Markerad sida"),
     ("Recovering documents…", "Återställer dokument…"),
     ("Shortcut Set (Show Set text)", "Kortkommandouppsättning (Visa uppsättning, text)"),
     ("Clipping path from image", "Urklippsbana från bilden"),

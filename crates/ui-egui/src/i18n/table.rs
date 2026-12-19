@@ -1,6 +1,42 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 /// English → [German, French, Spanish, Japanese, Simplified Chinese].
 pub(super) const TABLE: &[(&str, [&str; 5])] = &[
+    ("Document Canvas", ["Dokumentarbeitsfläche", "Zone de travail du document", "Lienzo del documento", "ドキュメントキャンバス", "文档画布"]),
+    (
+        "Page Down selects the next frame. Page Up selects the previous frame.",
+        [
+            "Bild ab wählt den nächsten Rahmen aus. Bild auf wählt den vorherigen Rahmen aus.",
+            "Page suivante sélectionne le bloc suivant. Page précédente sélectionne le bloc précédent.",
+            "Av Pág selecciona el marco siguiente. Re Pág selecciona el marco anterior.",
+            "Page Down キーで次のフレームを選択します。Page Up キーで前のフレームを選択します。",
+            "按 Page Down 选择下一个框架。按 Page Up 选择上一个框架。",
+        ],
+    ),
+    ("Page {page}", ["Seite {page}", "Page {page}", "Página {page}", "ページ {page}", "第 {page} 页"]),
+    ("Selected table cells", ["Ausgewählte Tabellenzellen", "Cellules de tableau sélectionnées", "Celdas de tabla seleccionadas", "選択した表のセル", "选中的表格单元格"]),
+    ("Text cursor", ["Textcursor", "Curseur de texte", "Cursor de texto", "テキストカーソル", "文本光标"]),
+    ("Selected text", ["Ausgewählter Text", "Texte sélectionné", "Texto seleccionado", "選択したテキスト", "选中的文本"]),
+    (
+        "Selected objects: {count}",
+        [
+            "Ausgewählte Objekte: {count}",
+            "Objets sélectionnés : {count}",
+            "Objetos seleccionados: {count}",
+            "選択したオブジェクト: {count}",
+            "选中的对象：{count}",
+        ],
+    ),
+    (
+        "Selected guides: {count}",
+        [
+            "Ausgewählte Hilfslinien: {count}",
+            "Repères sélectionnés : {count}",
+            "Guías seleccionadas: {count}",
+            "選択したガイド: {count}",
+            "选中的参考线：{count}",
+        ],
+    ),
+    ("Selected page", ["Ausgewählte Seite", "Page sélectionnée", "Página seleccionada", "選択したページ", "选中的页面"]),
     ("Export Presentation (.pptx)…", ["Präsentation exportieren (.pptx) …", "Exporter une présentation (.pptx)…", "Exportar presentación (.pptx)…", "プレゼンテーション（.pptx）を書き出し…", "导出幻灯片（.pptx）…"]),
     ("Import Shortcut Set from Text", ["Tastaturbefehlssatz aus Text importieren", "Importer un jeu de raccourcis depuis un texte", "Importar conjunto de atajos desde texto", "テキストからショートカットセットを読み込む", "从文本导入快捷键集"]),
     ("Shortcut Set (Show Set text)", ["Tastaturbefehlssatz (Satz anzeigen, Text)", "Jeu de raccourcis (Afficher le jeu, texte)", "Conjunto de atajos (Mostrar conjunto, texto)", "ショートカットセット（セットを表示、テキスト）", "快捷键集（显示快捷键集文本）"]),

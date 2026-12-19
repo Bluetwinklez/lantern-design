@@ -5,6 +5,15 @@
 //! Portuguese, Japanese, Italian and Ukrainian tables has a row here, plus a few labels that only
 //! the code or the command table use.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Document Canvas", "დოკუმენტის სამუშაო არე"),
+    ("Page Down selects the next frame. Page Up selects the previous frame.", "Page Down აირჩევს შემდეგ ჩარჩოს. Page Up აირჩევს წინა ჩარჩოს."),
+    ("Page {page}", "გვერდი {page}"),
+    ("Selected table cells", "ცხრილის მონიშნული უჯრედები"),
+    ("Text cursor", "ტექსტის კურსორი"),
+    ("Selected text", "მონიშნული ტექსტი"),
+    ("Selected objects: {count}", "მონიშნული ობიექტები: {count}"),
+    ("Selected guides: {count}", "მონიშნული მიმმართველები: {count}"),
+    ("Selected page", "მონიშნული გვერდი"),
     ("Recovering documents…", "დოკუმენტები აღდგება…"),
     ("Shortcut Set (Show Set text)", "მალსახმობების ნაკრები (ნაკრების ჩვენების ტექსტი)"),
     ("Clipping path from image", "გამოსახულების ამოსაჭრელი კონტური"),

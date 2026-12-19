@@ -2,6 +2,15 @@
 //! Original Brazilian Portuguese interface translations, written from the English source
 //! using ordinary Brazilian Portuguese computing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Document Canvas", "Área de trabalho do documento"),
+    ("Page Down selects the next frame. Page Up selects the previous frame.", "Page Down seleciona o próximo quadro. Page Up seleciona o quadro anterior."),
+    ("Page {page}", "Página {page}"),
+    ("Selected table cells", "Células da tabela selecionadas"),
+    ("Text cursor", "Cursor de texto"),
+    ("Selected text", "Texto selecionado"),
+    ("Selected objects: {count}", "Objetos selecionados: {count}"),
+    ("Selected guides: {count}", "Guias selecionadas: {count}"),
+    ("Selected page", "Página selecionada"),
     ("Recovering documents…", "Recuperando documentos…"),
     ("Shortcut Set (Show Set text)", "Conjunto de atalhos (Mostrar conjunto, texto)"),
     ("Clipping path from image", "Caminho de recorte da imagem"),

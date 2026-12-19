@@ -4,6 +4,15 @@
 //! product's localization was used). Phrases shared with the MIT OR Apache-2.0 Czech catalogs of
 //! the Lantern siblings (Lantern Vector, Lantern Photo) are kept identical; see ASSETS.md for sources.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Document Canvas", "Plátno dokumentu"),
+    ("Page Down selects the next frame. Page Up selects the previous frame.", "Page Down vybere následující rámeček. Page Up vybere předchozí rámeček."),
+    ("Page {page}", "Stránka {page}"),
+    ("Selected table cells", "Vybrané buňky tabulky"),
+    ("Text cursor", "Textový kurzor"),
+    ("Selected text", "Vybraný text"),
+    ("Selected objects: {count}", "Vybrané objekty: {count}"),
+    ("Selected guides: {count}", "Vybraná vodítka: {count}"),
+    ("Selected page", "Vybraná stránka"),
     ("Recovering documents…", "Obnovování dokumentů…"),
     ("Export Presentation (.pptx)…", "Exportovat prezentaci (.pptx)…"),
     ("Import Shortcut Set from Text", "Importovat sadu zkratek z textu"),

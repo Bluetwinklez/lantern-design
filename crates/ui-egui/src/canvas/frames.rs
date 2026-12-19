@@ -357,6 +357,13 @@ pub(super) fn layer_color(doc: &Document, it: &Item) -> Color32 {
     doc.layer(it.layer).map(|l| c32(l.color)).unwrap_or(Color32::from_rgb(79, 153, 255))
 }
 
+pub(super) fn caret_frame(app: &DesignApp, doc: &Document, text: lantern_design_doc::TextSel) -> Option<lantern_design_doc::ItemId> {
+    text.frame.or_else(|| {
+        let composed = app.session.cache.get(doc, text.story, None);
+        compose::caret(&composed, text.focus).and_then(|caret| composed.frames.get(caret.0)).map(|frame| frame.frame)
+    })
+}
+
 /// Draw selection chrome; returns the selection's screen bounds (for the Contextual Task Bar).
 pub(super) fn draw_selection(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Document, layout: &CanvasLayout) -> Option<Rect> {
     let st = app.session.active()?;
@@ -365,10 +372,7 @@ pub(super) fn draw_selection(app: &DesignApp, painter: &egui::Painter, xf: &Xf, 
     // Text selection / caret.
     if let Some(ts) = sel.text {
         draw_text_selection(app, painter, xf, doc, layout, ts, sel.cells);
-        let fid = ts.frame.or_else(|| {
-            let cs = app.session.cache.get(doc, ts.story, None);
-            compose::caret(&cs, ts.focus).and_then(|c| cs.frames.get(c.0)).map(|f| f.frame)
-        });
+        let fid = caret_frame(app, doc, ts);
         if let Some(fid) = fid
             && let (Some(it), Some((a, _))) = (doc.item(fid), item_canvas_xf(doc, layout, fid))
         {

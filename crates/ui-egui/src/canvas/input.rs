@@ -410,10 +410,14 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
     if resp.clicked() || resp.drag_started() {
         resp.request_focus();
     }
-    // Arrow keys, Tab and Escape belong to the canvas (caret, nudge, tab character, deselect).
+    if resp.gained_focus() && !menu_open && !modal_open(app) {
+        app.focus_pane = app.pane;
+    }
+    // Arrow keys and Escape belong to the canvas (caret, nudge, deselect). Tab belongs to
+    // the text tool while editing; otherwise it can move focus out of the canvas.
     // Without the lock egui moves focus to a neighbouring widget, and the next Space or Return
     // clicks it while typing still reaches the text.
-    let lock = egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true };
+    let lock = egui::EventFilter { tab: wants_text, horizontal_arrows: true, vertical_arrows: true, escape: true };
     ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, lock));
     // Keyboard for the active tool. A field focused when the frame began keeps this frame's keys.
     let field_id = field_focused_id(ui.ctx());
@@ -493,7 +497,20 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
                     crate::menus::activate(app, id, &params);
                 }
             }
-            egui::Event::Key { key, pressed: true, modifiers, .. } => tool_key(app, key, modifiers, vi),
+            egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                if matches!(key, egui::Key::PageUp | egui::Key::PageDown)
+                    && modifiers == egui::Modifiers::NONE
+                    && resp.has_focus()
+                    && !field
+                    && !wants_text
+                    && !down
+                    && !app.session.tool_busy()
+                {
+                    super::accessibility::step_frame(app, key == egui::Key::PageDown);
+                } else {
+                    tool_key(app, key, modifiers, vi);
+                }
+            }
             _ => {}
         }
     }

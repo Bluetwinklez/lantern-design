@@ -238,7 +238,7 @@ fn panel_options_size_and_arrange_the_panel() {
     app.run("layout.parents.new", json!({"prefix": "B"})).unwrap();
     app.ui.dock_tab = "pages".into();
     let mut h = crate::test_window::open(app, vec2(1400.0, 900.0));
-    let page = |h: &Harness<'_, crate::test_window::Window>| h.get_by_label("Page 1").rect();
+    let page = |h: &Harness<'_, crate::test_window::Window>| h.get_by_role_and_label(egui::accesskit::Role::Button, "Page 1").rect();
     let medium = page(&h).height();
     // The right-click menu on the panel's empty part leads to Panel Options.
     let empty = h.get_by_label("Create new page").rect().center() - vec2(0.0, 60.0);

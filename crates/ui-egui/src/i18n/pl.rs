@@ -3,6 +3,15 @@
 //! are welcome. Terminology follows common Polish DTP usage
 //! (rozkładówka, łam, strona wzorcowa, obszar informacyjny) and the sibling Lantern catalogs.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Document Canvas", "Obszar roboczy dokumentu"),
+    ("Page Down selects the next frame. Page Up selects the previous frame.", "Page Down zaznacza następną ramkę. Page Up zaznacza poprzednią ramkę."),
+    ("Page {page}", "Strona {page}"),
+    ("Selected table cells", "Zaznaczone komórki tabeli"),
+    ("Text cursor", "Kursor tekstowy"),
+    ("Selected text", "Zaznaczony tekst"),
+    ("Selected objects: {count}", "Zaznaczone obiekty: {count}"),
+    ("Selected guides: {count}", "Zaznaczone linie pomocnicze: {count}"),
+    ("Selected page", "Zaznaczona strona"),
     ("Recovering documents…", "Odzyskiwanie dokumentów…"),
     ("Export Presentation (.pptx)…", "Eksportuj prezentację (.pptx)…"),
     ("Import Shortcut Set from Text", "Importuj zestaw skrótów z tekstu"),

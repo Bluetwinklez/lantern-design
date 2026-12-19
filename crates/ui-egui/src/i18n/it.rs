@@ -2,6 +2,15 @@
 //! Original Italian interface translations, written from the English source
 //! using ordinary Italian desktop-publishing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Document Canvas", "Area di lavoro del documento"),
+    ("Page Down selects the next frame. Page Up selects the previous frame.", "Pag Giù seleziona la cornice successiva. Pag Su seleziona la cornice precedente."),
+    ("Page {page}", "Pagina {page}"),
+    ("Selected table cells", "Celle di tabella selezionate"),
+    ("Text cursor", "Cursore di testo"),
+    ("Selected text", "Testo selezionato"),
+    ("Selected objects: {count}", "Oggetti selezionati: {count}"),
+    ("Selected guides: {count}", "Guide selezionate: {count}"),
+    ("Selected page", "Pagina selezionata"),
     ("Recovering documents…", "Recupero dei documenti…"),
     ("Export Presentation (.pptx)…", "Esporta presentazione (.pptx)…"),
     ("Import Shortcut Set from Text", "Importa set di scorciatoie da testo"),

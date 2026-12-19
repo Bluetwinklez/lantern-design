@@ -4,6 +4,15 @@
 //! The translations are our own; counted nouns are genitive plurals because the caption puts the
 //! category before the number ("страниц: 5"), see `count_label`.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Document Canvas", "Рабочая область документа"),
+    ("Page Down selects the next frame. Page Up selects the previous frame.", "Page Down выделяет следующий фрейм. Page Up выделяет предыдущий фрейм."),
+    ("Page {page}", "Страница {page}"),
+    ("Selected table cells", "Выделенные ячейки таблицы"),
+    ("Text cursor", "Текстовый курсор"),
+    ("Selected text", "Выделенный текст"),
+    ("Selected objects: {count}", "Выделенные объекты: {count}"),
+    ("Selected guides: {count}", "Выделенные направляющие: {count}"),
+    ("Selected page", "Выделенная страница"),
     ("Recovering documents…", "Восстановление документов…"),
     ("Shortcut Set (Show Set text)", "Набор сочетаний клавиш (текст из команды «Показать набор»)"),
     ("Clipping path from image", "Обтравочный контур из изображения"),

@@ -5,6 +5,83 @@ use egui_kittest::{Harness, kittest::Queryable};
 use super::text_overlay::inverse_under;
 use super::*;
 
+#[test]
+fn canvas_accesskit_tree_snapshot_and_keyboard_frame_navigation() {
+    use egui::accesskit::{Live, Node, NodeId, TreeUpdate};
+    use std::collections::HashMap;
+
+    fn snapshot(nodes: &HashMap<NodeId, Node>, id: NodeId, depth: usize, lines: &mut Vec<String>) {
+        let node = &nodes[&id];
+        lines.push(format!(
+            "{}{:?} {:?} {:?} {:?}",
+            "  ".repeat(depth), node.role(), node.label(), node.value(), node.is_selected(),
+        ));
+        for child in node.children() {
+            snapshot(nodes, *child, depth + 1, lines);
+        }
+    }
+
+    let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+    app.ui.language.clear();
+    app.run("file.new", json!({})).unwrap();
+    let mut make_frame = |name: &str, content: &str, y: i32| {
+        let id = app.run("frame.create", json!({"rect": [30, y, 130, y + 40], "content": content, "caret": false})).unwrap()["id"]
+            .as_u64().unwrap();
+        app.run("object.rename", json!({"id": id, "name": name})).unwrap();
+        id
+    };
+    let caption = make_frame("Caption", "text", 50);
+    let hidden = make_frame("Hidden", "unassigned", 100);
+    let locked = make_frame("Locked", "unassigned", 150);
+    let artwork = make_frame("Artwork", "unassigned", 200);
+    app.run("object.hide", json!({"ids": [hidden]})).unwrap();
+    app.run("object.lock", json!({"ids": [locked]})).unwrap();
+    app.run("selection.set", json!({"ids": []})).unwrap();
+
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx, "en");
+    ctx.enable_accesskit();
+    let frame = |app: &mut DesignApp, events| -> TreeUpdate {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 850.0))), events, ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| show(app, ui));
+        out.textures_delta.clear();
+        out.platform_output.accesskit_update.expect("canvas accessibility update")
+    };
+    let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+    frame(&mut app, vec![]);
+    // Without canvas focus the key does not change the selection.
+    frame(&mut app, vec![key(egui::Key::PageDown)]);
+    assert!(app.session.active().unwrap().selection.items.is_empty());
+    let at = on_screen(&app, Point::new(80.0, 70.0));
+    frame(&mut app, vec![egui::Event::PointerMoved(at), press(at, true, egui::Modifiers::NONE)]);
+    frame(&mut app, vec![press(at, false, egui::Modifiers::NONE)]);
+    app.run("selection.set", json!({"ids": [caption]})).unwrap();
+
+    let update = frame(&mut app, vec![key(egui::Key::PageDown)]);
+    assert_eq!(app.session.active().unwrap().selection.items, [lantern_design_doc::ItemId(artwork)]);
+    let nodes: HashMap<NodeId, Node> = update.nodes.into_iter().collect();
+    let root = *nodes.iter().find(|(_, node)| node.label() == Some("Document Canvas")).unwrap().0;
+    assert_eq!(update.focus, root);
+    let mut lines = Vec::new();
+    snapshot(&nodes, root, 0, &mut lines);
+    assert_eq!(lines, [
+        "Group Some(\"Document Canvas\") None None",
+        "  Label None Some(\"Selected objects: 1\") None",
+        "  Group Some(\"Page 1\") None Some(false)",
+        "    Group Some(\"Caption\") None Some(false)",
+        "    Group Some(\"Locked\") None Some(false)",
+        "    Group Some(\"Artwork\") None Some(true)",
+    ]);
+    let active = nodes[&root].active_descendant().expect("focused frame");
+    assert_eq!(nodes[&active].label(), Some("Artwork"));
+    assert_eq!(nodes[&nodes[&root].children()[0]].live(), Some(Live::Polite));
+
+    frame(&mut app, vec![key(egui::Key::PageUp)]);
+    assert_eq!(app.session.active().unwrap().selection.items, [lantern_design_doc::ItemId(caption)]);
+    frame(&mut app, vec![key(egui::Key::PageUp)]);
+    assert_eq!(app.session.active().unwrap().selection.items, [lantern_design_doc::ItemId(artwork)]);
+}
+
 /// A place-cursor drag past its 3-point threshold but short of egui's drag distance previews
 /// a frame, and the release places that frame: what's shown is what lands.
 #[test]
