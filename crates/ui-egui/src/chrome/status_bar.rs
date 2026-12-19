@@ -171,8 +171,17 @@ pub fn status_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.horizontal_centered(|ui| {
                 let small = egui::FontId::proportional(10.5);
+                let show_status = |ui: &mut egui::Ui, app: &DesignApp| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(label) = app.export_progress() {
+                        ui.add(egui::Spinner::new().size(12.0));
+                        ui.label(egui::RichText::new(crate::i18n::tr(&app.ui.language, label)).font(small.clone()).color(t.text_dim));
+                        return;
+                    }
+                    ui.label(egui::RichText::new(&app.ui.status).font(small.clone()).color(t.text_dim));
+                };
                 if app.session.active().is_none() {
-                    ui.label(egui::RichText::new(&app.ui.status).font(small).color(t.text_dim));
+                    show_status(ui, app);
                     return;
                 }
                 let z = app.view().map(|v| v.zoom).unwrap_or(1.0);
@@ -280,7 +289,7 @@ pub fn status_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
                     show_preflight(app);
                 }
                 ui.add_space(12.0);
-                ui.label(egui::RichText::new(&app.ui.status).font(small).color(t.text_dim));
+                show_status(ui, app);
             });
         });
     let r = resp.response.rect;

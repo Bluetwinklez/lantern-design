@@ -9,6 +9,7 @@ use lantern_design_engine::cmd::export_batch::{
 use serde_json::{Value, json};
 
 use crate::DesignApp;
+use crate::app::FileOutput;
 use crate::app::file_dialogs::Bound;
 use crate::dialogs::Dialog;
 
@@ -440,11 +441,10 @@ pub fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
 /// Run `job` into folder `dir`, or (no folder: the web) download each file. A failure opens the
 /// dialog `d` again, saying why.
 fn export_files(app: &mut DesignApp, d: &Dialog, job: ExportJob, dir: Option<String>) -> Result<Value, String> {
-    let mut params = json!({"job": job});
-    if let Some(dir) = &dir {
-        params["dir"] = json!(dir);
+    if let Some(dir) = dir {
+        return app.run_file_output(FileOutput::Batch, json!({"job": job, "dir": dir}), Some(d.clone()));
     }
-    let r = match app.run("file.exportBatch", params) {
+    let r = match app.run("file.exportBatch", json!({"job": job})) {
         Ok(r) => r,
         Err(e) => {
             reopen(app, d, &e);
@@ -452,13 +452,11 @@ fn export_files(app: &mut DesignApp, d: &Dialog, job: ExportJob, dir: Option<Str
         }
     };
     let files = r["files"].as_array().cloned().unwrap_or_default();
-    if dir.is_none() {
-        // No folders on the web: each file downloads as "Folder - Name.ext".
-        let download = app.services.download.as_mut().ok_or("no download")?;
-        for f in &files {
-            let (Some(path), Some(b64)) = (f["path"].as_str(), f["base64"].as_str()) else { continue };
-            download(&path.replace('/', " - "), &lantern_design_engine::cmd::base64_decode(b64))?;
-        }
+    // No folders on the web: each file downloads as "Folder - Name.ext".
+    let download = app.services.download.as_mut().ok_or("no download")?;
+    for f in &files {
+        let (Some(path), Some(b64)) = (f["path"].as_str(), f["base64"].as_str()) else { continue };
+        download(&path.replace('/', " - "), &lantern_design_engine::cmd::base64_decode(b64))?;
     }
     app.ui.status = crate::i18n::tr(&app.ui.language, "Exported {n} files").replace("{n}", &files.len().to_string());
     Ok(r)

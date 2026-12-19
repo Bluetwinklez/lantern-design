@@ -400,17 +400,7 @@ pub fn package_to_folder(app: &mut DesignApp, idml: bool, pdf: Value, instructio
         if let Some(t) = instructions {
             p["instructions"] = json!(t);
         }
-        let r = app.run("file.package", p);
-        match &r {
-            Ok(v) => app.status(
-                crate::i18n::tr(&app.ui.language, "Packaged {count} files into {dir}")
-                    .replace("{count}", &v["files"].as_array().map_or(0, |f| f.len()).to_string())
-                    .replace("{dir}", v["dir"].as_str().unwrap_or("")),
-            ),
-            Err(_) if app.ui.dialog.is_none() => app.ui.dialog = Some(asking),
-            Err(_) => {}
-        }
-        r
+        app.run_file_output(crate::app::FileOutput::Package, p, Some(asking))
     })
 }
 

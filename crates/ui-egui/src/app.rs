@@ -30,6 +30,7 @@ mod quit;
 mod screenshot;
 mod view;
 
+pub(crate) use commands::FileOutput;
 #[cfg(test)]
 pub(crate) use files::browser_import_tests;
 pub use files::opens_as_document;

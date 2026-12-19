@@ -5429,23 +5429,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 params["layouts"] = chosen;
                 params["separateJobs"] = json!(d.b("separateJobs"));
             }
-            let r = match app.run("file.print", params) {
-                Ok(r) => r,
-                Err(e) => {
-                    // Keep the dialog (and the layouts chosen) open, saying why.
-                    let mut d = d;
-                    d.fields.insert("status".into(), json!(e));
-                    app.ui.dialog = Some(d);
-                    return Err(e);
-                }
-            };
-            let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
-            app.status(
-                crate::i18n::tr(&app.ui.language, "Sent {count} page(s) to {printer}")
-                    .replace("{count}", &r["pages"].to_string())
-                    .replace("{printer}", printer),
-            );
-            Ok(r)
+            app.run_file_output(crate::app::FileOutput::Print, params, Some(d))
         }
         "epubExport" => {
             let split = epub_export_split(&d);

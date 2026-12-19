@@ -1,7 +1,74 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 use super::{DesignApp, UiRequest, Value, canvas, dialogs, json, menus};
 
+#[derive(Clone, Copy)]
+pub(crate) enum FileOutput {
+    Batch,
+    Package,
+    Print,
+}
+
+impl FileOutput {
+    pub(super) fn id(self) -> &'static str {
+        match self {
+            Self::Batch => "file.exportBatch",
+            Self::Package => "file.package",
+            Self::Print => "file.print",
+        }
+    }
+
+    fn status(self, language: &str, result: &Value) -> String {
+        use crate::i18n::tr;
+        let file_count = || result["files"].as_array().map_or(0, Vec::len).to_string();
+        match self {
+            Self::Batch => tr(language, "Exported {n} files").replace("{n}", &file_count()),
+            Self::Package => tr(language, "Packaged {count} files into {dir}")
+                .replace("{count}", &file_count())
+                .replace("{dir}", result["dir"].as_str().unwrap_or("")),
+            Self::Print => tr(language, "Sent {count} page(s) to {printer}")
+                .replace("{count}", &result["pages"].to_string())
+                .replace("{printer}", result["printer"].as_str().unwrap_or_else(|| tr(language, "the default printer"))),
+        }
+    }
+}
+
 impl DesignApp {
+    pub(crate) fn run_file_output(&mut self, output: FileOutput, params: Value, retry: Option<dialogs::Dialog>) -> Result<Value, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Err(error) = self.check_file_write_idle() {
+                return self.finish_file_output(output, Err(error), retry);
+            }
+            if self.background_exports_enabled() {
+                let mut retry = retry;
+                return match self.start_file_output(output, params, &mut retry) {
+                    Ok(waiting) => Ok(waiting),
+                    Err(error) => self.finish_file_output(output, Err(error), retry),
+                };
+            }
+        }
+        let result = self.run(output.id(), params);
+        self.finish_file_output(output, result, retry)
+    }
+
+    pub(super) fn finish_file_output(
+        &mut self, output: FileOutput, result: Result<Value, String>, retry: Option<dialogs::Dialog>,
+    ) -> Result<Value, String> {
+        match &result {
+            Ok(value) => self.status(output.status(&self.ui.language, value)),
+            Err(error) => {
+                self.status(error.clone());
+                if self.ui.dialog.is_none()
+                    && let Some(mut dialog) = retry
+                {
+                    dialog.fields.insert("status".into(), json!(error));
+                    self.ui.dialog = Some(dialog);
+                }
+            }
+        }
+        result
+    }
+
     /// THE entry point for every action (menus, shortcuts, palette, panels, control channel).
     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
         self.run_with_open_fonts(id, params, None)
@@ -10,6 +77,18 @@ impl DesignApp {
     pub(super) fn run_with_open_fonts(&mut self, id: &str, params: Value, font_rows: Option<Vec<Value>>) -> Result<Value, String> {
         if let Some(r) = menus::run_ui(self, id, &params) {
             return r;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.background_exports_enabled() && params["dryRun"] != true {
+            let output = match id {
+                "file.exportBatch" if params["dir"].is_string() => Some(FileOutput::Batch),
+                "file.package" if params["dir"].is_string() => Some(FileOutput::Package),
+                "file.print" => Some(FileOutput::Print),
+                _ => None,
+            };
+            if let Some(output) = output {
+                return self.run_file_output(output, params, None);
+            }
         }
         // Only user-initiated runs touch the system clipboard, never the control channel's.
         let system_clipboard = !self.in_control && !self.control_input_frame.load(std::sync::atomic::Ordering::Relaxed);

@@ -5,7 +5,7 @@ use lantern_design_engine::cmd::{SaveRequest, WrittenSave};
 use lantern_design_engine::io::FileStamp;
 use lantern_design_engine::{EngineError, file_access};
 
-use super::{DesignApp, Value, json};
+use super::{DesignApp, FileOutput, Value, dialogs::Dialog, json};
 use crate::menus::run::After;
 
 pub(crate) struct Saving {
@@ -149,6 +149,93 @@ mod tests {
     }
 
     #[test]
+    fn batch_package_and_print_yield_pending_file_jobs_and_honour_check_file_write_idle() {
+        use crate::app::file_dialogs::testing::answer_with;
+
+        for (output, package_with_path) in [
+            (FileOutput::Batch, false),
+            (FileOutput::Package, false),
+            (FileOutput::Package, true),
+            (FileOutput::Print, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join("output");
+            std::fs::create_dir(&target).unwrap();
+            let services = crate::Services { save_in_background: true, ..Default::default() };
+            let mut app = DesignApp::new(Session::new(), services);
+            app.run("file.new", json!({"title": "Proof", "pages": 1})).unwrap();
+            let request = |app: &mut DesignApp| {
+                app.answer_dialogs(answer_with(Some(target.to_string_lossy().into_owned())));
+                match output {
+                    FileOutput::Batch => {
+                        app.ui.dialog = Some(Dialog::new(crate::export_batch_dialog::ID, json!({
+                            "job": {"fileName": "{document}", "folders": false, "versions": [{"name": "PDF", "format": "pdf"}]}
+                        })));
+                    }
+                    FileOutput::Package if package_with_path => {
+                        return app.run("app.packageDialog", json!({"dir": target}));
+                    }
+                    FileOutput::Package => {
+                        // The Package dialog's final step after the options and instructions.
+                        let asking = Dialog::new(crate::package_dialog::INSTRUCTIONS, json!({}));
+                        crate::package_dialog::package_to_folder(app, false, json!(false), None, asking).unwrap();
+                        app.settle_dialogs();
+                        return Ok(Value::Null);
+                    }
+                    FileOutput::Print => {
+                        // A range rejected by the worker before it can submit to a printer.
+                        app.ui.dialog = Some(Dialog::new("print", json!({"range": "range", "pages": "999"})));
+                    }
+                }
+                let result = crate::dialogs::confirm(app);
+                app.settle_dialogs();
+                result
+            };
+
+            let first = request(&mut app).unwrap();
+            if matches!(output, FileOutput::Print) || package_with_path {
+                assert_eq!(first, json!({"waiting": true}));
+            }
+            assert!(app.export_progress().is_some(), "{}", output.id());
+            let busy = app.check_file_write_idle().unwrap_err();
+            let second = request(&mut app);
+            if matches!(output, FileOutput::Print) || package_with_path {
+                assert_eq!(second.unwrap_err(), busy);
+            }
+            assert_eq!(app.ui.status, busy);
+            assert_eq!(
+                app.run("app.packageDialog", json!({"dir": target})).unwrap_err(),
+                busy,
+            );
+            assert_eq!(
+                app.save_with_completion("file.saveAs", json!({"path": dir.path().join("busy.ldesign")}), Box::new(|_| Ok(Value::Null))).unwrap_err(),
+                busy,
+            );
+            // Dismiss the dialog reopened by the refused second request.
+            app.ui.dialog = None;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let ctx = egui::Context::default();
+            while app.exporting.is_some() {
+                assert!(Instant::now() < deadline, "{} worker did not finish", output.id());
+                app.poll_exporting(&ctx);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(app.check_file_write_idle().is_ok());
+            assert!(app.export_progress().is_none());
+            match output {
+                FileOutput::Batch => assert!(target.join("Proof.pdf").is_file()),
+                FileOutput::Package => assert!(target.join("Instructions.txt").is_file()),
+                FileOutput::Print => {
+                    let retry = app.ui.dialog.as_ref().unwrap();
+                    assert_eq!(retry.id, "print");
+                    assert_eq!(retry.s("pages"), "999");
+                    assert!(!retry.s("status").is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn changed_stamp_raises_the_save_prompt() {
         for (ext, save_in_background) in [("ldesign", false), ("designcraft", true), ("dcdoc", true)] {
             let dir = tempfile::tempdir().unwrap();
@@ -221,8 +308,10 @@ mod tests {
 pub(crate) struct Exporting {
     uid: u64,
     revision: u64,
+    identity_epoch: u64,
     journal: Option<(String, Value)>,
     result: Receiver<Result<Value, String>>,
+    output: Option<(FileOutput, Option<Dialog>)>,
 }
 
 impl DesignApp {
@@ -237,6 +326,30 @@ impl DesignApp {
         Ok(())
     }
 
+    pub(super) fn start_file_output(
+        &mut self, output: FileOutput, params: Value, retry: &mut Option<Dialog>,
+    ) -> Result<Value, String> {
+        use lantern_design_engine::cmd::{ExportSnapshot, find_command};
+
+        let id = output.id();
+        let snapshot = ExportSnapshot::capture(&mut self.session, id, &params).map_err(|e| e.to_string())?;
+        let journal = find_command(id).filter(|spec| spec.journal).map(|_| (id.to_string(), params.clone()));
+        let waiting = self.export_in_background(journal, move || snapshot.write(id, &params).map_err(|e| e.to_string()))?;
+        if let Some(job) = &mut self.exporting {
+            job.output = Some((output, retry.take()));
+        }
+        Ok(waiting)
+    }
+
+    pub(crate) fn export_progress(&self) -> Option<&'static str> {
+        let job = self.exporting.as_ref()?;
+        Some(
+            job.output.as_ref()
+                .and_then(|(output, _)| lantern_design_engine::cmd::find_command(output.id()))
+                .map_or("Exporting…", |spec| spec.label),
+        )
+    }
+
     pub(crate) fn export_in_background(
         &mut self,
         journal: Option<(String, Value)>,
@@ -246,31 +359,44 @@ impl DesignApp {
         let st = self.session.active().ok_or("no document")?;
         let result = super::opening::spawn_file_job("lantern-design-export", self.egui_ctx.clone(), "The export failed".into(), task)
             .map_err(|e| format!("Could not start the export: {e}"))?;
-        self.exporting = Some(Exporting { uid: st.uid, revision: st.revision, journal, result });
+        self.exporting = Some(Exporting {
+            uid: st.uid, revision: st.revision, identity_epoch: st.identity_epoch, journal, result, output: None,
+        });
         self.status(crate::i18n::tr(&self.ui.language, "Exporting…"));
+        if let Some(ctx) = &self.egui_ctx {
+            ctx.request_repaint();
+        }
         Ok(json!({"waiting": true}))
     }
 
     pub(super) fn poll_exporting(&mut self, ctx: &egui::Context) {
         let Some(job) = self.exporting.take() else { return };
-        match job.result.try_recv() {
-            Ok(Ok(_)) => {
-                // The output file describes the requested snapshot. Only current document
-                // results can update document-specific UI.
-                if self.session.documents().iter().any(|st| st.uid == job.uid && st.revision == job.revision) {
-                    if let Some(entry) = job.journal {
-                        self.session.journal.push(entry);
-                    }
-                    self.status(crate::i18n::tr(&self.ui.language, "Export complete"));
-                } else {
-                    self.status(String::new());
-                }
-            }
-            Ok(Err(e)) => self.status(e),
-            Err(TryRecvError::Disconnected) => self.status("The export failed"),
+        let result = match job.result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Disconnected) => Err("The export failed".into()),
             Err(TryRecvError::Empty) => {
                 self.exporting = Some(job);
                 ctx.request_repaint_after(std::time::Duration::from_millis(150));
+                return;
+            }
+        };
+        let matches_snapshot = |st: &lantern_design_engine::DocState| {
+            st.uid == job.uid && st.revision == job.revision && st.identity_epoch == job.identity_epoch
+        };
+        let current = self.session.documents().iter().any(matches_snapshot);
+        let active = self.session.active().is_some_and(matches_snapshot);
+        if current && result.is_ok()
+            && let Some(entry) = job.journal
+        {
+            self.session.journal.push(entry);
+        }
+        if let Some((output, retry)) = job.output {
+            let _ = self.finish_file_output(output, result, retry.filter(|_| active));
+        } else {
+            match result {
+                Ok(_) if current => self.status(crate::i18n::tr(&self.ui.language, "Export complete")),
+                Ok(_) => self.status(String::new()),
+                Err(error) => self.status(error),
             }
         }
     }

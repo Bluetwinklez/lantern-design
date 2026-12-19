@@ -423,15 +423,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             let Some(dir) = p.get("dir").and_then(Value::as_str) else {
                 return Some(crate::package_dialog::open(app).map(|()| Value::Null));
             };
-            let r = app.run("file.package", json!({"dir": dir}));
-            if let Ok(v) = &r {
-                app.status(
-                    crate::i18n::tr(&app.ui.language, "Packaged {count} files into {dir}")
-                        .replace("{count}", &v["files"].as_array().map_or(0, |f| f.len()).to_string())
-                        .replace("{dir}", v["dir"].as_str().unwrap_or("")),
-                );
-            }
-            r
+            app.run_file_output(crate::app::FileOutput::Package, json!({"dir": dir}), None)
         }
         "app.language" => {
             let Some(v) = p.get("lang").and_then(Value::as_str) else { return Some(app.run("app.preferences", json!({}))) };

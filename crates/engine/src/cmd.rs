@@ -404,6 +404,7 @@ pub use layout::chapter_numbering;
 pub struct ExportSnapshot {
     state: crate::DocState,
     cache: std::sync::Arc<crate::Cache>,
+    prefs: crate::Prefs,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -437,15 +438,16 @@ impl ExportSnapshot {
             preview_stash: st.preview_stash.clone(),
             preview_record: st.preview_record,
             fonts: st.fonts.clone(),
-            links: Default::default(),
+            links: st.links.clone(),
         };
-        Ok(Self { state, cache: session.cache.clone() })
+        Ok(Self { state, cache: session.cache.clone(), prefs: session.prefs.clone() })
     }
 
     fn command(id: &str) -> Result<&'static CommandSpec> {
         match id {
             "file.exportPdf" | "file.exportEpub" | "file.exportFixedEpub" | "file.exportIdml"
-            | "file.exportHtml" | "file.exportPptx" | "file.exportXml" | "file.exportText" | "file.printBooklet" => {
+            | "file.exportHtml" | "file.exportPptx" | "file.exportXml" | "file.exportText" | "file.printBooklet"
+            | "file.exportBatch" | "file.package" | "file.print" => {
                 find_command(id).ok_or_else(|| crate::EngineError::UnknownCommand(id.into()))
             }
             _ => Err(bad(id, "unsupported background export")),
@@ -455,13 +457,19 @@ impl ExportSnapshot {
     /// Use the same encoders and path writers as synchronous exports.
     pub fn write(self, id: &str, params: &Value) -> Result<Value> {
         Self::command(id)?;
-        if str_param(params, "path").is_none() {
+        let destination = match id {
+            "file.exportBatch" | "file.package" => Some("dir"),
+            "file.print" => None,
+            _ => Some("path"),
+        };
+        if destination.is_some_and(|key| str_param(params, key).is_none()) {
             return Err(bad(id, "the output path is required"));
         }
         let mut session = Session::new();
         session.docs.push(self.state);
         session.active = Some(0);
         session.cache = self.cache;
+        session.prefs = self.prefs;
         session.execute(id, params)
     }
 }
