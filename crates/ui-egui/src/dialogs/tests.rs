@@ -2,6 +2,31 @@
 use super::*;
 
 #[test]
+fn separator_and_style_rule_buttons_have_accessible_names() {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    let mut h = Harness::builder().with_size(egui::vec2(1000.0, 500.0)).build_ui_state(
+        |ui, d: &mut Dialog| {
+            separator_field("", ui, d, "columnSeparator", "Column Separator");
+            separator_field("", ui, d, "rowSeparator", "Row Separator");
+            let rules = json!({
+                "nestedStyles": [{"count": 1, "until": {"kind": "words"}}],
+                "nestedLineStyles": [{"lines": 1}],
+                "grepStyles": [{"pattern": "[0-9]+"}],
+            });
+            nested_style_rows("", ui, d, &rules, &[]);
+            nested_line_style_rows("", ui, d, &rules, &[]);
+            grep_styles("", ui, d, &rules, &[]);
+        },
+        Dialog::new("convertTextToTable", json!({})),
+    );
+    h.run_steps(3);
+    let _ = h.get_by_label("Column Separator");
+    let _ = h.get_by_label("Row Separator");
+    assert_eq!(h.query_all_by_label("Delete").count(), 3);
+}
+
+#[test]
 fn paragraph_style_settings_show_captured_color_and_pending_spacing_without_changing_the_document() {
     let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({})).unwrap();

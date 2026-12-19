@@ -91,6 +91,7 @@ pub fn character_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
         let (bold_tip, italic_tip) = (tip(app, "Bold", "type.bold"), tip(app, "Italic", "type.italic"));
         if ui
             .selectable_label(weight >= 650.0, egui::RichText::new("B").strong())
+            .accessible_name(crate::i18n::tr(&app.ui.language, "Bold"))
             .on_hover_ui(|ui| {
                 crate::rtl::label(ui, bold_tip);
             })
@@ -100,6 +101,7 @@ pub fn character_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
         }
         if ui
             .selectable_label(italic, egui::RichText::new("I").italics())
+            .accessible_name(crate::i18n::tr(&app.ui.language, "Italic"))
             .on_hover_ui(|ui| {
                 crate::rtl::label(ui, italic_tip);
             })
@@ -110,6 +112,7 @@ pub fn character_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
         let caps = c["capitalization"].as_str() == Some("allCaps");
         if ui
             .selectable_label(caps, "TT")
+            .accessible_name(crate::i18n::tr(&app.ui.language, "All Caps"))
             .on_hover_ui(|ui| {
                 crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "All Caps"));
             })
@@ -120,6 +123,7 @@ pub fn character_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
         let ul = c["underline"].as_bool().unwrap_or(false);
         if ui
             .selectable_label(ul, "U")
+            .accessible_name(crate::i18n::tr(&app.ui.language, "Underline"))
             .on_hover_ui(|ui| {
                 crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Underline"));
             })
@@ -130,6 +134,7 @@ pub fn character_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
         let st = c["strikethrough"].as_bool().unwrap_or(false);
         if ui
             .selectable_label(st, "S")
+            .accessible_name(crate::i18n::tr(&app.ui.language, "Strikethrough"))
             .on_hover_ui(|ui| {
                 crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Strikethrough"));
             })
@@ -140,6 +145,7 @@ pub fn character_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
         let sup = c["position"].as_str() == Some("superscript");
         if ui
             .selectable_label(sup, "T¹")
+            .accessible_name(crate::i18n::tr(&app.ui.language, "Superscript"))
             .on_hover_ui(|ui| {
                 crate::rtl::label(ui, crate::i18n::tr(&app.ui.language, "Superscript"));
             })

@@ -320,7 +320,8 @@ fn overflowing_document_tabs_scroll_with_arrows_and_list_every_document() {
     let (first, left) = (h.get_by_label("Doc 1").rect(), h.get_by_label("Scroll Tabs Left").rect());
     assert!((first.min.x - left.max.x).abs() < 1.0, "{first:?} is not the first tab, next to {left:?}");
 
-    let list = h.query_all_by_label("▾").map(|n| n.rect()).find(|r| first.y_range().contains(r.center().y)).expect("the document list").center();
+    let list = h.get_by_label("List Documents").rect().center();
+    assert!(first.y_range().contains(list.y), "the document list is in the tab strip");
     test_window::click_at(&mut h, list);
     h.run_steps(3);
     h.query_all_by_label("Doc 7").find(|n| !first.y_range().contains(n.rect().center().y)).expect("the list's entry").click();

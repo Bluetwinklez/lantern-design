@@ -361,7 +361,10 @@ pub fn font_menu_header<'a>(app: &'a mut DesignApp, ui: &mut Ui, menu: &'a [Fami
                     // Return picks the highlighted row instead of leaving the field.
                     .return_key(None),
             );
-            let clear = ui.add_enabled(!st.query.is_empty(), egui::Button::new("×").frame(false)).on_hover_text(tr("Clear"));
+            let clear = ui
+                .add_enabled(!st.query.is_empty(), egui::Button::new("×").frame(false))
+                .accessible_name(tr("Clear"))
+                .on_hover_text(tr("Clear"));
             if clear.clicked() {
                 st.query.clear();
             }
@@ -432,7 +435,7 @@ pub fn font_menu_header<'a>(app: &'a mut DesignApp, ui: &mut Ui, menu: &'a [Fami
     if let Some(like) = st.similar.clone() {
         ui.horizontal(|ui| {
             crate::rtl::label(ui, egui::RichText::new(tr("Similar to {family}").replace("{family}", &like)).color(t.text_strong));
-            if ui.small_button("×").on_hover_text(tr("Clear")).clicked() {
+            if ui.small_button("×").accessible_name(tr("Clear")).on_hover_text(tr("Clear")).clicked() {
                 st.similar = None;
             }
         });
@@ -539,7 +542,7 @@ pub fn font_menu_header<'a>(app: &'a mut DesignApp, ui: &mut Ui, menu: &'a [Fami
 }
 
 /// A family row's favourite star and (for a family of several styles) its open/close arrow.
-/// `flags`: favourite, expanded, has an arrow. Says which of the two was clicked.
+/// `flags`: favourite, expanded, has an arrow. Returns which controls were clicked.
 fn star_and_arrow(
     ui: &Ui,
     p: &egui::Painter,
@@ -547,11 +550,12 @@ fn star_and_arrow(
     (f, recent): (&String, bool),
     (fav, open, has_arrow): (bool, bool, bool),
     t: &Tokens,
-    arrow_label: &str,
+    (favorite_label, arrow_label): (&str, &str),
 ) -> (bool, bool) {
     let cy = r.center().y;
     let star = Rect::from_center_size(pos2(r.min.x + 10.0, cy), vec2(16.0, 16.0));
     let sr = ui.interact(star, ui.scope_id().with(("fav", f, recent)), Sense::click());
+    sr.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), fav, favorite_label));
     paint_star(p, star.center(), 6.5, fav, if fav { t.accent } else { t.text_dim });
     let mut arrow_hit = false;
     // The arrow opens a family of several styles.
@@ -645,7 +649,8 @@ pub fn font_menu_list(ui: &mut Ui, m: FontMenu<'_>) -> Option<FontPick> {
             let expanded = st.expanded.contains(f);
             let arrow_label = tr(if expanded { "Hide Styles" } else { "Show Styles" });
             let flags = (favs.contains(f), expanded, m.styles.len() > 1 && !recent);
-            let (star_hit, arrow_hit) = star_and_arrow(ui, &p, r, (f, recent), flags, &t, arrow_label);
+            let favorite_label = format!("{}: {label}", tr("Favorites"));
+            let (star_hit, arrow_hit) = star_and_arrow(ui, &p, r, (f, recent), flags, &t, (&favorite_label, arrow_label));
             if star_hit {
                 toggle_fav = Some(f.clone());
                 handled = true;
@@ -785,6 +790,8 @@ mod variable_catalog_regression {
                 (app, None),
             );
         h.run_steps(3);
+        let _ = h.get_by_label("Clear");
+        let _ = h.get_by_label("Favorites: Bricolage Grotesque");
         h.get_by_label("SemiBold").click();
         h.run_steps(3);
         let pick = h.state().1.as_ref().expect("a style row was picked");
@@ -822,6 +829,8 @@ mod synthetic_variable_catalog_regression {
                 (app, None),
             );
         h.run_steps(3);
+        let _ = h.get_by_label("Clear");
+        let _ = h.get_by_label("Favorites: Bricolage Grotesque");
         h.get_by_label("SemiBold").click();
         h.run_steps(3);
         let pick = h.state().1.as_ref().expect("the real Family menu selected a style");

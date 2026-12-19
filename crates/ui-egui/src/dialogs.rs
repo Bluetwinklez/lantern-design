@@ -248,7 +248,7 @@ fn same_separators(d: &Dialog) -> bool {
 
 /// A separator field, as InDesign's: type any characters, or pick Tab, Comma or Paragraph from
 /// its menu. Stored as `tab`/`comma`/`paragraph` or the typed text.
-fn separator_field(lang: &str, ui: &mut egui::Ui, d: &mut Dialog, key: &str) {
+fn separator_field(lang: &str, ui: &mut egui::Ui, d: &mut Dialog, key: &str, caption: &str) {
     let cur = d.s(key);
     let name = |v: &str| SEPARATORS.iter().find(|s| s.0 == v).map(|s| crate::i18n::tr(lang, s.1).to_string());
     let mut shown = name(&cur).unwrap_or_else(|| cur.clone());
@@ -258,7 +258,7 @@ fn separator_field(lang: &str, ui: &mut egui::Ui, d: &mut Dialog, key: &str) {
             let v = SEPARATORS.iter().find(|s| crate::i18n::tr(lang, s.1) == shown).map_or(shown.clone(), |s| s.0.to_string());
             d.fields.insert(key.into(), json!(v));
         }
-        ui.menu_button("▾", |ui| {
+        let menu = ui.menu_button("▾", |ui| {
             for (v, label) in SEPARATORS {
                 if ui.selectable_label(cur == v, crate::i18n::tr(lang, label)).clicked() {
                     d.fields.insert(key.into(), json!(v));
@@ -266,6 +266,7 @@ fn separator_field(lang: &str, ui: &mut egui::Ui, d: &mut Dialog, key: &str) {
                 }
             }
         });
+        let _ = menu.response.accessible_name(crate::i18n::tr(lang, caption));
     });
 }
 
@@ -282,10 +283,10 @@ fn convert_table_dialog(app: &DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
     };
     egui::Grid::new(("convert_table", to_table)).num_columns(2).min_col_width(120.0).spacing([8.0, 6.0]).show(ui, |ui| {
         label(ui, "Column Separator", true);
-        separator_field(lang, ui, d, "columnSeparator");
+        separator_field(lang, ui, d, "columnSeparator", "Column Separator");
         ui.end_row();
         label(ui, "Row Separator", true);
-        separator_field(lang, ui, d, "rowSeparator");
+        separator_field(lang, ui, d, "rowSeparator", "Row Separator");
         ui.end_row();
         if !to_table {
             return;
@@ -7159,6 +7160,7 @@ fn nested_style_row(lang: &str, ui: &mut egui::Ui, ns: &mut Value, i: usize, cna
     }
     let delete = ui
         .small_button("×")
+        .accessible_name(crate::i18n::tr(lang, "Delete"))
         .on_hover_ui(|ui| {
             crate::rtl::label(ui, crate::i18n::tr(lang, "Delete"));
         })
@@ -7222,6 +7224,7 @@ fn nested_line_style_row(lang: &str, ui: &mut egui::Ui, l: &mut Value, i: usize,
     }
     let delete = ui
         .small_button("×")
+        .accessible_name(crate::i18n::tr(lang, "Delete"))
         .on_hover_ui(|ui| {
             crate::rtl::label(ui, crate::i18n::tr(lang, "Delete"));
         })
@@ -7262,6 +7265,7 @@ fn grep_styles(lang: &str, ui: &mut egui::Ui, d: &mut Dialog, pv: &Value, cnames
             }
             if ui
                 .small_button("×")
+                .accessible_name(crate::i18n::tr(lang, "Delete"))
                 .on_hover_ui(|ui| {
                     crate::rtl::label(ui, crate::i18n::tr(lang, "Delete"));
                 })

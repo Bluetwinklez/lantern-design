@@ -770,6 +770,25 @@ fn dragging_one_of_several_axis_sliders_is_one_undo_step() {
 }
 
 #[test]
+fn no_unnamed_button_in_character_toggles_or_condition_rows() {
+    use egui::accesskit::Role;
+
+    let mut character = panel_harness(text_app(), character_panel);
+    character.run_steps(3);
+    for name in ["Bold", "Italic", "All Caps", "Underline", "Strikethrough", "Superscript"] {
+        let _ = character.get_by_label(name);
+    }
+
+    let mut app = text_app();
+    app.run("condition.new", json!({"name": "Proof"})).unwrap();
+    let mut conditions = panel_harness(app, crate::panels::conditions::show);
+    conditions.run_steps(3);
+    let _ = conditions.get_by_role_and_label(Role::Button, "Show / hide text with this condition: Proof");
+    let _ = conditions.get_by_role_and_label(Role::CheckBox, "Proof");
+    assert!(conditions.get_all_by_role(Role::Button).all(|node| node.label().is_some_and(|label| !label.trim().is_empty())));
+}
+
+#[test]
 fn character_panel_has_kerning_and_takes_a_typed_manual_value() {
     let mut h = panel_harness(text_app(), character_panel);
     h.run_steps(3);

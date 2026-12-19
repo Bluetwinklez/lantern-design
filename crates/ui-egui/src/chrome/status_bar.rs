@@ -130,7 +130,7 @@ pub fn doc_tabs(app: &mut DesignApp, ui: &mut egui::Ui) {
             state.weak_bg_fill = Color32::TRANSPARENT;
             state.bg_stroke = Stroke::NONE;
         }
-        crate::menus::menu_button(&mut list, egui::RichText::new("▾").size(14.0).color(t.text_dim), |ui| {
+        let menu = crate::menus::menu_button(&mut list, egui::RichText::new("▾").size(14.0).color(t.text_dim), |ui| {
             for (i, (title, ..)) in titles.iter().enumerate() {
                 if ui.selectable_label(Some(i) == active, crate::rtl::isolate(title)).clicked() {
                     activate = Some(i);
@@ -138,6 +138,7 @@ pub fn doc_tabs(app: &mut DesignApp, ui: &mut egui::Ui) {
                 }
             }
         });
+        let _ = menu.response.accessible_name(crate::i18n::tr(&app.ui.language, "List Documents"));
     }
     // The arrows come or go once this frame's width is known: the active tab is brought into view again in the new layout.
     let overflows = x - origin > bar.width();
