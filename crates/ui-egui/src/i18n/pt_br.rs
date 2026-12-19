@@ -2,6 +2,8 @@
 //! Original Brazilian Portuguese interface translations, written from the English source
 //! using ordinary Brazilian Portuguese computing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Shortcut Set (Show Set text)", "Conjunto de atalhos (Mostrar conjunto, texto)"),
+    ("Clipping path from image", "Caminho de recorte da imagem"),
     // File operations, recovery notices and engine errors.
     (
         "Portable mode is off: {dir} cannot be written, so settings are kept in the usual place.",
@@ -2284,7 +2286,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Export IDML", "Exportar IDML"),
     ("Export PDF (Interactive)", "Exportar PDF (interativo)"),
     ("Export Page as PNG", "Exportar página como PNG"),
-    ("Export PowerPoint…", "Exportar PowerPoint…"),
+    ("Export Presentation (.pptx)…", "Exportar apresentação (.pptx)…"),
     ("Export Text", "Exportar texto"),
     ("Export XML", "Exportar XML"),
     (
@@ -2753,7 +2755,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("“{}” has changes that are not saved. Save them before closing?", "“{}” tem alterações não salvas. Salvá-las antes de fechar?"),
     ("Close Window", "Fechar janela"),
     ("Deselect Guides", "Desmarcar guias"),
-    ("Import InDesign Shortcut Set", "Importar conjunto de atalhos do InDesign"),
+    ("Import Shortcut Set from Text", "Importar conjunto de atalhos a partir de texto"),
     (
         "Imported {count} shortcuts from “{set}”; {unmatched} items not matched, {unreadable} unreadable.",
         "{count} atalho(s) importado(s) de “{set}”; {unmatched} item(ns) sem correspondência, {unreadable} ilegível(is).",

@@ -2,6 +2,55 @@ use super::{LANGUAGES, tr};
 use std::{fs, path::Path};
 
 #[test]
+fn ui_copy_and_locale_tables_exclude_product_names() {
+    let check = |source: &str, text: &str| {
+        let lower = text.to_ascii_lowercase();
+        // "Word" also names a unit of text. Match it in product and file-format contexts.
+        let banned = ["indesign", "powerpoint", "photoshop", "microsoft word", "ms word", "word/rtf", "word document", "word file"];
+        assert!(!banned.iter().any(|name| lower.contains(*name)), "{source}: {text:?}");
+    };
+    for (file, mut source) in [
+        ("dialogs.rs", include_str!("../dialogs.rs")),
+        ("menus/ui_commands.rs", include_str!("../menus/ui_commands.rs")),
+        ("object_panels.rs", include_str!("../panels/properties/object_panels.rs")),
+    ] {
+        while let Some(token) = next_token(&mut source) {
+            // The contour value is a serialized identifier.
+            if (token.starts_with('"') || raw_string(token).is_some()) && token != r#""photoshopPath""# {
+                check(file, token);
+            }
+        }
+    }
+    check("shortcut import format", crate::shortcuts_dialog::INDESIGN_FORMAT.label);
+    for &(key, values) in super::TABLE {
+        check("shared locale table", key);
+        for text in values {
+            check("shared locale table", text);
+        }
+    }
+    for (lang, entries) in [
+        ("ar", super::ar::TABLE),
+        ("cs", super::cs::TABLE),
+        ("de", super::de::TABLE),
+        ("fr", super::fr::TABLE),
+        ("hu", super::hu::TABLE),
+        ("it", super::it::TABLE),
+        ("ja", super::ja::TABLE),
+        ("ka", super::ka::TABLE),
+        ("pl", super::pl::TABLE),
+        ("pt-br", super::pt_br::TABLE),
+        ("ru", super::ru::TABLE),
+        ("sv", super::sv::TABLE),
+        ("uk", super::uk::TABLE),
+    ] {
+        for &(key, text) in entries {
+            check(lang, key);
+            check(lang, text);
+        }
+    }
+}
+
+#[test]
 fn every_tr_literal_has_a_catalog_entry() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut missing = Vec::new();

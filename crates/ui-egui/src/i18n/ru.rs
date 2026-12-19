@@ -4,6 +4,8 @@
 //! The translations are our own; counted nouns are genitive plurals because the caption puts the
 //! category before the number ("страниц: 5"), see `count_label`.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Shortcut Set (Show Set text)", "Набор сочетаний клавиш (текст из команды «Показать набор»)"),
+    ("Clipping path from image", "Обтравочный контур из изображения"),
     // File operations, recovery notices and engine errors.
     (
         "Portable mode is off: {dir} cannot be written, so settings are kept in the usual place.",
@@ -2331,7 +2333,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Even Page Break", "Разрыв до чётной страницы"),
     ("Expand", "Развернуть"),
     ("Expand Panels", "Развернуть панели"),
-    ("Export PowerPoint…", "Экспорт презентации (.pptx)…"),
+    ("Export Presentation (.pptx)…", "Экспорт презентации (.pptx)…"),
     (
         "Export a PDF, IDML or package to share — no cloud account needed.",
         "Экспортируйте PDF, IDML или пакет для обмена без облачной учётной записи.",
@@ -2441,7 +2443,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Ignore Text Wrap", "Игнорировать обтекание текстом"),
     ("Image import cancelled while a dialog is open", "Импорт изображения отменён, пока открыто диалоговое окно"),
     ("Import", "Импорт"),
-    ("Import InDesign Shortcut Set", "Импортировать внешний набор сочетаний клавиш"),
+    ("Import Shortcut Set from Text", "Импортировать набор сочетаний клавиш из текста"),
     ("Import Warnings", "Предупреждения импорта"),
     ("Import as New Set", "Импортировать как новый набор"),
     ("Import cancelled: the originating document has closed", "Импорт отменён: исходный документ закрыт"),

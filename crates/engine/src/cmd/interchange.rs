@@ -18,7 +18,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "{path?, embedImages?: true} — writes an IDML package to `path`, or returns {base64} without a path; `warnings` names each image written as a link because the embedded-image limit was reached",
             has_doc, export_idml),
         cmd!(noundo "file.openIdml", "Open IDML", [], None,
-            "{path | base64, name?} — opens an IDML package, or an InDesign document or template (.indd, .indt: converted to IDML first; its conversion warnings join `warnings`), as a new document (linked images are read next to the file or from its Links/ folder; the fonts in a `Document Fonts` folder beside it load first) → {index, documentFonts, warnings: conversion warnings, package parts missing, font files skipped, GREP styles whose pattern can't compile}",
+            "{path | base64, name?} — opens an IDML package, or a layout document or template (.indd, .indt: converted to IDML first; its conversion warnings join `warnings`), as a new document (linked images are read next to the file or from its Links/ folder; the fonts in a `Document Fonts` folder beside it load first) → {index, documentFonts, warnings: conversion warnings, package parts missing, font files skipped, GREP styles whose pattern can't compile}",
             always, open_idml),
     ]
 }
@@ -583,7 +583,7 @@ fn prepare_interchange(bytes: Vec<u8>, package: Option<&std::path::Path>, file: 
         // What the converter can't read still comes over as IDML (#21).
         let conversion = lantern_indd::convert(&bytes, &file).map_err(|e| {
             EngineError::Other(format!(
-                "can't convert the InDesign file: {e}. In InDesign, choose File ▸ Export… ▸ InDesign Markup (IDML) and open the .idml in Lantern Design."
+                "can't convert the .indd/.indt file: {e}. Export it as an IDML package from the source application and open the .idml in Lantern Design."
             ))
         })?;
         warnings.extend(conversion.warnings.iter().map(|w| w.message().to_string()));
@@ -998,14 +998,14 @@ mod tests {
         let mut s = Session::new();
         for (bytes, name) in &cases {
             let e = s.execute("file.openBytes", &json!({"name": name, "base64": base64_encode(bytes)})).unwrap_err().to_string();
-            assert!(e.contains("can't convert the InDesign file"), "{name}: {e}");
+            assert!(e.contains("can't convert the .indd/.indt file"), "{name}: {e}");
         }
         let dir = std::env::temp_dir().join(format!("dc-indd-open-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Brochure.indd");
         std::fs::write(&path, vec![0u8; 64]).unwrap();
         let e = s.execute("file.open", &json!({"path": path.to_string_lossy()})).unwrap_err().to_string();
-        assert!(e.contains("can't convert the InDesign file"), "{e}");
+        assert!(e.contains("can't convert the .indd/.indt file"), "{e}");
         assert!(s.documents().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
         // Anything else keeps its own route.

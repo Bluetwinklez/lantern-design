@@ -2,6 +2,10 @@
 //! Original Italian interface translations, written from the English source
 //! using ordinary Italian desktop-publishing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Export Presentation (.pptx)…", "Esporta presentazione (.pptx)…"),
+    ("Import Shortcut Set from Text", "Importa set di scorciatoie da testo"),
+    ("Shortcut Set (Show Set text)", "Set di scorciatoie (Mostra set, testo)"),
+    ("Clipping path from image", "Tracciato di ritaglio dall’immagine"),
     // File operations, recovery notices and engine errors.
     (
         "Portable mode is off: {dir} cannot be written, so settings are kept in the usual place.",

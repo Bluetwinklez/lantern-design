@@ -1,6 +1,10 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 /// English → [German, French, Spanish, Japanese, Simplified Chinese].
 pub(super) const TABLE: &[(&str, [&str; 5])] = &[
+    ("Export Presentation (.pptx)…", ["Präsentation exportieren (.pptx) …", "Exporter une présentation (.pptx)…", "Exportar presentación (.pptx)…", "プレゼンテーション（.pptx）を書き出し…", "导出幻灯片（.pptx）…"]),
+    ("Import Shortcut Set from Text", ["Tastaturbefehlssatz aus Text importieren", "Importer un jeu de raccourcis depuis un texte", "Importar conjunto de atajos desde texto", "テキストからショートカットセットを読み込む", "从文本导入快捷键集"]),
+    ("Shortcut Set (Show Set text)", ["Tastaturbefehlssatz (Satz anzeigen, Text)", "Jeu de raccourcis (Afficher le jeu, texte)", "Conjunto de atajos (Mostrar conjunto, texto)", "ショートカットセット（セットを表示、テキスト）", "快捷键集（显示快捷键集文本）"]),
+    ("Clipping path from image", ["Beschneidungspfad aus dem Bild", "Masque provenant de l’image", "Trazado de recorte de la imagen", "画像のクリッピングパス", "图像中的剪切路径"]),
     // File operations, recovery notices and engine errors.
     (
         "Portable mode is off: {dir} cannot be written, so settings are kept in the usual place.",

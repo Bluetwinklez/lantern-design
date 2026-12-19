@@ -300,7 +300,7 @@ pub fn wrap_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
             ("graphicFrame", "Graphic Frame"),
             ("sameAsClipping", "Same as Clipping"),
         ];
-        let shown_only = [("detectEdges", "Detect Edges"), ("photoshopPath", "Photoshop Path")];
+        let shown_only = [("detectEdges", "Detect Edges"), ("photoshopPath", "Clipping path from image")];
         wrap_combo(app, ui, "wrap_contour", "Contour Type", &types, &shown_only, &i.wrap_contour, "contour");
         if i.wrap_contour == "alphaChannel" {
             let mut inside = i.wrap_inside_edges;

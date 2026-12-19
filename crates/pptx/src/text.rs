@@ -99,7 +99,7 @@ pub fn frame(ex: &mut Exporter, it: &Item, tfr: &TextFrame, xf: Affine, opacity:
     let story_text = doc.story(tfr.story).map(|s| s.text.clone()).unwrap_or_default();
     let vertical = doc.frame_vertical(it);
     if vertical {
-        ex.warn("vertical text frames are exported with PowerPoint's vertical text (line breaks may differ)");
+        ex.warn("vertical text frames are exported as vertical text in the presentation (line breaks may differ)");
     }
     let m = ex.to_slide * xf;
     if ex.opts.line_breaks == LineBreaks::Reflow || vertical {

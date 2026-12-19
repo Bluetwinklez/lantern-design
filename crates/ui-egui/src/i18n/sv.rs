@@ -3,6 +3,8 @@
 //! Swedish software vocabulary; no other catalog and no proprietary localisation was used.
 //! AI-drafted with Claude Code; spot-checked by a native Swedish speaker, not every string reviewed.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Shortcut Set (Show Set text)", "Kortkommandouppsättning (Visa uppsättning, text)"),
+    ("Clipping path from image", "Urklippsbana från bilden"),
     // File operations, recovery notices and engine errors.
     (
         "Portable mode is off: {dir} cannot be written, so settings are kept in the usual place.",
@@ -1941,7 +1943,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Drag Rows or Columns", "Dra rader eller kolumner"),
     ("Entry Style:", "Formatmall för post:"),
     ("Even Page Break", "Brytning till jämn sida"),
-    ("Export PowerPoint…", "Exportera PowerPoint…"),
+    ("Export Presentation (.pptx)…", "Exportera presentation (.pptx)…"),
     ("Formatting Affects Text", "Formateringen påverkar texten"),
     ("Georgian", "Georgiska"),
     ("Group with", "Gruppera med"),
@@ -2517,7 +2519,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Extract Color Theme", "Extrahera färgtema"),
     ("Get Cell Stroke", "Hämta cellkontur"),
     ("Get Tabs", "Hämta tabbstopp"),
-    ("Import InDesign Shortcut Set", "Importera kortkommandon från InDesign"),
+    ("Import Shortcut Set from Text", "Importera kortkommandon från text"),
     ("Join", "Foga samman"),
     ("Kerning/Tracking Step", "Steg för kerning/spärrning"),
     ("List Styles in File", "Lista stilar i filen"),

@@ -868,7 +868,7 @@ fn a_dropped_indd_file_the_converter_rejects_alerts() {
     let r = app.open_dropped(&path.to_string_lossy());
     let _ = std::fs::remove_file(&path);
     let e = r.unwrap_err();
-    assert!(e.contains("InDesign file"), "{e}");
+    assert!(e.contains("can't convert the .indd/.indt file"), "{e}");
     assert_eq!(alert(&app), ("Can't Open the File".to_string(), e));
     assert!(app.session.documents().is_empty());
 }

@@ -260,10 +260,10 @@ impl<'a> Exporter<'a> {
             return;
         }
         if it.blend != BlendMode::Normal {
-            self.warn("blend modes have no PowerPoint equivalent; those objects are drawn normally");
+            self.warn("blend modes have no equivalent in .pptx; those objects are drawn normally");
         }
         if needs_raster(self.doc, it) && !it.is_group() {
-            self.warn("some effects (inner glow, bevel and emboss, satin, gradient and directional feather), type on a path and placed PDF/EPS graphics can't be exported as PowerPoint objects; rasterise them (Object Export Options) or they are approximated");
+            self.warn("some effects (inner glow, bevel and emboss, satin, gradient and directional feather), type on a path and placed PDF/EPS graphics can't be exported as editable presentation objects; rasterise them (Object Export Options) or they are approximated");
         }
         let xf = parent * it.xf;
         let opacity = opacity * it.opacity.clamp(0.0, 1.0);
@@ -382,7 +382,7 @@ impl<'a> Exporter<'a> {
         }
         if let Some(gradient) = resolve_gradient(&self.doc.swatches, &fill.swatch) {
             if fill.gradient_vector.is_some() {
-                self.warn("gradients set with the Gradient tool use their angle only; PowerPoint stretches them over the whole shape");
+                self.warn("gradients set with the Gradient tool use their angle only; they stretch over the whole shape in the presentation");
             }
             let stops = gradient
                 .expanded_stops()
@@ -421,10 +421,10 @@ impl<'a> Exporter<'a> {
             self.warn("wavy, hashed, striped and custom stroke styles are exported as solid lines");
         }
         if stroke.align == StrokeAlign::Outside {
-            self.warn("strokes aligned outside are centred on the path (PowerPoint has centre and inside only)");
+            self.warn("strokes aligned outside are centred on the path (.pptx supports centred and inside strokes)");
         }
         if stroke.start == Arrowhead::Bar || stroke.end == Arrowhead::Bar {
-            self.warn("bar arrowheads have no PowerPoint equivalent and are left out");
+            self.warn("bar arrowheads have no equivalent in .pptx and are left out");
         }
         let mut line = lantern_pptx::Line {
             fill: Some(self.model_fill(&stroke.as_fill(), true, opacity)),
@@ -601,7 +601,7 @@ impl<'a> Exporter<'a> {
         }
         if mime == "application/pdf" || mime == "application/octet-stream" {
             self.warn(format!(
-                "`{}` (PDF, EPS or an unknown format) can't be placed in PowerPoint; rasterise it (Object Export Options) to include it",
+                "`{}` (PDF, EPS or an unknown format) can't be placed in a .pptx presentation; rasterise it (Object Export Options) to include it",
                 a.name
             ));
             return None;

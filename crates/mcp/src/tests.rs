@@ -419,6 +419,39 @@ fn files_place_and_export() {
 }
 
 #[test]
+fn mcp_copy_excludes_product_names() {
+    let check = |source: &str, text: &str| {
+        // Match whole words so the existing clipping path enum value stays valid.
+        let lower = text.to_ascii_lowercase();
+        let mut tokens = lower.split(|ch: char| !ch.is_alphanumeric());
+        assert!(
+            !tokens.any(|token| matches!(token, "indesign" | "powerpoint" | "photoshop"))
+                && !["microsoft word", "ms word", "word/rtf", "word document", "word file"].iter().any(|name| lower.contains(*name)),
+            "{source}: {text:?}",
+        );
+    };
+    let mut s = server();
+    let init = rpc(
+        &mut s,
+        1,
+        "initialize",
+        json!({"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}),
+    );
+    check("initialize instructions", init["result"]["instructions"].as_str().unwrap());
+    assert_eq!(s.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), None);
+    let tools = rpc(&mut s, 2, "tools/list", json!({}));
+    for tool in tools["result"]["tools"].as_array().unwrap() {
+        check("tools/list", &tool.to_string());
+    }
+    let result = ok(&mut s, "list_commands", json!({}));
+    for command in result["commands"].as_array().unwrap() {
+        for field in ["label", "params"] {
+            check(command["id"].as_str().unwrap(), command[field].as_str().unwrap());
+        }
+    }
+}
+
+#[test]
 fn list_commands_filters() {
     let mut s = server();
     let all = ok(&mut s, "list_commands", json!({}));

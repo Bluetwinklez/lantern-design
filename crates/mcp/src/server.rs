@@ -45,7 +45,7 @@ impl<R: BufRead> BufRead for CountedInput<R> {
     }
 }
 
-const INSTRUCTIONS: &str = "Lantern Design is a page-layout app (an InDesign clone). Coordinates are points in spread \
+const INSTRUCTIONS: &str = "Lantern Design is a page-layout app. Coordinates are points in spread \
 space (y down; on a single-page spread the page's top-left is (0,0); a default Letter page is 612×792). Every action \
 is a command: find ids and parameters with list_commands and run them with execute (or several with batch). Typical \
 flow: new_document → execute frame.create {rect:[x0,y0,x1,y1], content:\"text\", text:\"…\"} → set_story_text / \

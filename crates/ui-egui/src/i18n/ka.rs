@@ -5,6 +5,8 @@
 //! Portuguese, Japanese, Italian and Ukrainian tables has a row here, plus a few labels that only
 //! the code or the command table use.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Shortcut Set (Show Set text)", "მალსახმობების ნაკრები (ნაკრების ჩვენების ტექსტი)"),
+    ("Clipping path from image", "გამოსახულების ამოსაჭრელი კონტური"),
     // File operations, recovery notices and engine errors.
     (
         "Portable mode is off: {dir} cannot be written, so settings are kept in the usual place.",
@@ -2129,7 +2131,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Convert to Flex Layout", "მოქნილ განლაგებად გარდაქმნა"),
     ("Remove Flex Layout", "მოქნილი განლაგების წაშლა"),
     ("Show Flex Controls", "მოქნილი მართვის ელემენტების ჩვენება"),
-    ("Export PowerPoint…", "PowerPoint ექსპორტი…"),
+    ("Export Presentation (.pptx)…", "პრეზენტაციის ექსპორტი (.pptx)…"),
     ("Open Recent", "ბოლო ფაილების გახსნა"),
     ("Clear Recent Files", "ბოლო ფაილების სიის გასუფთავება"),
     ("Transparency…", "გამჭვირვალობა…"),
@@ -2916,7 +2918,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Go to Conflict", "კონფლიქტზე გადასვლა"),
     ("Group Tab Group with", "ჩანართების ჯგუფის ერთად დაჯგუფება"),
     ("Import", "იმპორტი"),
-    ("Import InDesign Shortcut Set", "InDesign-ის მალსახმობების ნაკრების იმპორტი"),
+    ("Import Shortcut Set from Text", "მალსახმობების ნაკრების იმპორტი ტექსტიდან"),
     ("Import as New Set", "იმპორტი ახალ ნაკრებად"),
     ("Import “{set}”", "იმპორტი: „{set}“"),
     ("Imported", "იმპორტირებული"),

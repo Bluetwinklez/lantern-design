@@ -122,7 +122,7 @@ pub fn export_pptx(doc: &Document, cache: &Cache, opts: &PptxOptions) -> Result<
     }
     let size = slides.first().map(|s| s.size).ok_or(PptxError::NoPages)?;
     if slides.iter().any(|s| (s.size.0 - size.0).abs() > 0.5 || (s.size.1 - size.1).abs() > 0.5) {
-        ex.warn("pages of different sizes: PowerPoint has one slide size, so every slide uses the first page's");
+        ex.warn("pages have different sizes; every slide uses the first page's dimensions");
     }
     let fonts = if opts.embed_fonts {
         let (fonts, skipped) = ex.fonts.embedded();

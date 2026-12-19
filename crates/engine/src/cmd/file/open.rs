@@ -371,9 +371,9 @@ mod document_fonts_tests {
         std::fs::write(&path, b"not a Lantern Design document").unwrap();
         let mut s = Session::new();
         let e = s.execute("file.open", &json!({"path": path.to_string_lossy()})).unwrap_err().to_string();
-        assert!(e.contains("InDesign Markup (IDML)") && !e.contains("expected value"), "{e}");
+        assert!(e.contains("Export it as an IDML package") && !e.contains("expected value"), "{e}");
         let e = s.execute("file.openBytes", &json!({"name": "Brochure.indt", "base64": ""})).unwrap_err().to_string();
-        assert!(e.contains("InDesign Markup (IDML)"), "{e}");
+        assert!(e.contains("Export it as an IDML package"), "{e}");
         assert!(s.doc().is_err(), "nothing was opened");
         let _ = std::fs::remove_dir_all(&dir);
     }

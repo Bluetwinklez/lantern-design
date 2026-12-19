@@ -34,7 +34,7 @@ pub const CUSTOM_SET: &str = "Custom";
 pub const PURPOSE: &str = "shortcuts";
 
 /// A set saved by InDesign's Show Set, read by `shortcut_import`.
-pub const INDESIGN_FORMAT: Format = Format { id: "indesign", label: "InDesign Shortcut Set (Show Set text)", extensions: &["txt"] };
+pub const INDESIGN_FORMAT: Format = Format { id: "indesign", label: "Shortcut Set (Show Set text)", extensions: &["txt"] };
 
 /// The open dialog: its state and options.
 pub struct Host {

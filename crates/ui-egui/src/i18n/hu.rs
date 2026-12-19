@@ -4,6 +4,9 @@
 //! Further terminology and in-context UI review is welcome.
 //! Uncatalogued keys fall back to English.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Import Shortcut Set from Text", "Gyorsbillentyűkészlet importálása szövegből"),
+    ("Shortcut Set (Show Set text)", "Gyorsbillentyűkészlet (készlet megjelenítése, szöveg)"),
+    ("Clipping path from image", "Vágógörbe a képből"),
     // File operations, recovery notices and engine errors.
     (
         "Portable mode is off: {dir} cannot be written, so settings are kept in the usual place.",
@@ -624,7 +627,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Export PDF…", "PDF exportálása…"),
     ("Export Page as PNG", "Oldal exportálása PNG-ként"),
     ("Export Page as PNG…", "Oldal exportálása PNG-ként…"),
-    ("Export PowerPoint…", "PowerPoint exportálása…"),
+    ("Export Presentation (.pptx)…", "Bemutató exportálása (.pptx)…"),
     ("Export Selection as Snippet", "Kijelölés exportálása részletként"),
     ("Export Tagging", "Exportcímkézés"),
     ("Export Text", "Szöveg exportálása"),

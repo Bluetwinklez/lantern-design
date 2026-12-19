@@ -118,7 +118,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Export IDML", "Exporter en IDML"),
     ("Export PDF (Interactive)", "Exporter en PDF (interactif)"),
     ("Export Page as PNG", "Exporter la page en PNG"),
-    ("Export PowerPoint…", "Exporter en PowerPoint…"),
+    ("Export Presentation (.pptx)…", "Exporter une présentation (.pptx)…"),
     ("Export Text", "Exporter le texte"),
     ("Export XML", "Exporter en XML"),
     (
@@ -156,7 +156,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("High Contrast", "Contraste élevé"),
     ("High Resolution", "Haute résolution"),
     ("I, II, III, IV...", "I, II, III, IV..."),
-    ("Import InDesign Shortcut Set", "Importer un jeu de raccourcis InDesign"),
+    ("Import Shortcut Set from Text", "Importer un jeu de raccourcis depuis un texte"),
     ("Import XML", "Importer XML"),
     ("Import cancelled: the originating document has closed", "Importation annulée : le document d'origine a été fermé"),
     ("Indent", "Retrait"),

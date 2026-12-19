@@ -2192,7 +2192,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Essentials Classic", "Grundlagen (klassisch)"),
     ("Even Page Break", "Umbruch auf gerade Seite"),
     ("Odd Page Break", "Umbruch auf ungerade Seite"),
-    ("Export PowerPoint…", "PowerPoint exportieren …"),
+    ("Export Presentation (.pptx)…", "Präsentation exportieren (.pptx) …"),
     ("Formatting Affects Text", "Formatierung wirkt auf Text"),
     ("Georgian", "Georgisch"),
     ("Guide-Based", "Hilfslinienbasiert"),

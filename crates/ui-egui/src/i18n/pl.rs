@@ -3,6 +3,10 @@
 //! are welcome. Terminology follows common Polish DTP usage
 //! (rozkładówka, łam, strona wzorcowa, obszar informacyjny) and the sibling Lantern catalogs.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("Export Presentation (.pptx)…", "Eksportuj prezentację (.pptx)…"),
+    ("Import Shortcut Set from Text", "Importuj zestaw skrótów z tekstu"),
+    ("Shortcut Set (Show Set text)", "Zestaw skrótów (Pokaż zestaw, tekst)"),
+    ("Clipping path from image", "Ścieżka odcinania z obrazu"),
     // File operations, recovery notices and engine errors.
     (
         "Portable mode is off: {dir} cannot be written, so settings are kept in the usual place.",
