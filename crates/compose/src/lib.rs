@@ -49,7 +49,7 @@ use lantern_design_geom::{Affine, Point, Rect};
 
 use crate::breaker::{Break, Spacing};
 pub use crate::cache::{Cache, ShownOn};
-use crate::notes::{NoteColumn, Notes};
+use crate::notes::{NoteColumn, NoteState, Notes};
 pub use crate::notes::{find_note, hit_note, hit_note_with, note_caret};
 pub use crate::outline::FrameOutline;
 use crate::parabox::ParaBox;
@@ -1589,7 +1589,7 @@ struct TableParagraphInput<'a> {
     balance_runs: &'a mut usize,
     balance_budget: usize,
     snaps: &'a [Snapshot],
-    note_snaps: &'a [(u32, Option<usize>, usize)],
+    note_snaps: &'a [NoteState],
     notes: &'a mut Notes,
     list_counter: &'a mut ListCounter,
     force_col: &'a mut [bool],
@@ -1807,7 +1807,7 @@ struct PlacementShared<'a, 'font> {
     cur: &'a mut Cursor,
     notes: &'a mut Notes,
     snaps: &'a [Snapshot],
-    note_snaps: &'a [(u32, Option<usize>, usize)],
+    note_snaps: &'a [NoteState],
     list_counter: &'a mut ListCounter,
     force_col: &'a mut [bool],
     line_cap: &'a mut [Option<usize>],
@@ -2097,7 +2097,7 @@ struct LineFitInput<'a> {
     cur: &'a mut Cursor,
     notes: &'a mut Notes,
     snaps: &'a [Snapshot],
-    note_snaps: &'a [(u32, Option<usize>, usize)],
+    note_snaps: &'a [NoteState],
     list_counter: &'a mut ListCounter,
     force_col: &'a mut [bool],
     line_cap: &'a mut [Option<usize>],
@@ -2262,7 +2262,7 @@ struct PlacementOverflow<'a> {
     balance_runs: &'a mut usize,
     balance_budget: usize,
     snaps: &'a [Snapshot],
-    note_snaps: &'a [(u32, Option<usize>, usize)],
+    note_snaps: &'a [NoteState],
     notes: &'a mut Notes,
     out: &'a mut ComposedStory,
     cur: &'a mut Cursor,
@@ -3038,7 +3038,7 @@ struct ParagraphFinishInput<'a> {
     cur: &'a mut Cursor,
     notes: &'a mut Notes,
     snaps: &'a [Snapshot],
-    note_snaps: &'a [(u32, Option<usize>, usize)],
+    note_snaps: &'a [NoteState],
     list_counter: &'a mut ListCounter,
     force_col: &'a mut [bool],
     line_cap: &'a mut [Option<usize>],
@@ -3290,7 +3290,7 @@ fn compose_run(
     let mut pi = 0;
     let var_story = vars::has_vars(story);
     let mut notes = Notes::new(doc, story, || starts().footnote(story.id));
-    let mut note_snaps: Vec<(u32, Option<usize>, usize)> = Vec::with_capacity(np);
+    let mut note_snaps: Vec<NoteState> = Vec::with_capacity(np);
     let mut var_cache: std::collections::HashMap<(Option<usize>, bool), std::sync::Arc<Vec<String>>> = Default::default();
     // Column balancing above spanning paragraphs: settled and trial bottoms by band, the search
     // in progress, and a budget for the re-lays.
@@ -3316,11 +3316,12 @@ fn compose_run(
     // Composing again after an edit starts at the paragraph above it ([`reuse`]). The entries
     // for the paragraphs before that one are never read: going back over a paragraph abandons the
     // pass.
-    let plain = traced && reuse::plain(story, frames, opts, &named_labels, &deleted);
-    let (mut pass, start) = reuse::Pass::new(before, story, plain, reuse::Start { pi, cur, list_counter, info }, &mut out, &mut styles_tab);
+    let plain = traced && notes.traceable() && reuse::plain(story, frames, opts, &named_labels, &deleted);
+    let (mut pass, start) =
+        reuse::Pass::new(before, story, plain, reuse::Start { pi, cur, list_counter, info }, &mut out, &mut styles_tab, &mut notes);
     (pi, cur, list_counter, info) = (start.pi, start.cur, start.list_counter, start.info);
     snaps.extend((0..pi).map(|_| Snapshot::take(&out, &cur, &list_counter)));
-    note_snaps.resize(pi, (notes.num, notes.key, 0));
+    note_snaps.resize(pi, notes.state());
     'paras: while pi <= np {
         cur.pi = pi;
         cur.limits = Rc::clone(&limits);
@@ -3329,11 +3330,11 @@ fn compose_run(
         snaps.truncate(pi);
         snaps.push(snap);
         note_snaps.truncate(pi);
-        note_snaps.push((notes.num, notes.key, notes.placed.len()));
+        note_snaps.push(notes.state());
         info.truncate(pi);
         // Whether nothing is left to lay: the rest of the story is in place, copied from its
         // composition before an edit, or that composition turned out not to hold for this one.
-        let done = pass.step((pi, np), snaps.last(), &mut out, &mut styles_tab, &mut info);
+        let done = pass.step((pi, np), snaps.last(), &mut out, &mut styles_tab, &mut info, &mut notes);
         // A balancing trial whose band ran past its frame: re-lay the band with more room.
         if !done
             && trial.as_ref().is_some_and(|t| cur.fi > t.key.0)
@@ -3708,7 +3709,7 @@ fn compose_run(
         cur.pending += if spans_in_current_frame || ends_split { pp.space_after.max(pp.span_space_after) } else { pp.space_after };
         pi += 1;
     }
-    pass.trace(reuse::plain_end(&span_paras, &split_paras, &boxes), &snaps, info).map(|trace| {
+    pass.trace(reuse::plain_end(&span_paras, &split_paras, &boxes), &snaps, &note_snaps, info, &notes, &out).map(|trace| {
         let out = finish_composition(FinishInput {
             doc,
             story,
@@ -4162,7 +4163,7 @@ impl Snapshot {
 fn rewind(
     j: usize,
     snaps: &[Snapshot],
-    note_snaps: &[(u32, Option<usize>, usize)],
+    note_snaps: &[NoteState],
     notes: &mut Notes,
     out: &mut ComposedStory,
     cur: &mut Cursor,
@@ -4177,9 +4178,8 @@ fn rewind(
     if let Some(s) = snaps.get(j) {
         s.restore(out, cur, list_counter);
     }
-    if let Some(&(num, key, placed)) = note_snaps.get(j) {
-        (notes.num, notes.key) = (num, key);
-        notes.placed.truncate(placed);
+    if let Some(&state) = note_snaps.get(j) {
+        notes.rewind(state);
     }
 }
 

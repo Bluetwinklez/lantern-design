@@ -226,16 +226,18 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
 ### 20. Performance on large documents (P)
 - **Missing:** the 8 ms keystroke budget in long stories: an edit that moves lines into other
   frames composes the story to its end, the lines an edit keeps are copied, and stories with
-  footnotes, endnotes, tables, anchored objects, named lists, tracked deletions, balanced
+  endnotes, tables, anchored objects, named lists, tracked deletions, balanced
   columns, vertical justification other than Top, column rules, type on a path, spanning or
   split paragraphs, paragraph borders or shading, or keep options that move lines compose
   whole; benchmarks
   against InDesign on long books and image-heavy catalogues (memory and open time with linked
   images are not yet measured on a real catalogue).
 - **Have:** placed graphics link to their files instead of embedding them; a document stores a proxy and a hash, loads original bytes on demand through a 512 MiB cache, and opens without reading them (see [linked-artwork.md](linked-artwork.md)). Compose 300k characters ~38 ms warm, damage-region repaint (< 1 ms while typing),
-  parallel story composition, and an edit composes only the paragraphs it can change in a plain
-  story (240 paragraphs: 3 composed for a typed character); list/footnote/endnote numbering
-  across stories built once per document version (a 677-story IDML with 8 continuing lists:
+  parallel story composition, and local edits compose only the affected paragraphs when the
+  layout trace can be reused (240 plain paragraphs: 3 composed for a typed character). Reuse
+  covers stories with unchanged footnotes whose layout inputs are covered by the trace.
+  List, footnote and endnote numbering across stories is built once per document version
+  (a 677-story IDML with 8 continuing lists:
   69 s → 37 ms to compose). Automatic recovery writes on a
   background thread and streams to disk, so an autosave of that catalogue no longer blocks the
   interface thread for 30-100 s (`file.recovery.save {background}`, `file.recovery.progress`). A

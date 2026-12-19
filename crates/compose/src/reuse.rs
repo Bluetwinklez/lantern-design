@@ -8,15 +8,15 @@
 //! paragraph, and copies the lines from there on with their story offsets moved by the length of
 //! the edit. The result is the composition a full pass over the edited story gives.
 //!
-//! Only plain stories are traced ([`plain`]): the features left out carry state between
-//! paragraphs that the trace does not hold, or move lines after they are set. A composition that
-//! goes back over a paragraph (keep options, column balancing, hyphenation across columns)
-//! leaves no trace, and one that does so while it reuses a trace is abandoned for a full pass.
+//! Features left out of the trace ([`plain`]) carry state between paragraphs or move lines after
+//! they are set. A composition that goes back over a paragraph (keep options, column balancing,
+//! hyphenation across columns) leaves no trace, and a reusing pass that does so starts over.
 
 use std::rc::Rc;
 
 use lantern_design_doc::{CharRun, ListCounter, Story, VerticalJustification};
 
+use crate::notes::{NoteState, NoteTrace, Notes};
 use crate::{Above, Band, ComposeOptions, ComposedStory, Cursor, FrameSpec, Line, ParaInfo, RunStyle, Snapshot};
 
 #[cfg(test)]
@@ -42,6 +42,7 @@ struct Mark {
     lines: usize,
     decos: usize,
     styles: usize,
+    notes: NoteState,
 }
 
 fn bits(v: Option<f64>) -> Option<u64> {
@@ -64,7 +65,7 @@ fn above_bits(a: Option<Above>) -> Option<[Option<u64>; 6]> {
 impl Mark {
     /// The state `snap` holds with `styles` run styles in the table, or `None` when it has state
     /// a mark does not hold (a split-column block, balanced column bottoms, tables).
-    fn of(snap: &Snapshot, styles: usize) -> Option<Mark> {
+    fn of(snap: &Snapshot, styles: usize, notes: NoteState) -> Option<Mark> {
         let c = &snap.cur;
         if c.split.is_some() || !c.limits.is_empty() || !c.split_limits.is_empty() || snap.tables != 0 {
             return None;
@@ -83,6 +84,7 @@ impl Mark {
             lines: snap.lines,
             decos: snap.decos,
             styles,
+            notes,
         })
     }
 
@@ -130,6 +132,7 @@ impl Mark {
             && self.lines == other.lines
             && self.decos == other.decos
             && self.styles == other.styles
+            && self.notes == other.notes
     }
 }
 
@@ -139,12 +142,14 @@ impl Mark {
 pub(crate) struct Trace {
     marks: Vec<Mark>,
     info: Vec<ParaInfo>,
+    notes: NoteTrace,
 }
 
 impl Trace {
     pub(crate) fn estimated_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.marks.capacity() * std::mem::size_of::<Mark>()
             + self.info.capacity() * std::mem::size_of::<ParaInfo>()
+            + self.notes.estimated_bytes()
     }
 }
 
@@ -182,14 +187,13 @@ impl Plan {
     }
 }
 
-/// Whether a composition of `story` in `frames` can leave a trace, or use one. Footnotes,
-/// endnotes, tables and anchored objects carry state of their own; named lists and tracked
+/// Whether a composition of `story` in `frames` can leave a trace, or use one.
+/// Endnotes, tables and anchored objects carry state of their own; named lists and tracked
 /// deletions reach across paragraphs; vertical justification and column rules change a frame
 /// after its lines are set; type on a path sizes its frame from the story; balanced columns are
 /// laid more than once.
 pub(crate) fn plain(story: &Story, frames: &[FrameSpec], opts: &ComposeOptions, labels: &[Option<String>], deleted: &[bool]) -> bool {
-    story.notes.is_empty()
-        && story.endnotes.is_empty()
+    story.endnotes.is_empty()
         && story.objects.is_empty()
         && story.tables.is_empty()
         && opts.label.is_none()
@@ -247,6 +251,10 @@ impl Reuse<'_> {
             || old.xrefs != new.xrefs
             || old.index_refs != new.index_refs
             || old.editorial != new.editorial
+            // The unchanged prefix and suffix can keep their footnote indices if the bodies
+            // and their order are unchanged.
+            || old.notes.len() != new.notes.len()
+            || !old.notes.iter().zip(&new.notes).all(|(a, b)| std::sync::Arc::ptr_eq(a, b))
         {
             return None;
         }
@@ -298,7 +306,13 @@ impl Reuse<'_> {
     /// Put `out` and `styles` back as they were before paragraph `plan.resume`, and give the
     /// cursor, list numbering and paragraph positions of that moment. `None` when the composition
     /// before the edit does not match `out`'s frames.
-    pub(crate) fn restore(&self, plan: &Plan, out: &mut ComposedStory, styles: &mut Vec<RunStyle>) -> Option<(Cursor, ListCounter, Vec<ParaInfo>)> {
+    pub(crate) fn restore(
+        &self,
+        plan: &Plan,
+        out: &mut ComposedStory,
+        styles: &mut Vec<RunStyle>,
+        notes: &mut Notes,
+    ) -> Option<(Cursor, ListCounter, Vec<ParaInfo>)> {
         let mark = self.trace.marks.get(plan.resume)?;
         let before = self.composed;
         if before.frames.len() != out.frames.len() || before.frames.iter().zip(&out.frames).any(|(a, b)| a.frame != b.frame) {
@@ -307,10 +321,15 @@ impl Reuse<'_> {
         let info = self.trace.info.get(..plan.resume)?.to_vec();
         *styles = before.styles.get(..mark.styles)?.to_vec();
         for (i, (to, from)) in out.frames.iter_mut().zip(&before.frames).enumerate().take(mark.fi.saturating_add(1)) {
-            let (lines, decos) = if i < mark.fi { (from.lines.len(), from.decos.len()) } else { (mark.lines, mark.decos) };
+            let (lines, decos) = if i < mark.fi {
+                (from.lines.len(), self.trace.notes.decos(i, from.decos.len()))
+            } else {
+                (mark.lines, mark.decos)
+            };
             to.lines = from.lines.get(..lines)?.iter().map(|l| moved_line(l, 0, 0)).collect();
             to.decos = from.decos.get(..decos)?.to_vec();
         }
+        notes.restore(&self.trace.notes, mark.notes);
         Some((mark.cursor(plan.resume), mark.list_counter.clone(), info))
     }
 
@@ -330,25 +349,30 @@ impl Reuse<'_> {
         out: &mut ComposedStory,
         styles: &mut Vec<RunStyle>,
         info: &mut Vec<ParaInfo>,
+        notes: &mut Notes,
     ) -> bool {
         let before = self.composed;
         let Some(k) = plan.before(pi) else { return false };
-        let (Some(old), Some(new)) = (self.trace.marks.get(k), Mark::of(snap, styles.len())) else { return false };
+        let (Some(old), Some(new)) = (self.trace.marks.get(k), Mark::of(snap, styles.len(), notes.state())) else { return false };
         // The paragraph above is where it was, and no chain of keep-with-next paragraphs reaches
         // back through it into the changed text.
         let last = |v: &[ParaInfo], i: usize| i.checked_sub(1).and_then(|i| v.get(i).cloned());
         let same_above = matches!((last(&self.trace.info, k), last(info, pi)), (Some(a), Some(b)) if a == b && a.keep_with_next == 0);
-        if !same_above || info.len() != pi || !old.moved(plan).same(&new) || before.styles.get(..old.styles) != Some(styles.as_slice()) {
+        if !same_above || info.len() != pi || !old.moved(plan).same(&new) || before.styles.get(..old.styles) != Some(styles.as_slice())
+            || !notes.can_rejoin(&self.trace.notes, old.fi, out.frames.get(old.fi).map_or(0, |f| f.columns.len()))
+        {
             return false;
         }
         for (i, (to, from)) in out.frames.iter_mut().zip(&before.frames).enumerate().skip(old.fi) {
             let (lines, decos) = if i == old.fi { (old.lines, old.decos) } else { (0, 0) };
             to.lines.extend(from.lines.get(lines..).unwrap_or_default().iter().map(|l| moved_line(l, plan.bytes, plan.paras)));
-            to.decos.extend(from.decos.get(decos..).unwrap_or_default().iter().cloned());
+            let end = self.trace.notes.decos(i, from.decos.len());
+            to.decos.extend(from.decos.get(decos..end).unwrap_or_default().iter().cloned());
         }
         out.overset_at = before.overset_at.map(|b| b.wrapping_add_signed(plan.bytes));
         styles.clone_from(&before.styles);
         info.extend(self.trace.info.get(k..).unwrap_or_default().iter().cloned());
+        notes.rejoin(&self.trace.notes);
         true
     }
 }
@@ -409,10 +433,11 @@ impl<'a> Pass<'a> {
         fresh: Start,
         out: &mut ComposedStory,
         styles: &mut Vec<RunStyle>,
+        notes: &mut Notes,
     ) -> (Pass<'a>, Start) {
         let mut pass = Pass { before: None, abandoned: false, traced, styles: Vec::with_capacity(story.paras.len() + 1), next: 0, rejoined: None };
         let Some(b) = before else { return (pass, fresh) };
-        let resumed = traced.then(|| b.plan(story)).flatten().and_then(|plan| Some((b.restore(&plan, out, styles)?, plan)));
+        let resumed = traced.then(|| b.plan(story)).flatten().and_then(|plan| Some((b.restore(&plan, out, styles, notes)?, plan)));
         let Some(((cur, list_counter, info), plan)) = resumed else {
             pass.abandoned = true;
             return (pass, fresh);
@@ -435,6 +460,7 @@ impl<'a> Pass<'a> {
         out: &mut ComposedStory,
         styles: &mut Vec<RunStyle>,
         info: &mut Vec<ParaInfo>,
+        notes: &mut Notes,
     ) -> bool {
         self.styles.truncate(pi);
         self.styles.push(styles.len());
@@ -450,7 +476,7 @@ impl<'a> Pass<'a> {
         if pi < count
             && let (Some((before, plan)), Some(snap)) = (&self.before, snap)
             && pi >= plan.rejoin
-            && before.rejoin(plan, pi, snap, out, styles, info)
+            && before.rejoin(plan, pi, snap, out, styles, info, notes)
         {
             self.rejoined = Some(pi);
             return true;
@@ -465,26 +491,38 @@ impl<'a> Pass<'a> {
     /// the one it rejoined at the marks that followed before the edit. The outer `None` is for an
     /// abandoned pass and for a reusing one that leaves no trace: the story has to be composed
     /// from its start.
-    pub(crate) fn trace(self, plain_end: bool, snaps: &[Snapshot], info: Vec<ParaInfo>) -> Option<Option<Trace>> {
+    pub(crate) fn trace(
+        self,
+        plain_end: bool,
+        snaps: &[Snapshot],
+        note_snaps: &[NoteState],
+        info: Vec<ParaInfo>,
+        notes: &Notes,
+        out: &ComposedStory,
+    ) -> Option<Option<Trace>> {
         if self.abandoned {
             return None;
         }
-        let trace = if self.traced && plain_end { self.marks(snaps).map(|marks| Trace { marks, info }) } else { None };
+        let trace = if self.traced && plain_end {
+            self.marks(snaps, note_snaps).map(|marks| Trace { marks, info, notes: notes.trace(out) })
+        } else {
+            None
+        };
         if self.before.is_some() && trace.is_none() {
             return None;
         }
         Some(trace)
     }
 
-    fn marks(&self, snaps: &[Snapshot]) -> Option<Vec<Mark>> {
+    fn marks(&self, snaps: &[Snapshot], note_snaps: &[NoteState]) -> Option<Vec<Mark>> {
         let reused = self.before.as_ref();
         let start = reused.map_or(0, |(_, plan)| plan.resume);
         let mut marks = Vec::with_capacity(snaps.len());
         if let Some((before, _)) = reused {
             marks.extend(before.trace.marks.get(..start)?.iter().cloned());
         }
-        for (snap, styles) in snaps.iter().zip(&self.styles).skip(start) {
-            marks.push(Mark::of(snap, *styles)?);
+        for ((snap, styles), notes) in snaps.iter().zip(&self.styles).zip(note_snaps).skip(start) {
+            marks.push(Mark::of(snap, *styles, *notes)?);
         }
         if let (Some((before, plan)), Some(pi)) = (reused, self.rejoined) {
             let k = plan.before(pi)?;
@@ -667,7 +705,60 @@ mod tests {
         check(&cache, &d, sid, "a deletion that brings overset text into the frames");
     }
 
-    /// Stories with features a trace does not cover are composed whole after an edit.
+    #[test]
+    fn incremental_compose_with_footnotes_equals_cold_compose() {
+        let (mut d, sid, _) = threaded(60, 15);
+        d.footnote_options.start_at = 9;
+        d.footnote_options.space_before = 6.0;
+        let story = d.story_mut(sid).unwrap();
+        for pi in (6..60).step_by(6) {
+            let at = story.para_ranges()[pi].start;
+            story.format_paras(at..at, |p| p.para.start_paragraph = Some(StartParagraph::NextFrame));
+        }
+        let mut ids = Vec::new();
+        for pi in [0, 24, 48] {
+            let at = story.para_ranges()[pi].start + 30;
+            ids.push(story.insert_note(at, "Synthetic footnote text.", ParaFormat::default()).unwrap());
+        }
+
+        let cache = Cache::new();
+        let first = cache.get(&d, sid, None);
+        assert!(!first.is_overset());
+        for (id, label) in ids.iter().zip(["9", "10", "11"]) {
+            assert_eq!(crate::find_note(&first, *id).unwrap().1.label, label);
+        }
+
+        // Restore notes in earlier frames, restore a note in the current frame, and re-lay
+        // a paragraph that contains a reference. Each edit also shifts later story bytes.
+        for pi in [36, 2, 24] {
+            let story = d.story_mut(sid).unwrap();
+            let at = story.para_ranges()[pi].start + 10;
+            story.insert(at, "x");
+            let n = check(&cache, &d, sid, "typing in a story with footnotes");
+            assert!(n <= 10, "shaped {n} paragraphs after editing paragraph {pi}");
+        }
+
+        let story = d.story_mut(sid).unwrap();
+        let at = story.para_ranges()[24].start + 10;
+        story.insert(at, &format!("{SENTENCE}\n"));
+        check(&cache, &d, sid, "a new line above a footnote reference");
+
+        let story = d.story_mut(sid).unwrap();
+        story.note_mut(ids[0]).unwrap().text.insert(0, "Edited ");
+        check(&cache, &d, sid, "changed footnote body");
+        let updated = cache.get(&d, sid, None);
+        assert_eq!(&*crate::find_note(&updated, ids[0]).unwrap().1.source, "Edited Synthetic footnote text.");
+
+        let story = d.story_mut(sid).unwrap();
+        let at = story.note_anchor(ids[1]).unwrap();
+        story.delete(at..at + lantern_design_doc::FOOTNOTE_REF.len_utf8());
+        check(&cache, &d, sid, "deleted footnote reference");
+        let updated = cache.get(&d, sid, None);
+        assert!(crate::find_note(&updated, ids[1]).is_none());
+        assert_eq!(crate::find_note(&updated, ids[2]).unwrap().1.label, "10");
+    }
+
+    /// Compare edits involving special layout with a cold composition.
     #[test]
     fn edits_of_stories_a_trace_does_not_cover_compose_right() {
         let setups: [(&str, fn(&mut Document, StoryId, &[ItemId])); 6] = [

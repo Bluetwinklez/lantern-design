@@ -27,7 +27,8 @@ use crate::shape::{Glyph, SubstCtx};
 use crate::{ComposeOptions, ComposedStory, Deco, FrameSpec, PlacedNote};
 
 /// A footnote assigned to a column.
-pub(crate) struct Placed {
+#[derive(Clone, Debug)]
+struct Placed {
     k: usize,
     fi: usize,
     col: usize,
@@ -45,6 +46,41 @@ pub(crate) struct NoteMetrics {
     lead: f64,
     /// Descent of the last line.
     descent: f64,
+}
+
+impl NoteMetrics {
+    fn bits(self) -> [u64; 4] {
+        [self.first, self.last, self.lead, self.descent].map(f64::to_bits)
+    }
+}
+
+/// Footnote state before a paragraph, shared by layout retries and incremental composition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NoteState {
+    num: u32,
+    key: Option<usize>,
+    placed: usize,
+}
+
+/// Notes set by a traced pass, before final stacking and separator drawing.
+#[derive(Debug)]
+pub(crate) struct NoteTrace {
+    placed: Vec<Placed>,
+    numbers: Vec<u32>,
+    decos: Vec<usize>,
+}
+
+impl NoteTrace {
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        self.placed.capacity() * std::mem::size_of::<Placed>()
+            + self.numbers.capacity() * std::mem::size_of::<u32>()
+            + self.decos.capacity() * std::mem::size_of::<usize>()
+    }
+
+    /// Count only the decorations that existed during paragraph layout.
+    pub(crate) fn decos(&self, fi: usize, finished: usize) -> usize {
+        self.decos.get(fi).copied().unwrap_or(finished)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -77,9 +113,9 @@ pub(crate) struct Notes {
     /// Number of each footnote (assigned when its paragraph is shaped).
     numbers: Vec<u32>,
     /// Next number and the restart unit (page / spread / section start) it counts in.
-    pub num: u32,
-    pub key: Option<usize>,
-    pub placed: Vec<Placed>,
+    num: u32,
+    key: Option<usize>,
+    placed: Vec<Placed>,
     /// Composed footnote text by (index, label, width).
     cache: HashMap<(usize, String, u64, bool, bool), (Arc<ComposedStory>, NoteMetrics)>,
     notes: Vec<Arc<lantern_design_doc::Footnote>>,
@@ -120,6 +156,59 @@ impl Notes {
 
     pub fn active(&self) -> bool {
         !self.refs.is_empty() && self.refs.len() == self.notes.len()
+    }
+
+    /// Reuse assumes each reference has a body and the host's cache signature covers the
+    /// inputs to that body's layout.
+    pub(crate) fn traceable(&self) -> bool {
+        self.notes.is_empty()
+            || self.active() && self.notes.iter().all(|note| {
+                let text = &note.text;
+                text.notes.is_empty() && text.endnotes.is_empty() && text.objects.is_empty()
+                    && text.tables.is_empty() && !crate::xref::has_xrefs(text) && !crate::vars::has_vars(text)
+            })
+    }
+
+    pub(crate) fn state(&self) -> NoteState {
+        NoteState { num: self.num, key: self.key, placed: self.placed.len() }
+    }
+
+    pub(crate) fn rewind(&mut self, state: NoteState) {
+        (self.num, self.key) = (state.num, state.key);
+        self.placed.truncate(state.placed);
+    }
+
+    pub(crate) fn trace(&self, out: &ComposedStory) -> NoteTrace {
+        let decos = if self.placed.is_empty() { Vec::new() } else { out.frames.iter().map(|f| f.decos.len()).collect() };
+        NoteTrace { placed: self.placed.clone(), numbers: self.numbers.clone(), decos }
+    }
+
+    pub(crate) fn restore(&mut self, trace: &NoteTrace, state: NoteState) {
+        (self.num, self.key) = (state.num, state.key);
+        self.copy_placements(trace, &trace.placed[..state.placed]);
+    }
+
+    /// Check the reserve that can affect layout from here. Earlier frames cannot affect it.
+    /// Spanning notes may also depend on the exact lines in earlier columns of this frame.
+    pub(crate) fn can_rejoin(&self, trace: &NoteTrace, fi: usize, columns: usize) -> bool {
+        if self.span && columns > 1 && self.active() {
+            return false;
+        }
+        let Some(prefix) = trace.placed.get(..self.placed.len()) else { return false };
+        let here = |p: &&Placed| p.fi == fi;
+        self.placed.iter().rev().take_while(here).map(|p| (p.k, p.col, p.m.bits()))
+            .eq(prefix.iter().rev().take_while(here).map(|p| (p.k, p.col, p.m.bits())))
+    }
+
+    pub(crate) fn rejoin(&mut self, trace: &NoteTrace) {
+        self.copy_placements(trace, &trace.placed[self.placed.len()..]);
+    }
+
+    fn copy_placements(&mut self, trace: &NoteTrace, placed: &[Placed]) {
+        for p in placed {
+            self.numbers[p.k] = trace.numbers[p.k];
+        }
+        self.placed.extend_from_slice(placed);
     }
 
     /// Number the references in a paragraph (shaped on `page`) and hand their labels to the shaper.
