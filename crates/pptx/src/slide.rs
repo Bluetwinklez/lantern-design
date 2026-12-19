@@ -150,7 +150,7 @@ pub struct Exporter<'a> {
     pub media: Vec<Media>,
     /// Model shapes in stacking order.
     pub native_shapes: Vec<lantern_pptx::Shape>,
-    pub native_media: Vec<(u32, String, Option<String>)>,
+    pub native_media: HashMap<u32, (String, Option<String>)>,
     /// Asset → (picture media name, SVG media name).
     media_of: HashMap<AssetId, Option<(String, Option<String>)>>,
     pub fonts: Fonts,
@@ -172,7 +172,7 @@ impl<'a> Exporter<'a> {
             warnings: Vec::new(),
             media: Vec::new(),
             native_shapes: Vec::new(),
-            native_media: Vec::new(),
+            native_media: HashMap::new(),
             media_of: HashMap::new(),
             fonts: Fonts::default(),
             next_id: 2,
@@ -558,8 +558,7 @@ impl<'a> Exporter<'a> {
 
     fn convert(&mut self, asset: AssetId) -> Option<(String, Option<String>)> {
         let a = self.doc.assets.get(&asset)?.clone();
-        // A changed file is used as it is on disk, a missing one by its preview (both warned);
-        // with neither the image is left out like a missing file.
+        // Use changed bytes or the available preview with a warning from output_bytes.
         let bytes = match a.output_bytes() {
             Ok(out) => {
                 if let Some(w) = out.warning {
@@ -567,11 +566,14 @@ impl<'a> Exporter<'a> {
                 }
                 out.bytes
             }
-            Err(_) => Default::default(),
+            Err(err) => {
+                self.warn(format!("Graphic `{}` was omitted ({err}).", a.name));
+                return None;
+            }
         };
         let data: &[u8] = &bytes;
         if data.is_empty() {
-            self.warn(format!("`{}` is missing (linked file not found); left out", a.name));
+            self.warn(format!("Graphic `{}` was omitted because it contains no image data.", a.name));
             return None;
         }
         let n = self.media.len() + 1;
@@ -675,7 +677,7 @@ impl<'a> Exporter<'a> {
             descr: it.alt_text.clone(),
             ..Default::default()
         });
-        self.native_media.push((id, name.clone(), svg));
+        self.native_media.insert(id, (name, svg));
     }
 
     /// Paragraph shading and rules, table cell fills: a plain filled rectangle in slide space.

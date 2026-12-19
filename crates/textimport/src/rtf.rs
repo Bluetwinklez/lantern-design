@@ -1,6 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! Adapter from lantern-rtf's neutral document model to a Lantern Design story.
 
+use lantern_design_doc::attrs::imported_measure;
 use lantern_design_doc::{CharAttrs, CharFormat, Story, StoryId};
 
 use crate::{ImportError, Imported};
@@ -25,17 +26,23 @@ fn char_format(fmt: &lantern_rtf::CharFmt) -> CharFormat {
     CharFormat { style: lantern_design_doc::story::NO_CHAR_STYLE.into(), over }
 }
 
-fn append_para(story: &mut Story, para: &lantern_rtf::Para, separate: bool) {
+fn append_para(story: &mut Story, para: &lantern_rtf::Para, separate: bool, measures_clamped: &mut bool) {
     if separate {
         let at = story.len();
         story.insert_with(at, "\n", CharFormat::default());
     }
     if let Some(attrs) = story.paras.last_mut().map(|format| &mut format.para) {
-        attrs.left_indent = Some(f64::from(para.left_indent) / 20.0);
-        attrs.right_indent = Some(f64::from(para.right_indent) / 20.0);
-        attrs.first_line_indent = Some(f64::from(para.first_line_indent) / 20.0);
-        attrs.space_before = Some(f64::from(para.space_before) / 20.0);
-        attrs.space_after = Some(f64::from(para.space_after) / 20.0);
+        let mut measure = |twips: f64| {
+            let points = twips / 20.0;
+            let bounded = imported_measure(points);
+            *measures_clamped |= bounded != Some(points);
+            bounded
+        };
+        attrs.left_indent = measure(f64::from(para.left_indent));
+        attrs.right_indent = measure(f64::from(para.right_indent));
+        attrs.first_line_indent = measure(f64::from(para.first_line_indent));
+        attrs.space_before = measure(f64::from(para.space_before));
+        attrs.space_after = measure(f64::from(para.space_after));
         attrs.align = Some(match para.align {
             Some(lantern_rtf::Align::Left) | None => lantern_design_doc::attrs::Align::Left,
             Some(lantern_rtf::Align::Center) => lantern_design_doc::attrs::Align::Center,
@@ -64,27 +71,49 @@ fn append_para(story: &mut Story, para: &lantern_rtf::Para, separate: bool) {
 }
 
 pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
-    let doc = lantern_rtf::read(bytes).map_err(|_| ImportError::Corrupt("not an RTF file".into()))?;
+    let doc = lantern_rtf::read(bytes).map_err(|err| ImportError::Corrupt(err.to_string()))?;
     let mut story = Story::new(StoryId(0));
     let mut paragraph_count = 0;
+    let mut measures_clamped = false;
     for block in &doc.blocks {
         let paras: Vec<&lantern_rtf::Para> = match block {
             lantern_rtf::Block::Para(para) => vec![para],
             lantern_rtf::Block::Table(table) => table.rows.iter().flatten().flat_map(|cell| &cell.paras).collect(),
         };
         for para in paras {
-            append_para(&mut story, para, paragraph_count > 0);
+            append_para(&mut story, para, paragraph_count > 0, &mut measures_clamped);
             paragraph_count += 1;
         }
     }
     story.end_paragraphs_at_breaks();
-    let warnings = if doc.pictures_left_out > 0 { vec!["Pictures in the RTF file were not imported.".into()] } else { vec![] };
+    let mut warnings = Vec::new();
+    if doc.pictures_left_out > 0 {
+        warnings.push("Pictures in the RTF file were not imported.".into());
+    }
+    if measures_clamped {
+        warnings.push("Out-of-range paragraph indents or spacing in the RTF file were clamped.".into());
+    }
     Ok(Imported { story, para_styles: vec![], char_styles: vec![], warnings })
 }
 
 #[cfg(test)]
 mod tests {
+    use lantern_design_doc::attrs::MAX_MEASURE;
+
     use super::*;
+
+    #[test]
+    fn bad_rtf_clamps_paragraph_measures_and_warns() {
+        let imported = crate::import("bad.rtf", include_bytes!("../tests/fixtures/bad.rtf")).unwrap();
+        assert_eq!(imported.story.text, "Hello hostile indent");
+        let attrs = &imported.story.paras[0].para;
+        assert_eq!(attrs.left_indent, Some(-MAX_MEASURE));
+        assert_eq!(attrs.right_indent, Some(0.0));
+        assert_eq!(attrs.first_line_indent, Some(MAX_MEASURE));
+        assert_eq!(attrs.space_before, Some(MAX_MEASURE));
+        assert_eq!(attrs.space_after, Some(0.0));
+        assert_eq!(imported.warnings, ["Out-of-range paragraph indents or spacing in the RTF file were clamped."]);
+    }
 
     #[test]
     fn header_and_footer_variants_are_skipped() {

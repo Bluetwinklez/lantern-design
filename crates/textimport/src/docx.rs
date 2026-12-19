@@ -463,11 +463,15 @@ fn append_paragraph(ctx: &mut ImportContext<'_>, p: &Paragraph, st: &mut Story) 
                 match object {
                     InlineObject::NoteRef { kind: NoteKind::Footnote, id, .. } => {
                         let text = ctx.footnote_text(*id);
-                        let _ = st.insert_note(st.len(), &text, ParaFormat::default());
+                        if st.insert_note(st.len(), &text, ParaFormat::default()).is_none() {
+                            add_warning(&mut ctx.warnings, format!("Could not insert footnote {id} from the DOCX file."));
+                        }
                     }
-                    InlineObject::NoteRef { .. } => {
+                    InlineObject::NoteRef { id, .. } => {
                         ctx.warned_objects = true;
-                        let _ = st.insert_note(st.len(), "", ParaFormat::default());
+                        if st.insert_note(st.len(), "", ParaFormat::default()).is_none() {
+                            add_warning(&mut ctx.warnings, format!("Could not insert a placeholder for endnote {id} from the DOCX file."));
+                        }
                     }
                     other => {
                         let text = other.plain_text();

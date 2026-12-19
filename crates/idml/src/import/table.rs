@@ -185,7 +185,9 @@ impl<'r> Importer<'r> {
             }
         }
         for rg in regions {
-            let _ = t.merge(rg);
+            if let Err(err) = t.merge(rg) {
+                self.warnings.push(format!("Could not merge table cells starting at row {}, column {} ({err}).", rg.r0 + 1, rg.c0 + 1));
+            }
         }
         Some(t)
     }
