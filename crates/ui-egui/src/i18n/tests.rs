@@ -1,6 +1,6 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 use super::*;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// Every per-language table `tr` looks up, by interface language.
 const LANGUAGE_TABLES: &[(&str, &[(&str, &str)])] = &[
@@ -426,6 +426,48 @@ fn every_catalog_has_unique_keys_and_keeps_placeholders() {
     };
     for (lang, key, text) in entries().into_iter().filter(|(_, _, text)| !text.trim().is_empty()) {
         assert_eq!(placeholders(key), placeholders(text), "{lang}: placeholders of {key:?}");
+    }
+}
+
+#[test]
+fn catalog_key_parity_meets_each_locale_floor() {
+    // Minimum numbers of translated labels. Raise a floor when filling a locale's gaps.
+    let floors = HashMap::from([
+        ("ar", 2228),
+        ("cs", 2091),
+        ("de", 2531),
+        ("es", 2264),
+        ("fr", 2697),
+        ("hu", 1978),
+        ("it", 2070),
+        ("ja", 2506),
+        ("ka", 2964),
+        ("pl", 1946),
+        ("pt-br", 3014),
+        ("ru", 3109),
+        ("sv", 2962),
+        ("uk", 2011),
+        ("zh", 2264),
+    ]);
+    let keys: BTreeSet<_> =
+        TABLE.iter().map(|(key, _)| *key).chain(LANGUAGE_TABLES.iter().flat_map(|(_, table)| table.iter().map(|(key, _)| *key))).collect();
+    assert_eq!(floors.len() + 1, LANGUAGES.len());
+    for &(lang, _) in LANGUAGES.iter().filter(|(lang, _)| !lang.is_empty()) {
+        let floor = floors[lang];
+        let missing: Vec<_> = keys
+            .iter()
+            .copied()
+            .filter(|key| {
+                // A translated standard name can have exactly the same spelling as its key.
+                let source = String::from(*key);
+                std::ptr::eq(tr(lang, &source), source.as_str())
+            })
+            .collect();
+        let covered = keys.len() - missing.len();
+        assert!(covered >= floor, "{lang} covers {covered}/{} catalog keys, below its floor of {floor}", keys.len());
+        if lang == "ru" {
+            assert!(missing.is_empty(), "{lang} is missing catalog keys: {missing:?}");
+        }
     }
 }
 
