@@ -5,8 +5,8 @@
 //! report, a failed crash-recovery save, font folders that can't be read) vanished. A launch from
 //! a desktop menu has no terminal, so the file is what a bug report can attach:
 //! `<settings dir>/logs/lantern-design.log` (the directory beside `ui.json` and `prefs.json`, see
-//! `config_dir` in `main.rs`). Each start moves the previous log to `lantern-design.1.log` (and that
-//! one to `.2`), so the log of a run that crashed survives the next launch.
+//! `config_dir` in `main.rs`). Each new launch rotates the previous logs. A GPU fallback
+//! restart appends to the current log so the whole sequence is available in one file.
 //!
 //! Levels: `info` for Lantern Design's own crates, `warn` for everything else (wgpu and naga are
 //! chatty). `RUST_LOG` replaces that with env_logger-style directives: `debug`,
@@ -28,7 +28,7 @@ use log::LevelFilter;
 /// The current log file's name inside the log directory.
 pub const LOG_FILE: &str = "lantern-design.log";
 /// How many previous logs are kept (`lantern-design.1.log` … `lantern-design.<KEEP>.log`).
-pub const KEEP: usize = 2;
+pub const KEEP: usize = 5;
 /// The log file stops growing past this size (a runaway warning can't fill the disk).
 pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// Records kept in memory until the log file is attached.
@@ -171,6 +171,8 @@ impl Sink {
 
     /// Start writing to `file`, first the lines kept so far.
     pub fn attach(&mut self, file: File) {
+        self.written = file.metadata().map_or(0, |m| m.len());
+        self.capped = self.written >= self.max_bytes;
         self.file = Some(file);
         for line in std::mem::take(&mut self.pending) {
             self.append(&line);
@@ -215,9 +217,17 @@ impl AppLogger {
         AppLogger { filter, stderr, sink: Mutex::new(Sink::new(MAX_FILE_BYTES)) }
     }
 
-    /// Rotate the logs in `dir` and send records to the fresh file; returns its path.
-    pub fn attach_dir(&self, dir: &Path) -> Result<PathBuf, String> {
-        let (path, file) = rotate(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    /// Start a fresh log or append to the current one on a GPU restart.
+    pub fn attach_dir(&self, dir: &Path, gpu_restart: bool) -> Result<PathBuf, String> {
+        let (path, file) = if gpu_restart {
+            let path = dir.join(LOG_FILE);
+            std::fs::create_dir_all(dir)
+                .and_then(|()| File::options().create(true).append(true).open(&path))
+                .map(|file| (path, file))
+        } else {
+            rotate(dir)
+        }
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
         self.sink.lock().unwrap_or_else(PoisonError::into_inner).attach(file);
         Ok(path)
     }
@@ -338,16 +348,36 @@ mod tests {
     #[test]
     fn rotation_keeps_the_previous_logs_and_starts_an_empty_file() {
         let dir = temp_dir("rotate");
-        for run in 1..=4 {
+        for run in 1..=7 {
             let (path, _file) = rotate(&dir).expect("rotate");
             assert_eq!(path, dir.join(LOG_FILE));
             assert_eq!(std::fs::read_to_string(&path).expect("read"), "");
             std::fs::write(&path, format!("run {run}")).expect("write");
         }
-        assert_eq!(std::fs::read_to_string(dir.join(LOG_FILE)).expect("current"), "run 4");
-        assert_eq!(std::fs::read_to_string(dir.join("lantern-design.1.log")).expect("1"), "run 3");
-        assert_eq!(std::fs::read_to_string(dir.join("lantern-design.2.log")).expect("2"), "run 2");
-        assert!(!dir.join("lantern-design.3.log").exists(), "only {KEEP} old logs are kept");
+        assert_eq!(read(&dir.join(LOG_FILE)), "run 7");
+        for n in 1..=5 {
+            assert_eq!(read(&numbered(&dir, n)), format!("run {}", 7 - n));
+        }
+        assert!(!numbered(&dir, 6).exists(), "only {KEEP} old logs are kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gpu_restart_appends_to_the_current_log_without_rotating() {
+        use log::Log;
+        let dir = temp_dir("gpu-restart");
+        let (path, file) = rotate(&dir).expect("first launch");
+        drop(file);
+        std::fs::write(&path, "first attempt\n").expect("current log");
+        std::fs::write(numbered(&dir, 1), "previous launch\n").expect("previous log");
+        let logger = AppLogger::new(Filter::parse("info"), false);
+        logger.log(&log::Record::builder().level(log::Level::Info).target("x").args(format_args!("second attempt")).build());
+        assert_eq!(logger.attach_dir(&dir, true).expect("restart"), path);
+        let contents = read(&path);
+        assert!(contents.starts_with("first attempt\n") && contents.ends_with("x: second attempt\n"), "{contents}");
+        assert_eq!(read(&numbered(&dir, 1)), "previous launch\n");
+        assert!(!numbered(&dir, 2).exists());
+        drop(logger);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -432,7 +462,7 @@ mod tests {
         };
         record(log::Level::Info, "lantern_design::prefs", "settings directory");
         record(log::Level::Info, "wgpu_core::device", "too chatty");
-        let path = logger.attach_dir(&dir).expect("attach");
+        let path = logger.attach_dir(&dir, false).expect("attach");
         assert_eq!(path, dir.join(LOG_FILE));
         record(log::Level::Warn, "wgpu_hal::vulkan", "a real warning");
         record(log::Level::Debug, "lantern_design", "below info");
@@ -451,7 +481,7 @@ mod tests {
         let dir = temp_dir("unusable");
         std::fs::write(&dir, "not a directory").expect("block");
         let logger = AppLogger::new(Filter::parse("info"), false);
-        assert!(logger.attach_dir(&dir).is_err());
+        assert!(logger.attach_dir(&dir, false).is_err());
         logger.log(&log::Record::builder().level(log::Level::Error).target("x").args(format_args!("still fine")).build());
         let _ = std::fs::remove_file(&dir);
     }

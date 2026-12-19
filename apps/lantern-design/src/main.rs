@@ -119,7 +119,7 @@ impl eframe::App for App {
     }
     fn on_exit(&mut self) {
         // A normal exit before the third frame is not a crash.
-        self.startup.presented();
+        self.startup.closed();
         // The one exit path, including macOS Dock Quit (`with_close_requested_on_terminate`).
         nightly_session::finish_once(&self.session, self.unclean_notice_shown);
         if let Err(e) = preserve_documents_on_exit(&mut self.app) {
@@ -399,6 +399,7 @@ struct AppCommand {
     files: Vec<String>,
     /// The graphics backends a restart asked to skip ([`gpu::SKIP_ARG`]).
     skip: Vec<String>,
+    gpu_restart: bool,
 }
 
 /// Read the arguments left after the launch profile. A Nightly start's first argument is the
@@ -427,7 +428,10 @@ fn app_command(args: impl IntoIterator<Item = std::ffi::OsString>, nightly: bool
                 break;
             }
             _ => match gpu::skip_arg(&text) {
-                Some(list) => command.skip = list,
+                Some(list) => {
+                    command.skip = list;
+                    command.gpu_restart = true;
+                }
                 None => command.files.push(text),
             },
         }
@@ -459,7 +463,7 @@ fn main() -> std::process::ExitCode {
     let control_port = command.control_port.or_else(|| {
         if launch.nightly { None } else { control_port_from("LANTERN_DESIGN_CONTROL_PORT", std::env::var("LANTERN_DESIGN_CONTROL_PORT").ok()) }
     });
-    let AppCommand { sample, files, skip, .. } = command;
+    let AppCommand { sample, files, skip, gpu_restart, .. } = command;
     // A portable.txt whose LanternDesignData folder cannot be written: the platform folders are used
     // instead (see `profile`), and the user is told, in the log and in the status bar.
     let portable_note = profile::unwritable_portable_dir().map(|dir| {
@@ -469,7 +473,7 @@ fn main() -> std::process::ExitCode {
     // The log file lives under the settings directory; opened after the arguments, so `--version`
     // leaves no file behind. Records logged until now are written to it first.
     if let (Some(logger), Some(dir)) = (logger, profile::config_dir()) {
-        match logger.attach_dir(&dir.join("logs")) {
+        match logger.attach_dir(&dir.join("logs"), gpu_restart) {
             Ok(path) => log::info!("{} {}, log file {}", lantern_design_ui_egui::channel::name(), build_flavor::VERSION, path.display()),
             // Standard error only by now (`attach_dir` gave up on the file); unlike `eprintln!`, never panics.
             Err(e) => log::warn!("no log file: {e}"),
@@ -502,7 +506,7 @@ fn main() -> std::process::ExitCode {
     let fallback = gpu::backend::Fallback::begin(
         if no_prefs() { None } else { profile::config_dir().map(|d| d.join(gpu::backend::FILE)) },
         env!("CARGO_PKG_VERSION"),
-        &gpu::backend::skipped_backends(&skip),
+        &skip,
     );
     let instance_backends = fallback.as_ref().map(gpu::backend::Fallback::backends);
     let startup = std::sync::Arc::new(gpu::Startup::new(fallback, skip.clone()));
@@ -721,6 +725,11 @@ mod tests {
         let nightly = super::app_command(["--", "a.dc", "--gpu-skip=vulkan,gl"].map(std::ffi::OsString::from), true);
         assert_eq!(nightly.files, ["a.dc"]);
         assert_eq!(nightly.skip, ["vulkan", "gl"]);
+        assert!(nightly.gpu_restart);
+        let stable = super::app_command(["--gpu-skip=", "--", "a.dc"].map(std::ffi::OsString::from), false);
+        assert!(stable.gpu_restart);
+        assert!(stable.skip.is_empty());
+        assert_eq!(stable.files, ["a.dc"]);
     }
 
     #[test]

@@ -20,10 +20,10 @@
 //! entry is cleared. An entry still there at the next start
 //! means the previous start never got that far — the driver crashed, or the app was killed
 //! meanwhile — so that backend joins `failed`, the next candidate is tried and the status bar says
-//! so. Backends a restart left out (`--gpu-skip=`, see `gpu`) aren't chosen for that start but
-//! aren't recorded: the restart caught their failure, and a later launch may try them again. When
-//! every candidate has failed the list starts over, and so does a new Lantern Design version (drivers
-//! and wgpu move on). `LANTERN_DESIGN_NO_PREFS` records nothing.
+//! so. A caught failure records the adapter or backend left out by the restart. A later launch
+//! prefers the backend that last presented a frame, with software renderers allowed if that start
+//! needed them. A new Lantern Design version starts with an empty record.
+//! `LANTERN_DESIGN_NO_PREFS` records nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -116,6 +116,20 @@ pub struct Record {
     /// Backends whose start never presented a frame.
     #[serde(default)]
     pub failed: Vec<Backend>,
+    /// Adapter keys and hardware backends exhausted during caught restarts.
+    #[serde(default)]
+    restart_failed: Vec<String>,
+    /// Backends exhausted when software renderers were allowed.
+    #[serde(default)]
+    software_failed: Vec<Backend>,
+    #[serde(default)]
+    working: Option<Working>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Working {
+    backend: Backend,
+    software: bool,
 }
 
 /// The backend for a start, from [`choose`].
@@ -152,7 +166,11 @@ pub fn choose(candidates: &[Backend], previous: &Record, version: &str, skipped:
     {
         failed.push(b);
     }
-    let pick = |failed: &[Backend]| candidates.iter().copied().find(|b| !failed.contains(b) && !skipped.contains(b));
+    let working = previous.working.filter(|_| same_version);
+    let pick = |failed: &[Backend]| {
+        let available = |b: &Backend| !failed.contains(b) && !skipped.contains(b);
+        working.map(|w| w.backend).filter(available).or_else(|| candidates.iter().copied().find(available))
+    };
     let backend = match pick(&failed) {
         Some(b) => b,
         // Every candidate has failed: start over rather than never starting.
@@ -162,7 +180,13 @@ pub fn choose(candidates: &[Backend], previous: &Record, version: &str, skipped:
         }
     };
     let switched_from = unfinished.filter(|b| *b != backend);
-    Some(Choice { backend, record: Record { version: version.to_owned(), trying: Some(backend), failed }, switched_from })
+    let restart_failed = if same_version { previous.restart_failed.clone() } else { Vec::new() };
+    let software_failed = if same_version { previous.software_failed.clone() } else { Vec::new() };
+    Some(Choice {
+        backend,
+        record: Record { version: version.to_owned(), trying: Some(backend), failed, restart_failed, software_failed, working },
+        switched_from,
+    })
 }
 
 /// The record in `path`; a missing or unreadable file is an empty record.
@@ -204,23 +228,37 @@ pub struct Fallback {
     /// `gpu.json`, when the record is persisted.
     path: Option<PathBuf>,
     record: Record,
+    software: bool,
 }
 
 impl Fallback {
     /// Choose the backend for this start and record it in `path` (nothing is recorded without
     /// one), leaving out the backends a restart `skipped`. `None` when `WGPU_BACKEND` is set —
     /// wgpu follows it and the fallback is off — or the platform has no candidates.
-    pub fn begin(path: Option<PathBuf>, version: &str, skipped: &[Backend]) -> Option<Fallback> {
+    pub fn begin(path: Option<PathBuf>, version: &str, skip: &[String]) -> Option<Fallback> {
         if wgpu::Backends::from_env().is_some_and(|b| !b.is_empty()) {
             log::info!("graphics: WGPU_BACKEND is set, wgpu picks the backend and the start-up fallback is off");
             return None;
         }
-        Self::begin_unforced(path, version, skipped)
+        Self::begin_unforced(path, version, skip)
     }
 
-    fn begin_unforced(path: Option<PathBuf>, version: &str, skipped: &[Backend]) -> Option<Fallback> {
-        let previous = path.as_deref().map(read).unwrap_or_default();
-        let choice = choose(candidates(), &previous, version, skipped)?;
+    fn begin_unforced(path: Option<PathBuf>, version: &str, skip: &[String]) -> Option<Fallback> {
+        let mut previous = path.as_deref().map(read).unwrap_or_default();
+        let software = skip.iter().any(|k| k == super::SOFTWARE)
+            || (skip.is_empty() && previous.version == version && previous.working.is_some_and(|w| w.software));
+        let mut skipped = skipped_backends(skip);
+        if skip.is_empty() && previous.version == version {
+            let exhausted = if software { previous.software_failed.clone() } else { skipped_backends(&previous.restart_failed) };
+            if candidates().iter().any(|b| !exhausted.contains(b)) {
+                skipped = exhausted;
+            }
+        }
+        // OpenGL may have presented a frame as an in-process fallback even on Metal-only macOS.
+        previous.working = previous.working.filter(|w| {
+            candidates().contains(&w.backend) || (!cfg!(windows) && w.backend == Backend::Gl)
+        });
+        let choice = choose(candidates(), &previous, version, &skipped)?;
         if let Some(p) = &path
             && let Err(e) = write(p, &choice.record)
         {
@@ -233,24 +271,22 @@ impl Fallback {
                 choice.backend.name(),
                 choice.record.failed
             ),
-            // Not a switch from an unfinished start. `begin` has already returned when
-            // `WGPU_BACKEND` names a backend, so wgpu is not being told which to use here -- an
-            // empty or unrecognised value is no choice and reaches this line like an unset one.
-            // The message used to say the environment had been asked, which reads in a log as
-            // though the user had chosen the backend (#1343). What this start did choose is
-            // either the first candidate or the first one that has not failed before, so it says
-            // which of the two it is rather than claiming the first choice.
-            None if choice.record.failed.is_empty() => {
-                log::info!("graphics: {} (nothing has failed before; set WGPU_BACKEND to choose another)", choice.backend.name())
+            None if choice.record.working.is_some_and(|w| w.backend == choice.backend) => {
+                log::info!("graphics: {} (last working backend; set WGPU_BACKEND to choose another)", choice.backend.name())
             }
-            None => log::info!(
-                "graphics: {} (the first that hasn't failed before, after {:?}; set WGPU_BACKEND to choose another)",
-                choice.backend.name(),
-                choice.record.failed
-            ),
+            None => log::info!("graphics: {} (set WGPU_BACKEND to choose another)", choice.backend.name()),
         }
-        let instance = instance_backends(choice.backend, &choice.record.failed);
-        Some(Fallback { backend: choice.backend, switched_from: choice.switched_from, instance, path, record: choice.record })
+        skipped.extend(&choice.record.failed);
+        let instance = instance_backends(choice.backend, &skipped);
+        Some(Fallback { backend: choice.backend, switched_from: choice.switched_from, instance, path, record: choice.record, software })
+    }
+
+    pub(super) fn allows_software(&self) -> bool {
+        self.software
+    }
+
+    pub(super) fn failed_adapters(&self) -> impl Iterator<Item = &String> {
+        self.record.restart_failed.iter().filter(|key| Backend::from_key(key).is_none())
     }
 
     /// The backends wgpu may use: the chosen one, with OpenGL as the in-process fallback when it
@@ -280,23 +316,47 @@ impl Fallback {
         next_candidate(candidates(), tried, &self.record.failed)
     }
 
-    /// The start got past the point where a driver fault could take the process down: a frame was
-    /// presented, the app exited normally, or the graphics failed with an error the app caught.
-    /// Returns the backend that was being tried, for [`Fallback::retry`].
-    pub fn finished(&mut self) -> Option<Backend> {
-        let trying = self.record.trying.take();
-        if trying.is_some() {
+    /// The app exited normally, possibly before presenting a frame.
+    pub fn finished(&mut self) {
+        if self.record.trying.take().is_some() {
             self.save();
         }
-        trying
     }
 
-    /// Undo [`Fallback::finished`]: the start isn't over after all (starting again failed).
-    pub fn retry(&mut self, trying: Option<Backend>) {
-        if self.record.trying != trying {
-            self.record.trying = trying;
+    pub(super) fn presented(&mut self) {
+        if let Some(backend) = self.record.trying.take() {
+            self.record.working = Some(Working { backend, software: self.software });
+            self.record.failed.retain(|b| *b != backend);
+            if self.software {
+                self.record.software_failed.retain(|b| *b != backend);
+            } else {
+                self.record.restart_failed.retain(|key| key != backend.key());
+            }
             self.save();
         }
+    }
+
+    /// Save the restart's new exclusions before the child reads the record.
+    pub(super) fn caught(&mut self, added: impl Iterator<Item = String>, enabling_software: bool) -> Record {
+        let previous = self.record.clone();
+        self.record.trying = None;
+        let exhausted = enabling_software.then(|| self.backend.key().to_owned());
+        for key in added.chain(exhausted) {
+            if let Some(backend) = Backend::from_key(&key).filter(|_| self.software) {
+                if !self.record.software_failed.contains(&backend) {
+                    self.record.software_failed.push(backend);
+                }
+            } else if !self.record.restart_failed.contains(&key) {
+                self.record.restart_failed.push(key);
+            }
+        }
+        self.save();
+        previous
+    }
+
+    pub(super) fn restore(&mut self, previous: Record) {
+        self.record = previous;
+        self.save();
     }
 
     /// The status-bar line for a start that moved away from a backend that crashed.
@@ -335,7 +395,7 @@ mod tests {
     }
 
     fn record(trying: Option<Backend>, failed: &[Backend]) -> Record {
-        Record { version: V.into(), trying, failed: failed.to_vec() }
+        Record { version: V.into(), trying, failed: failed.to_vec(), ..Record::default() }
     }
 
     #[test]
@@ -397,7 +457,7 @@ mod tests {
 
     #[test]
     fn another_version_or_platform_forgets_what_failed() {
-        let old = Record { version: "0.4.0".into(), trying: Some(Backend::Dx12), failed: vec![Backend::Vulkan] };
+        let old = Record { version: "0.4.0".into(), trying: Some(Backend::Dx12), failed: vec![Backend::Vulkan], ..Record::default() };
         let c = choose(WIN, &old, V, &[]).unwrap();
         assert_eq!(c.backend, Backend::Dx12);
         assert_eq!(c.record, record(Some(Backend::Dx12), &[]));
@@ -490,7 +550,7 @@ mod tests {
         assert_eq!(read(&path), Record::default());
         // Unknown fields and missing ones are tolerated.
         std::fs::write(&path, br#"{"failed":["gl"],"later":1}"#).expect("partial");
-        assert_eq!(read(&path), Record { version: String::new(), trying: None, failed: vec![Backend::Gl] });
+        assert_eq!(read(&path), Record { failed: vec![Backend::Gl], ..Record::default() });
         let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
     }
 
@@ -514,13 +574,15 @@ mod tests {
         s.started_with(Backend::Gl);
         assert_eq!(read(&path).trying, Some(Backend::Gl));
         // A restart takes the entry and puts it back when starting again failed.
-        let trying = s.finished();
-        assert_eq!((trying, read(&path)), (Some(Backend::Gl), record(None, &[])));
-        s.retry(trying);
+        let previous = s.caught(["Gl".to_string()].into_iter(), false);
+        assert_eq!(previous.trying, Some(Backend::Gl));
+        assert_eq!(read(&path).trying, None);
+        assert_eq!(read(&path).restart_failed, ["Gl"]);
+        s.restore(previous);
         assert_eq!(read(&path).trying, Some(Backend::Gl));
         s.finished();
         assert_eq!(read(&path), record(None, &[]));
-        assert_eq!(s.finished(), None);
+        s.finished();
         assert_eq!(read(&path), record(None, &[]));
 
         // The next start after one that never presented: switches, says so, and leaves OpenGL
@@ -537,6 +599,53 @@ mod tests {
         } else {
             assert_eq!(s.switched_from, None);
         }
+        let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
+    }
+
+    #[test]
+    fn second_launch_starts_at_the_recorded_working_backend() {
+        let path = temp_path("last-working");
+        let first = candidates()[0];
+        let mut start = Fallback::begin_unforced(Some(path.clone()), V, &[]).expect("first start");
+        let adapter = format!("{}:1234:5678", first.key());
+        let mut skip = vec![adapter.clone()];
+        if cfg!(windows) {
+            skip.push(first.key().to_owned());
+        }
+        // OpenGL is the next Windows candidate or an in-process fallback elsewhere.
+        let backend = Backend::Gl;
+        start.caught(skip.iter().cloned(), false);
+        let mut restarted = Fallback::begin_unforced(Some(path.clone()), V, &skip).expect("restart");
+        assert!(restarted.backends().contains(backend.bit()));
+        restarted.started_with(backend);
+        restarted.presented();
+
+        let saved = read(&path);
+        assert_eq!(saved.trying, None);
+        assert_eq!(saved.restart_failed, skip);
+        assert_eq!(saved.working, Some(Working { backend, software: false }));
+        assert_eq!(choose(candidates(), &saved, V, &[]).expect("launch plan").backend, backend);
+        let second = Fallback::begin_unforced(Some(path.clone()), V, &[]).expect("second launch");
+        assert_eq!(second.backend, backend);
+        assert_eq!(second.failed_adapters().next(), Some(&adapter));
+        let updated = Fallback::begin_unforced(Some(path.clone()), "next", &[]).expect("updated launch");
+        assert_eq!(updated.backend, first);
+        assert_eq!(updated.failed_adapters().next(), None);
+        let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
+    }
+
+    #[test]
+    fn second_launch_remembers_when_the_backend_only_worked_with_software_allowed() {
+        let path = temp_path("software");
+        let mut start = Fallback::begin_unforced(Some(path.clone()), V, &[]).expect("hardware start");
+        start.caught(std::iter::empty(), true);
+        let mut software = Fallback::begin_unforced(Some(path.clone()), V, &[super::super::SOFTWARE.to_owned()]).expect("software restart");
+        assert_eq!(software.backend, start.backend);
+        software.presented();
+        let second = Fallback::begin_unforced(Some(path.clone()), V, &[]).expect("second launch");
+        assert_eq!(second.backend, start.backend);
+        assert!(second.allows_software());
+        assert_eq!(read(&path).restart_failed, [start.backend.key()]);
         let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
     }
 

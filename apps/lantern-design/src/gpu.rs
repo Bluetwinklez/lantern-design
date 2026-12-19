@@ -359,7 +359,10 @@ pub struct Startup {
 }
 
 impl Startup {
-    pub fn new(fallback: Option<backend::Fallback>, skip: Vec<String>) -> Self {
+    pub fn new(fallback: Option<backend::Fallback>, mut skip: Vec<String>) -> Self {
+        if fallback.as_ref().is_some_and(backend::Fallback::allows_software) && !skip.iter().any(|k| k == SOFTWARE) {
+            skip.push(SOFTWARE.to_string());
+        }
         Self { skip, fallback: Mutex::new(fallback), ..Self::default() }
     }
 
@@ -403,21 +406,14 @@ impl Startup {
         let _ = self.ready.set(Instant::now());
     }
 
-    /// The first frame was presented, or the app exits normally: no driver fault took this start
-    /// down ([`backend::Fallback::finished`]).
+    /// A frame was presented on this backend.
     pub fn presented(&self) {
+        self.with_fallback(|f| f.presented());
+    }
+
+    /// A normal exit can happen before a frame is presented.
+    pub fn closed(&self) {
         self.with_fallback(|f| f.finished());
-    }
-
-    /// Clear the record of the backend being tried before starting again (the failure was caught),
-    /// returning it for [`Startup::retry`].
-    fn caught(&self) -> Option<backend::Backend> {
-        self.with_fallback(|f| f.finished()).flatten()
-    }
-
-    /// Starting again failed: the record says this start is still trying `trying`.
-    fn retry(&self, trying: Option<backend::Backend>) {
-        self.with_fallback(|f| f.retry(trying));
     }
 
     /// wgpu picked an adapter of `backend` ([`backend::Fallback::started_with`]).
@@ -594,7 +590,8 @@ fn end_hung_process() {
 /// and the choice are logged: which GPU draws is the first question in every black-window report.
 pub fn selector(power: PowerPreference, displays: Vec<DisplayGpu>, startup: Arc<Startup>) -> NativeAdapterSelectorMethod {
     let named = std::env::var(NAME_ENV).ok();
-    let skip = startup.skip.clone();
+    let mut skip = startup.skip.clone();
+    startup.with_fallback(|f| skip.extend(f.failed_adapters().cloned()));
     Arc::new(move |adapters, surface| {
         let candidates: Vec<Candidate> = adapters.iter().map(|a| Candidate::new(a, surface)).collect();
         let order = adapter_order(&candidates, power, &displays, named.as_deref(), &skip);
@@ -682,7 +679,7 @@ pub fn finish(outcome: Result<eframe::Result, String>, startup: &Startup) -> Res
         // The window closed normally, perhaps before its first frame or before the app was
         // created (so `on_exit` never ran): no driver fault took this start down (#2116).
         Ok(Ok(())) => {
-            startup.presented();
+            startup.closed();
             return Ok(());
         }
         Ok(Err(e @ eframe::Error::Wgpu(_))) => (e.to_string(), true),
@@ -741,15 +738,22 @@ fn next_start(
 /// ([`Startup::opening`]) and the skip list `skip` ([`SKIP_ARG`]). On Unix
 /// the new app replaces this process (same process id, so an AppImage keeps its files mounted),
 /// and this returns only on failure; on Windows it starts beside this one, which then exits. The
-/// failure was caught, so `gpu.json` stops blaming the backend first, and blames it again when
-/// starting again fails.
+/// caught failure is recorded before starting the child. If relaunching fails, restore the
+/// previous record with its unfinished attempt.
 fn restart(skip: &[String], startup: &Startup) -> std::io::Result<()> {
     log::logger().flush();
     let mut c = std::process::Command::new(std::env::current_exe()?);
-    c.args(std::env::args_os().skip(1).filter(|a| a.to_str().is_none_or(|a| skip_arg(a).is_none())));
-    c.args(startup.documents.lock().unwrap_or_else(PoisonError::into_inner).iter());
-    c.arg(format!("{SKIP_ARG}{}", skip.join(",")));
-    let trying = startup.caught();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let nightly = crate::build_flavor::COMPILED == crate::build_flavor::BuildFlavor::NightlyV1;
+    let options_end = if nightly { args.len() } else { args.iter().position(|a| a == "--").unwrap_or(args.len()) };
+    let mut options: Vec<_> = args.drain(..options_end).filter(|a| a.to_str().is_none_or(|a| skip_arg(a).is_none())).collect();
+    let restart_arg = format!("{SKIP_ARG}{}", skip.join(","));
+    options.push(restart_arg.into());
+    c.args(options).args(args).args(startup.documents.lock().unwrap_or_else(PoisonError::into_inner).iter());
+    let added = skip.iter().filter(|k| !startup.skip.contains(k));
+    let enabling_software = added.clone().any(|k| k == SOFTWARE);
+    let failed = added.filter(|k| !matches!(k.as_str(), SOFTWARE | SOFTWARE_LEFT)).cloned();
+    let previous = startup.with_fallback(|f| f.caught(failed, enabling_software));
     #[cfg(unix)]
     let result = {
         use std::os::unix::process::CommandExt as _;
@@ -757,8 +761,10 @@ fn restart(skip: &[String], startup: &Startup) -> std::io::Result<()> {
     };
     #[cfg(not(unix))]
     let result = c.spawn().map(|_| ());
-    if result.is_err() {
-        startup.retry(trying);
+    if result.is_err()
+        && let Some(record) = previous
+    {
+        startup.with_fallback(|f| f.restore(record));
     }
     result
 }
