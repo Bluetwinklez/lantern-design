@@ -8,7 +8,7 @@
 //! top-level row, those on its layer). Locked and hidden layers take drops only with Cmd/Ctrl
 //! held.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use lantern_design_doc::{Content, Document, Item, ItemId, LayerId, Spread};
@@ -168,9 +168,9 @@ enum Indicator {
 
 /// The drop for `drag` with the pointer at `p`, and how to show it. `None` where it can't land.
 /// Objects land on a locked or hidden layer only with `force` (Cmd/Ctrl held).
-fn drop_target(drag: &LayersDrag, rows: &[Row], p: egui::Pos2, force: bool) -> Option<(DropAt, Indicator)> {
+fn drop_target(drag: &LayersDrag, rows: &[Row], headers: &HashMap<LayerId, usize>, p: egui::Pos2, force: bool) -> Option<(DropAt, Indicator)> {
     let r = rows.iter().find(|r| r.rect.contains(p))?;
-    let header = rows.iter().find(|h| h.layer == r.layer && matches!(h.kind, RowKind::Layer))?;
+    let header = &rows[*headers.get(&r.layer)?];
     if r.closed && !force && !matches!(drag, LayersDrag::Layer(_)) {
         return None;
     }
@@ -178,7 +178,7 @@ fn drop_target(drag: &LayersDrag, rows: &[Row], p: egui::Pos2, force: bool) -> O
         LayersDrag::Layer(src) => {
             let before = p.y < (header.rect.min.y + header.end) / 2.0;
             let slot = if before { r.layer_index } else { r.layer_index + 1 };
-            let from = rows.iter().find(|h| h.layer == *src && matches!(h.kind, RowKind::Layer))?.layer_index;
+            let from = rows[*headers.get(src)?].layer_index;
             if slot == from || slot == from + 1 {
                 return None;
             }
@@ -207,12 +207,8 @@ fn drop_command(drag: &LayersDrag, at: DropAt, doc: &Document, selected: &[ItemI
         }
         (LayersDrag::Selection, DropAt::OntoLayer(l)) => {
             // Group members move with their group.
-            let mut tops: Vec<ItemId> = Vec::new();
-            for t in selected.iter().filter_map(|i| doc.top_level_of(*i)) {
-                if !tops.contains(&t) {
-                    tops.push(t);
-                }
-            }
+            let mut seen = HashSet::new();
+            let tops: Vec<_> = selected.iter().filter_map(|i| doc.top_level_of(*i)).filter(|&id| seen.insert(id)).collect();
             let moves = tops.iter().any(|i| doc.item(*i).is_some_and(|it| it.layer != l));
             moves.then(|| ("object.setLayer", json!({"layer": l.0, "ids": ids(&tops)})))
         }
@@ -231,9 +227,11 @@ const MAX_DEPTH: usize = 32;
 struct Listing<'a> {
     doc: &'a Document,
     language: &'a str,
-    selected: &'a [ItemId],
+    selected: &'a HashSet<ItemId>,
     /// The top-level objects of the selection (see `show`).
-    shown: &'a [ItemId],
+    shown: &'a HashSet<ItemId>,
+    only_selected: Option<ItemId>,
+    only_shown: Option<ItemId>,
     /// A new selection: its first row scrolls into view.
     reveal: bool,
     scrolled: &'a std::cell::Cell<bool>,
@@ -331,7 +329,7 @@ fn object_rows(
             let last: Option<f64> = ui.data(|d| d.get_temp(last_id));
             ui.data_mut(|d| d.insert_temp(last_id, now));
             let slow = !sq && !add && !resp.double_clicked() && last.is_some_and(|t| now - t > delay && now - t < SLOW_RENAME_WINDOW);
-            if slow && (ls.selected == [it.id] || ls.shown == [it.id]) {
+            if slow && (ls.only_selected == Some(it.id) || ls.only_shown == Some(it.id)) {
                 // Its own name, or the label it shows without the brackets.
                 let current = if it.name.is_empty() { name.trim_start_matches('<').trim_end_matches('>').to_string() } else { it.name.clone() };
                 start_rename(ui, it.id.0, &current);
@@ -405,14 +403,18 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     let doc = st.doc.clone();
     let active = st.active_layer;
     let selected: Vec<ItemId> = st.selection.items.clone();
-    let sel_layers: Vec<_> = selected.iter().filter_map(|i| doc.item(*i).map(|it| it.layer)).collect();
+    let sel_layers: HashSet<_> = selected.iter().filter_map(|i| doc.item(*i).map(|it| it.layer)).collect();
     let language = app.ui.language.clone();
     // The rows a selection reveals: an object selected inside a closed group shows as its group.
     let shown: Vec<ItemId> = selected.iter().map(|i| doc.top_level_of(*i).unwrap_or(*i)).collect();
+    let only_selected = if let [id] = selected.as_slice() { Some(*id) } else { None };
+    let only_shown = if let [id] = shown.as_slice() { Some(*id) } else { None };
+    let selected_items: HashSet<_> = selected.iter().copied().collect();
     // A new selection (made on the canvas or anywhere else) is revealed: its layer opens and its row
     // scrolls into view, once, so the panel can still be scrolled and closed freely afterwards.
     let last_id = egui::Id::unique("layers_revealed_selection");
     let now: Vec<u64> = shown.iter().map(|i| i.0).collect();
+    let shown: HashSet<_> = shown.into_iter().collect();
     let reveal = !now.is_empty() && ui.data(|d| d.get_temp::<Vec<u64>>(last_id)).as_ref() != Some(&now);
     ui.data_mut(|d| d.insert_temp(last_id, now));
     let scrolled = std::cell::Cell::new(false);
@@ -420,6 +422,7 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     let cur = crate::canvas::current_page(app).unwrap_or(0);
     app.layer_items.update(doc.page_loc(cur).and_then(|(si, _)| doc.spreads.get(si)));
     let mut rows: Vec<Row> = Vec::new();
+    let mut headers = HashMap::new();
     let mut cmds: Vec<(&'static str, serde_json::Value)> = Vec::new();
     ui.spacing_mut().item_spacing.y = 0.0;
     // `doc.layers` runs top (frontmost) to bottom, as the panel lists them.
@@ -522,6 +525,7 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
             }
         });
         let at = rows.len();
+        headers.entry(l.id).or_insert(at);
         rows.push(Row { rect: row, layer: l.id, layer_index: li, closed: l.locked || !l.visible, kind: RowKind::Layer, end: row.max.y });
         if !open {
             continue;
@@ -530,8 +534,10 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
         let ls = Listing {
             doc: &doc,
             language: &language,
-            selected: &selected,
+            selected: &selected_items,
             shown: &shown,
+            only_selected,
+            only_shown,
             reveal,
             scrolled: &scrolled,
             layer: l.id,
@@ -550,7 +556,7 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     // one command on release.
     if let Some(drag) = egui::DragAndDrop::payload::<LayersDrag>(ui.ctx())
         && let Some(p) = ui.ctx().pointer_latest_pos()
-        && let Some((at, indicator)) = drop_target(&drag, &rows, p, ui.input(|i| i.modifiers.command))
+        && let Some((at, indicator)) = drop_target(&drag, &rows, &headers, p, ui.input(|i| i.modifiers.command))
     {
         let x = ui.max_rect().x_range();
         match indicator {
@@ -652,6 +658,35 @@ fn start_rename(ui: &Ui, key: RenameKey, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indexed_drop_targets_use_the_layer_headers() {
+        let first = LayerId(1);
+        let second = LayerId(2);
+        let row = |layer, layer_index, y, kind, end| Row {
+            rect: Rect::from_min_max(pos2(0.0, y), pos2(100.0, y + 20.0)),
+            layer,
+            layer_index,
+            closed: false,
+            kind,
+            end,
+        };
+        let rows = [
+            row(first, 0, 0.0, RowKind::Layer, 20.0),
+            row(second, 1, 20.0, RowKind::Layer, 60.0),
+            row(second, 1, 40.0, RowKind::Object { id: ItemId(5), group: None }, 60.0),
+        ];
+        let headers = HashMap::from([(first, 0), (second, 1)]);
+        let point = pos2(25.0, 50.0);
+        assert!(matches!(
+            drop_target(&LayersDrag::Selection, &rows, &headers, point, false),
+            Some((DropAt::OntoLayer(id), Indicator::Box(rect))) if id == second && rect == rows[1].rect
+        ));
+        assert!(matches!(
+            drop_target(&LayersDrag::Layer(first), &rows, &headers, point, false),
+            Some((DropAt::LayerSlot(2), Indicator::Line(y))) if y == rows[1].end
+        ));
+    }
 
     #[test]
     fn cached_layer_items_follow_stacking_and_layer_changes() {

@@ -75,6 +75,21 @@ mod tests {
         Story::with_text(StoryId(1), t, ParaFormat::default())
     }
 
+    #[test]
+    fn owner_lookup_matches_the_grid_after_merging_and_unmerging() {
+        let mut table = Table::new(1, 3, 3, 0, 0, 90.0);
+        let results = |table: &Table| {
+            let lookup = table.owner_lookup();
+            (0..9).map(|i| lookup(i / 3, i % 3)).collect::<Vec<_>>()
+        };
+        let unmerged = table.owners();
+        assert_eq!(results(&table), unmerged);
+        table.merge(CellRange::new(0, 1, 1, 2)).unwrap();
+        assert_eq!(results(&table), [(0, 0), (0, 1), (0, 1), (1, 0), (0, 1), (0, 1), (2, 0), (2, 1), (2, 2)]);
+        table.unmerge(1, 2);
+        assert_eq!(results(&table), unmerged);
+    }
+
     /// A table's shape comes out of IDML and DOCX files unchecked, and `Cell` is about 1.4 KB, so
     /// a file claiming 5,000 x 5,000 asked for 25M cells -- some 34 GB. That allocation aborts the
     /// process rather than failing, taking every open document's unsaved work with it (#1583).

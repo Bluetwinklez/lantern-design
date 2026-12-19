@@ -2,7 +2,8 @@
 //! Paragraph → styled, positioned glyphs (before line breaking).
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, LazyLock, RwLock};
 
 use lantern_design_doc::{Capitalization, CharProps, Kerning, Leading, Position, Story, Styles, story};
 use lantern_design_fonts::{FaceRef, Feature, FontFace, ScopedFonts, ShapedGlyph, feature};
@@ -996,27 +997,39 @@ fn shape_run_raw(
 }
 
 type WordMap = HashMap<Box<str>, Arc<[ShapedGlyph]>>;
-type WordKey = (u32, bool, bool, String, Option<&'static str>);
+type WordKey = (u32, bool, bool, u64, Option<&'static str>);
+type FeatureKey = ([u8; 4], u32, u32, u32);
+type WordCache = HashMap<WordKey, (Box<[FeatureKey]>, Arc<RwLock<WordMap>>)>;
 
 /// Shaped words (font units) by (face, vertical, caps, features, language), then text. Lookups
 /// take read locks and misses are shaped outside any lock, so parallel composition doesn't
 /// serialize here.
-static WORD_CACHE: RwLock<Vec<(WordKey, Arc<RwLock<WordMap>>)>> = RwLock::new(Vec::new());
+static WORD_CACHE: LazyLock<RwLock<WordCache>> = LazyLock::new(|| RwLock::new(HashMap::new()));
 const WORD_CACHE_MAX: usize = 50_000;
 
-fn word_map(key: WordKey) -> Arc<RwLock<WordMap>> {
-    if let Some((_, m)) = WORD_CACHE.read().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|e| e.0 == key) {
-        return m.clone();
+fn word_map(face: u32, vertical: bool, caps: bool, feats: &[Feature], lang: Option<&'static str>) -> Arc<RwLock<WordMap>> {
+    let features = || feats.iter().map(|f| (f.tag.to_be_bytes(), f.value, f.start, f.end));
+    let mut hash = DefaultHasher::new();
+    for feature in features() {
+        feature.hash(&mut hash);
+    }
+    let key = (face, vertical, caps, hash.finish(), lang);
+    // A hash collision must never reuse glyphs shaped with different features.
+    let matching = |(stored, words): &(Box<[FeatureKey]>, Arc<RwLock<WordMap>>)| {
+        if stored.iter().copied().eq(features()) { words.clone() } else { Arc::default() }
+    };
+    if let Some(entry) = WORD_CACHE.read().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+        return matching(entry);
     }
     let mut w = WORD_CACHE.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, m)) = w.iter().find(|e| e.0 == key) {
-        return m.clone();
+    if let Some(entry) = w.get(&key) {
+        return matching(entry);
     }
     if w.len() > 64 {
         w.clear();
     }
     let m = Arc::new(RwLock::new(HashMap::new()));
-    w.push((key, m.clone()));
+    w.insert(key, (features().collect(), m.clone()));
     m
 }
 
@@ -1044,7 +1057,7 @@ fn shape_cached(
     if src.len() < 2 || !src.contains(' ') || src.chars().any(lantern_design_fonts::is_rtl) {
         return shape(src, ShapeContext { before, after, language: lang });
     }
-    let words = word_map((face.id(), vertical, caps, format!("{feats:?}"), lang));
+    let words = word_map(face.id(), vertical, caps, feats, lang);
     let pieces: Vec<&str> = src.split_inclusive(' ').collect();
     let mut found: Vec<Option<Arc<[ShapedGlyph]>>> = {
         let r = words.read().unwrap_or_else(|e| e.into_inner());
@@ -1495,7 +1508,42 @@ fn overlay_bands(overlays: &[(std::ops::Range<usize>, String)]) -> Vec<(usize, O
 
 #[cfg(test)]
 mod tests {
-    use super::overlay_bands;
+    use super::{CharProps, ShapedGlyph, TypeEnv, control_glyph, feature, overlay_bands, shape_cached};
+    use lantern_design_fonts::{DEFAULT_FAMILY, FontDb, ShapeContext, shape_with_context};
+
+    #[test]
+    fn word_cache_matches_direct_word_shaping() {
+        let face = FontDb::global().face(DEFAULT_FAMILY, "Regular");
+        let on = feature("liga").unwrap();
+        let off = feature("-liga").unwrap();
+        let ranged = super::Feature { start: 1, end: 3, ..off };
+        let text = "office office café";
+        for features in [&[][..], &[on][..], &[off][..], &[ranged][..], &[on, off][..], &[off, on][..]] {
+            let mut expected = Vec::new();
+            let mut start = 0;
+            for word in text.split_inclusive(' ') {
+                let glyphs = shape_with_context(&face, word, features, |c| c, ShapeContext::default());
+                expected.extend(glyphs.into_iter().map(|g| ShapedGlyph { cluster: start + g.cluster, ..g }));
+                start += word.len();
+            }
+            for _ in 0..2 {
+                assert_eq!(shape_cached(&face, text, features, None, false, false, ("", "")), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn suppressed_hyphens_match_linear_byte_offset_checks() {
+        let face = FontDb::global().face(DEFAULT_FAMILY, "Regular");
+        let props = CharProps::default();
+        let env = TypeEnv { auto_leading: 1.2, adv: Default::default(), glyph_fallback: false };
+        let glyphs: Vec<_> = "aébc".char_indices().map(|(byte, ch)| control_glyph(&face, &props, env, 0, byte, ch)).collect();
+        let suppressed = [2, 3, 3, 4, 5];
+        let mut actual = [true, true, false, true];
+        let expected: Vec<_> = actual.iter().zip(&glyphs).map(|(&h, g)| h && !suppressed.contains(&(g.byte + g.len))).collect();
+        crate::suppress_hyphens(&mut actual, &glyphs, &suppressed.into_iter().collect());
+        assert_eq!(actual.as_slice(), expected.as_slice());
+    }
 
     /// The band sweep picks the same top overlay as checking every overlay at each boundary.
     #[test]

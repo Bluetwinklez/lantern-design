@@ -147,12 +147,25 @@ impl Table {
 
     /// The owning (top-left) cell address of grid position (r, c).
     pub fn owner(&self, r: usize, c: usize) -> (usize, usize) {
-        self.owners().get(r * self.ncols() + c).copied().unwrap_or((r, c))
+        self.owner_lookup()(r, c)
+    }
+
+    /// Look up multiple positions using one owner map for this grid.
+    pub fn owner_lookup(&self) -> impl Fn(usize, usize) -> (usize, usize) + '_ {
+        let owners = self.owners();
+        move |r, c| self.owner_in(&owners, r, c)
+    }
+
+    pub(super) fn owner_in(&self, owners: &[(usize, usize)], r: usize, c: usize) -> (usize, usize) {
+        owners.get(r * self.ncols() + c).copied().unwrap_or((r, c))
     }
 
     /// Merged regions `(r, c, row_span, col_span)` (span > 1 in some direction).
     pub fn regions(&self) -> Vec<(usize, usize, usize, usize)> {
-        let owners = self.owners();
+        self.regions_in(&self.owners())
+    }
+
+    pub(super) fn regions_in(&self, owners: &[(usize, usize)]) -> Vec<(usize, usize, usize, usize)> {
         let mut v = Vec::new();
         for r in 0..self.nrows() {
             for c in 0..self.ncols() {

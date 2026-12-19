@@ -35,7 +35,7 @@ mod warichu;
 pub mod wrap;
 pub mod xref;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -1595,7 +1595,7 @@ struct TableParagraphInput<'a, 'cache> {
     list_counter: &'a mut ListCounter,
     force_col: &'a mut [bool],
     line_cap: &'a mut [Option<usize>],
-    no_hyph: &'a mut [Vec<usize>],
+    no_hyph: &'a mut [HashSet<usize>],
     info: &'a mut Vec<ParaInfo>,
     boxes: &'a mut [Option<ParaBox>],
 }
@@ -1688,7 +1688,7 @@ struct NestedLineStyleInput<'a, 'b, 'font> {
     frames: &'a [FrameSpec],
     columns: &'a [Vec<Rect>],
     exceptions: &'a HashMap<String, Vec<usize>>,
-    suppressed_hyphens: &'a [usize],
+    suppressed_hyphens: &'a HashSet<usize>,
     subst: &'a SubstCtx,
     style_table: &'a mut StyleTable<'b>,
     env: shape::TypeEnv,
@@ -1813,7 +1813,7 @@ struct PlacementShared<'a, 'font> {
     list_counter: &'a mut ListCounter,
     force_col: &'a mut [bool],
     line_cap: &'a mut [Option<usize>],
-    no_hyph: &'a mut [Vec<usize>],
+    no_hyph: &'a mut [HashSet<usize>],
     trial: &'a mut Option<Trial>,
     limits: &'a mut Rc<Vec<(BandKey, f64)>>,
     balance_runs: &'a mut usize,
@@ -2103,7 +2103,7 @@ struct LineFitInput<'a> {
     list_counter: &'a mut ListCounter,
     force_col: &'a mut [bool],
     line_cap: &'a mut [Option<usize>],
-    no_hyph: &'a mut [Vec<usize>],
+    no_hyph: &'a mut [HashSet<usize>],
     split_trial: &'a mut Option<Trial<SplitKey>>,
     split_limits: &'a mut Rc<Vec<(SplitKey, f64)>>,
     split_runs: &'a mut usize,
@@ -2195,7 +2195,7 @@ fn fit_line(input: LineFitInput<'_>) -> LineFit {
         && *hyph_relays < story.text.len().saturating_add(64).saturating_mul(restores.saturating_add(1))
     {
         *hyph_relays += 1;
-        no_hyph[pi].push(at);
+        no_hyph[pi].insert(at);
         rewind(pi, snaps, note_snaps, notes, out, cur, list_counter, force_col, line_cap, no_hyph);
         return LineFit::Restart(pi);
     }
@@ -2271,7 +2271,7 @@ struct PlacementOverflow<'a> {
     list_counter: &'a mut ListCounter,
     force_col: &'a mut [bool],
     line_cap: &'a mut [Option<usize>],
-    no_hyph: &'a mut [Vec<usize>],
+    no_hyph: &'a mut [HashSet<usize>],
 }
 
 fn placement_overflow(input: PlacementOverflow<'_>) -> LinePlacement {
@@ -2766,7 +2766,7 @@ struct ParagraphShapeInput<'a, 'font> {
     paragraph: usize,
     subst: &'a SubstCtx,
     exceptions: &'a HashMap<String, Vec<usize>>,
-    suppressed_hyphens: &'a [usize],
+    suppressed_hyphens: &'a HashSet<usize>,
     named_labels: &'a [Option<String>],
     list_counter: &'a mut ListCounter,
     styles: &'a mut Vec<RunStyle>,
@@ -3044,7 +3044,7 @@ struct ParagraphFinishInput<'a> {
     list_counter: &'a mut ListCounter,
     force_col: &'a mut [bool],
     line_cap: &'a mut [Option<usize>],
-    no_hyph: &'a mut [Vec<usize>],
+    no_hyph: &'a mut [HashSet<usize>],
     split_trial: &'a mut Option<Trial<SplitKey>>,
     split_limits: &'a mut Rc<Vec<(SplitKey, f64)>>,
     split_runs: &'a mut usize,
@@ -3300,7 +3300,7 @@ fn compose_run(
     // without, because a line ending at one of them ended a column or frame. Each re-lay leaves
     // out one more point of the paragraph, so they are bounded by its points; the cap only guards
     // against keep options clearing them over and over.
-    let mut no_hyph: Vec<Vec<usize>> = vec![Vec::new(); np];
+    let mut no_hyph = vec![HashSet::new(); np];
     let mut hyph_relays = 0usize;
     let mut restores = 0usize;
     let mut pi = 0;
@@ -3466,7 +3466,7 @@ fn compose_run(
             paragraph: pi,
             subst: &sub,
             exceptions: &hyph_exceptions,
-            suppressed_hyphens: no_hyph.get(pi).map_or(&[], Vec::as_slice),
+            suppressed_hyphens: &no_hyph[pi],
             named_labels: &named_labels,
             list_counter: &mut list_counter,
             styles: &mut styles_tab,
@@ -4187,11 +4187,11 @@ fn rewind(
     list_counter: &mut ListCounter,
     force_col: &mut [bool],
     line_cap: &mut [Option<usize>],
-    no_hyph: &mut [Vec<usize>],
+    no_hyph: &mut [HashSet<usize>],
 ) {
     force_col.iter_mut().skip(j + 1).for_each(|f| *f = false);
     line_cap.iter_mut().skip(j + 1).for_each(|c| *c = None);
-    no_hyph.iter_mut().skip(j + 1).for_each(Vec::clear);
+    no_hyph.iter_mut().skip(j + 1).for_each(HashSet::clear);
     if let Some(s) = snaps.get(j) {
         s.restore(out, cur, list_counter);
     }
@@ -5984,7 +5984,7 @@ fn foreign_ranges(
 }
 
 /// Leave out the hyphenation points after the glyphs that end at story bytes `at`.
-fn suppress_hyphens(hy: &mut [bool], glyphs: &[Glyph], at: &[usize]) {
+fn suppress_hyphens(hy: &mut [bool], glyphs: &[Glyph], at: &HashSet<usize>) {
     if at.is_empty() {
         return;
     }

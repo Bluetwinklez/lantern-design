@@ -1,7 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! Pages panel: parents at the top, document spreads with live thumbnails below.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use egui::{Color32, Sense, Stroke, StrokeKind, vec2};
@@ -455,6 +455,18 @@ fn parent_icon(app: &mut DesignApp, ui: &egui::Ui, right: egui::Pos2, row: &Pare
     }
 }
 
+fn spread_page_starts(doc: &Document) -> Vec<usize> {
+    let mut start = 0;
+    doc.spreads
+        .iter()
+        .map(|spread| {
+            let first = start;
+            start += spread.pages.len();
+            first
+        })
+        .collect()
+}
+
 pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     poll_thumbnail(app, ui.ctx());
@@ -629,12 +641,18 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     let thumbnails = opts.page_thumbnails && opts.page_size != IconSize::ExtraSmall;
     let layouts = doc.layouts();
     let columns = layouts.len() > 1;
+    let mut parents = HashMap::new();
+    for parent in &doc.parents {
+        parents.entry(parent.id).or_insert(parent);
+    }
+    let section_starts: HashSet<_> = doc.sections.iter().map(|s| s.start).collect();
+    let spread_starts = spread_page_starts(&doc);
     let mut pages_part = |app: &mut DesignApp, ui: &mut egui::Ui| {
         // The document's spreads `spreads`, each a row centred on its spine.
         let mut draw_spreads = |app: &mut DesignApp, ui: &mut egui::Ui, spreads: std::ops::Range<usize>| {
             let center = ui.available_width() / 2.0;
             for (si, sp) in doc.spreads.iter().enumerate().take(spreads.end).skip(spreads.start) {
-                let first = doc.first_page_of_spread(si);
+                let first = spread_starts[si];
                 // One scale for the whole document (pages of their own size show in proportion): the
                 // document's page size at the panel's size, unless a taller page would pass 1.8 times it.
                 // Each row is as tall as its spread's tallest page.
@@ -670,7 +688,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                         }
                     }
                     ui.painter().rect_stroke(pr, 0.0, Stroke::new(0.5, Color32::from_gray(0x4a)), StrokeKind::Outside);
-                    if abs == 0 || doc.sections.iter().any(|s| s.start == abs) {
+                    if abs == 0 || section_starts.contains(&abs) {
                         let c = egui::pos2(pr.center().x, row.min.y + 4.0);
                         ui.painter().add(egui::Shape::convex_polygon(
                             vec![c + vec2(-4.5, -3.0), c + vec2(4.5, -3.0), c + vec2(0.0, 3.0)],
@@ -701,7 +719,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                     }
                     // Parent prefix in the outer top corner (black on white).
                     if let Some(pid) = p.parent
-                        && let Some(pp) = doc.parents.iter().find(|x| x.id == pid)
+                        && let Some(pp) = parents.get(&pid)
                     {
                         let prefix = pp.parent.as_ref().map(|i| i.prefix.clone()).unwrap_or_default();
                         let g = ui.painter().layout_no_wrap(prefix, crate::theme::semibold(9.5), Color32::BLACK);
@@ -1305,6 +1323,14 @@ mod spread_label_tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn spread_page_starts_match_document_lookup() {
+        let app = app();
+        let doc = &app.session.doc().unwrap().doc;
+        let expected: Vec<_> = (0..doc.spreads.len()).map(|si| doc.first_page_of_spread(si)).collect();
+        assert_eq!(spread_page_starts(doc), expected);
+    }
 
     /// Section-marker activation targets its page and leaves parent editing without editing the document.
     #[test]

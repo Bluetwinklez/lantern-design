@@ -170,8 +170,9 @@ pub(crate) fn one_selected_cell_to_text(s: &mut Session) -> Result<()> {
     let st = s.doc_mut()?;
     let (Some(cs), Some(t)) = (st.selection.cells, st.selection.text) else { return Ok(()) };
     let Some(tb) = st.doc.story(cs.story).and_then(|x| x.tables.get(&cs.table)) else { return Ok(()) };
-    let (row, col) = tb.owner(cs.range.r0, cs.range.c0);
-    if tb.owner(cs.range.r1, cs.range.c1) != (row, col) {
+    let owner = tb.owner_lookup();
+    let (row, col) = owner(cs.range.r0, cs.range.c0);
+    if owner(cs.range.r1, cs.range.c1) != (row, col) {
         return Ok(());
     }
     let cell = CellAddr { table: cs.table, row, col };

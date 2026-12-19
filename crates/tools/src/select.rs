@@ -19,6 +19,8 @@
 //! A selected placed graphic shows its own bounding box: its handles resize the graphic (Shift keeps
 //! its proportions, Alt from its centre) and leave the frame as it is.
 
+use std::collections::HashSet;
+
 use lantern_design_doc::{Content, Item, ItemId, SpreadRef};
 use lantern_design_geom::{Affine, Point, Rect, Vec2};
 use serde_json::{Value, json};
@@ -275,10 +277,11 @@ fn guides_crossing(cx: &ToolContext, r: Rect) -> Vec<Value> {
 /// `selection.set` params selecting `points`: their paths, and those points.
 /// `keep` (Shift): the objects already selected stay selected; otherwise only the paths of
 /// `points` are.
-fn anchor_selection(cx: &ToolContext, points: &[(ItemId, usize, usize)], keep: bool) -> Value {
-    let mut ids: Vec<u64> = if keep { cx.selection.items.iter().map(|i| i.0).collect() } else { Vec::new() };
+fn anchor_selection(selected: &[ItemId], points: &[(ItemId, usize, usize)], keep: bool) -> Value {
+    let mut ids: Vec<u64> = if keep { selected.iter().map(|i| i.0).collect() } else { Vec::new() };
+    let mut seen: HashSet<_> = ids.iter().copied().collect();
     for (i, _, _) in points {
-        if !ids.contains(&i.0) {
+        if seen.insert(i.0) {
             ids.push(i.0);
         }
     }
@@ -450,7 +453,7 @@ pub fn grabbers(cx: &ToolContext, hover: Option<Point>) -> Vec<(ItemId, Point)> 
     }
     if let Some((_, id)) = hover.and_then(|p| cx.hit(p)) {
         let id = cx.doc.top_level_of(id).unwrap_or(id);
-        if !ids.contains(&id) {
+        if ids.first() != Some(&id) {
             ids.push(id);
         }
     }
@@ -899,7 +902,7 @@ impl SelectionTool {
                     points = vec![me];
                 }
                 if points != cx.selection.anchors {
-                    out.push(Action::Exec("selection.set".into(), anchor_selection(cx, &points, ev.mods.shift)));
+                    out.push(Action::Exec("selection.set".into(), anchor_selection(&cx.selection.items, &points, ev.mods.shift)));
                 }
                 others = points.iter().filter(|a| **a != me).map(|(i, s, a)| (i.0, *s, *a)).collect();
             }
@@ -1406,7 +1409,7 @@ impl Tool for SelectionTool {
                     // A Shift-click on a selected point that never became a drag takes it away.
                     Drag::Anchor { .. } if anchor_release.is_some() => {
                         let points: Vec<_> = cx.selection.anchors.iter().copied().filter(|a| Some(*a) != anchor_release).collect();
-                        vec![Action::Commit, Action::Exec("selection.set".into(), anchor_selection(cx, &points, true))]
+                        vec![Action::Commit, Action::Exec("selection.set".into(), anchor_selection(&cx.selection.items, &points, true))]
                     }
                     Drag::Move { .. }
                     | Drag::Resize { .. }
@@ -1436,7 +1439,7 @@ impl Tool for SelectionTool {
                                         }
                                     }
                                 }
-                                return vec![Action::Exec("selection.set".into(), anchor_selection(cx, &points, ev.mods.shift))];
+                                return vec![Action::Exec("selection.set".into(), anchor_selection(&cx.selection.items, &points, ev.mods.shift))];
                             }
                         }
                         // Items whose bounds intersect the marquee.
@@ -1636,7 +1639,16 @@ fn edit_text_at(cx: &ToolContext, p: Point) -> Option<Vec<Action>> {
 
 #[cfg(test)]
 mod handle_tests {
-    use super::handle_shown;
+    use super::{ItemId, anchor_selection, handle_shown, json};
+
+    #[test]
+    fn anchor_selection_preserves_object_and_anchor_order() {
+        let selected = [ItemId(3), ItemId(1)];
+        let points = [(ItemId(2), 0, 1), (ItemId(1), 0, 2), (ItemId(2), 1, 0)];
+        let anchors = [[2, 0, 1], [1, 0, 2], [2, 1, 0]];
+        assert_eq!(anchor_selection(&selected, &points, true), json!({"ids": [3, 1, 2], "anchors": anchors}));
+        assert_eq!(anchor_selection(&selected, &points, false), json!({"ids": [2, 1], "anchors": anchors}));
+    }
 
     /// InDesign's Direct Selection shows a selected anchor's two handles, and on its neighbours
     /// the handle shaping the segment to it; nothing with no anchor selected.

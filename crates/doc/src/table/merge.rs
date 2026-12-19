@@ -10,10 +10,14 @@ const MAX_SPLIT_OWNERS: usize = 1024;
 
 impl Table {
     /// The smallest range containing `r` that doesn't cut through a merged region.
-    pub fn expand_range(&self, mut r: CellRange) -> CellRange {
+    pub fn expand_range(&self, r: CellRange) -> CellRange {
+        Self::expand_over_regions(r, &self.regions())
+    }
+
+    fn expand_over_regions(mut r: CellRange, regions: &[(usize, usize, usize, usize)]) -> CellRange {
         loop {
             let mut grown = r;
-            for (rr, cc, rs, cs) in self.regions() {
+            for &(rr, cc, rs, cs) in regions {
                 let (re, ce) = (rr + rs - 1, cc + cs - 1);
                 let overlaps = rr <= r.r1 && re >= r.r0 && cc <= r.c1 && ce >= r.c0;
                 if overlaps {
@@ -32,13 +36,14 @@ impl Table {
         if range.r1 >= self.nrows() || range.c1 >= self.ncols() {
             return Err("cell range out of bounds".into());
         }
-        let range = self.expand_range(range);
+        let owners = self.owners();
+        let mut regions = self.regions_in(&owners);
+        let range = Self::expand_over_regions(range, &regions);
         if range.r0 == range.r1 && range.c0 == range.c1 {
             return Ok(());
         }
-        let owners = self.owners();
         let nc = self.ncols();
-        let mut regions: Vec<_> = self.regions().into_iter().filter(|&(r, c, _, _)| !range.contains(r, c)).collect();
+        regions.retain(|&(r, c, _, _)| !range.contains(r, c));
         let mut extra: Vec<Story> = Vec::new();
         for r in range.r0..=range.r1 {
             for c in range.c0..=range.c1 {
@@ -62,8 +67,9 @@ impl Table {
 
     /// Unmerge the merged cell covering (r, c).
     pub fn unmerge(&mut self, r: usize, c: usize) {
-        let (or, oc) = self.owner(r, c);
-        let regions: Vec<_> = self.regions().into_iter().filter(|&(rr, cc, _, _)| (rr, cc) != (or, oc)).collect();
+        let owners = self.owners();
+        let (or, oc) = self.owner_in(&owners, r, c);
+        let regions: Vec<_> = self.regions_in(&owners).into_iter().filter(|&(rr, cc, _, _)| (rr, cc) != (or, oc)).collect();
         self.set_regions(&regions);
     }
 
@@ -152,9 +158,10 @@ impl Table {
         if r >= self.nrows() || c >= self.ncols() {
             return;
         }
-        let (or, oc) = self.owner(r, c);
+        let owners = self.owners();
+        let (or, oc) = self.owner_in(&owners, r, c);
         let (rs, cs) = self.cell(or, oc).map_or((1, 1), |x| (x.row_span as usize, x.col_span as usize));
-        let mut regions: Vec<_> = self.regions().into_iter().filter(|&(rr, cc, _, _)| (rr, cc) != (or, oc)).collect();
+        let mut regions: Vec<_> = self.regions_in(&owners).into_iter().filter(|&(rr, cc, _, _)| (rr, cc) != (or, oc)).collect();
         let span = if horizontal { rs } else { cs };
         if span > 1 {
             let a = span.div_ceil(2);
