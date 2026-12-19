@@ -1,6 +1,42 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 use super::*;
+use std::cell::Cell;
 use std::io::Write;
+
+const LARGE_PARAGRAPH_RUNS: usize = 50_000;
+
+thread_local! {
+    static RUN_STEPS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+pub(super) fn count_run_step() {
+    RUN_STEPS.with(|steps| {
+        if let Some(n) = steps.get() {
+            assert!(n < LARGE_PARAGRAPH_RUNS, "import exceeded the source run visit budget");
+            steps.set(Some(n + 1));
+        }
+    });
+}
+
+#[test]
+fn fifty_thousand_runs_import_within_a_step_budget() {
+    // Alternating formats keep the reader from merging runs. Multibyte text checks byte offsets.
+    let pair = concat!("<w:r><w:rPr><w:b/></w:rPr><w:t>\u{e9}x</w:t></w:r>", "<w:r><w:rPr><w:i/></w:rPr><w:t>\u{6f22}y</w:t></w:r>");
+    let document = format!(r#"<w:document {W}><w:body><w:p>{}</w:p></w:body></w:document>"#, pair.repeat(LARGE_PARAGRAPH_RUNS / 2));
+    let bytes = docx(&document, "", "");
+
+    RUN_STEPS.with(|steps| steps.set(Some(0)));
+    let st = import(&bytes).unwrap().story;
+    let steps = RUN_STEPS.with(Cell::take);
+    assert_eq!(steps, Some(LARGE_PARAGRAPH_RUNS), "one source run visit per run");
+    st.check().unwrap();
+    assert_eq!(st.runs().count(), LARGE_PARAGRAPH_RUNS);
+    for (i, (range, format)) in st.runs().enumerate() {
+        let (text, style) = if i % 2 == 0 { ("\u{e9}x", "Bold") } else { ("\u{6f22}y", "Italic") };
+        assert_eq!(&st.text[range], text);
+        assert_eq!(format.over.font_style.as_deref(), Some(style));
+    }
+}
 
 #[test]
 fn table_adds_no_empty_paragraph() {

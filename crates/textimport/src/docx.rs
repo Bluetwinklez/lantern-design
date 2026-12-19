@@ -9,7 +9,7 @@ use lantern_wordmodel::numbering::LevelSuffix;
 use lantern_wordmodel::para::{InlineObject, NoteKind, Paragraph};
 use lantern_wordmodel::props::{Align as WordAlign, CharProps as WordCharProps, NumRef, ParaProps as WordParaProps, Underline, VertAlign};
 use lantern_wordmodel::section::NumFormat;
-use lantern_wordmodel::styles::{StyleKind, StyleSheet};
+use lantern_wordmodel::styles::{Style, StyleKind, StyleSheet};
 use lantern_design_doc::story::{BASIC_PARAGRAPH, NO_CHAR_STYLE};
 use lantern_design_doc::{CharAttrs, CharFormat, ListCounter, ListType, NumberStyle, ParaAttrs, ParaFormat, ParaProps, Story, StoryId, Table};
 
@@ -100,11 +100,11 @@ fn bullet_char(text: &str, font: Option<&str>) -> String {
         .collect()
 }
 
-fn style_numbering(style_id: &str, doc: &lantern_wordmodel::Document) -> Option<NumRef> {
+fn style_numbering(style_id: &str, styles_by_id: &HashMap<&str, &Style>) -> Option<NumRef> {
     let mut cur = Some(style_id);
     for _ in 0..32 {
         let id = cur?;
-        let s = doc.styles.styles.iter().find(|s| s.id == id)?;
+        let s = styles_by_id.get(id)?;
         if let Some(num) = s.para.numbering {
             return Some(num);
         }
@@ -352,12 +352,50 @@ fn word_text(c: char) -> char {
 struct ImportContext<'a> {
     doc: &'a lantern_wordmodel::Document,
     names: &'a HashMap<String, String>,
+    styles_by_id: HashMap<&'a str, &'a Style>,
+    style_numbers: HashMap<&'a str, Option<NumRef>>,
     default_para: String,
     warned_objects: bool,
     notes_done: HashSet<u32>,
+    notes_over_budget: HashSet<u32>,
     note_bytes: usize,
     warnings: Vec<String>,
     numbering: NumberingState,
+}
+
+impl ImportContext<'_> {
+    fn inherited_numbering(&mut self, id: &str) -> Option<NumRef> {
+        let (&id, _) = self.styles_by_id.get_key_value(id)?;
+        *self.style_numbers.entry(id).or_insert_with(|| style_numbering(id, &self.styles_by_id))
+    }
+
+    fn footnote_text(&mut self, id: u32) -> String {
+        if self.notes_done.contains(&id) {
+            add_warning(
+                &mut self.warnings,
+                format!("Footnote {id} is referenced more than once in the Word file: the text is kept at its first reference."),
+            );
+            return String::new();
+        }
+        if self.notes_over_budget.contains(&id) {
+            return String::new();
+        }
+
+        let text = self.doc.parts.get(&id).map(|part| plain_blocks(&part.blocks)).unwrap_or_default();
+        let note_bytes = self.note_bytes.saturating_add(text.len());
+        if note_bytes > MAX_NOTE_BYTES {
+            // The remaining budget can only shrink, so this body will never fit.
+            self.notes_over_budget.insert(id);
+            add_warning(
+                &mut self.warnings,
+                format!("The Word file's footnotes are longer than {} MB: the rest were imported empty.", MAX_NOTE_BYTES / (1 << 20)),
+            );
+            return String::new();
+        }
+        self.notes_done.insert(id);
+        self.note_bytes = note_bytes;
+        text
+    }
 }
 
 fn append_paragraph(ctx: &mut ImportContext<'_>, p: &Paragraph, st: &mut Story) {
@@ -368,7 +406,7 @@ fn append_paragraph(ctx: &mut ImportContext<'_>, p: &Paragraph, st: &mut Story) 
     let num_ref = match p.props.numbering {
         Some(n) if n.num == 0 => None,
         Some(n) => Some(n),
-        None => p.props.style.as_deref().and_then(|id| style_numbering(id, ctx.doc)),
+        None => p.props.style.as_deref().and_then(|id| ctx.inherited_numbering(id)),
     };
     let list_attrs = num_ref.and_then(|nr| ctx.numbering.next_para(nr, ctx.doc));
     if let Some(la) = list_attrs {
@@ -390,17 +428,22 @@ fn append_paragraph(ctx: &mut ImportContext<'_>, p: &Paragraph, st: &mut Story) 
             text.clear();
         }
     };
+    // Run lengths and character offsets are both measured in UTF-8 bytes.
+    let mut runs = p
+        .runs
+        .iter()
+        .scan(0usize, |end, run| {
+            #[cfg(test)]
+            tests::count_run_step();
+            *end = end.saturating_add(run.len);
+            Some((*end, run))
+        })
+        .peekable();
     for (at, c) in p.text.char_indices() {
-        let run = p
-            .runs
-            .iter()
-            .scan(0usize, |offset, r| {
-                let range = *offset..offset.saturating_add(r.len);
-                *offset = range.end;
-                Some((range, r))
-            })
-            .find(|(range, _)| range.contains(&at))
-            .map(|(_, r)| r);
+        while runs.peek().is_some_and(|&(end, _)| at >= end) {
+            let _ = runs.next();
+        }
+        let run = runs.peek().map(|&(_, run)| run);
 
         if run.is_some_and(|r| r.props.del.is_some()) {
             if c == lantern_wordmodel::para::OBJ {
@@ -419,23 +462,7 @@ fn append_paragraph(ctx: &mut ImportContext<'_>, p: &Paragraph, st: &mut Story) 
             if let Some(object) = p.objects.get(object_i) {
                 match object {
                     InlineObject::NoteRef { kind: NoteKind::Footnote, id, .. } => {
-                        let mut text = ctx.doc.parts.get(id).map(|part| plain_blocks(&part.blocks)).unwrap_or_default();
-                        if ctx.notes_done.contains(id) {
-                            text.clear();
-                            add_warning(
-                                &mut ctx.warnings,
-                                format!("Footnote {id} is referenced more than once in the Word file: the text is kept at its first reference."),
-                            );
-                        } else if ctx.note_bytes.saturating_add(text.len()) > MAX_NOTE_BYTES {
-                            text.clear();
-                            add_warning(
-                                &mut ctx.warnings,
-                                format!("The Word file's footnotes are longer than {} MB: the rest were imported empty.", MAX_NOTE_BYTES / (1 << 20)),
-                            );
-                        } else {
-                            ctx.notes_done.insert(*id);
-                            ctx.note_bytes = ctx.note_bytes.saturating_add(text.len());
-                        }
+                        let text = ctx.footnote_text(*id);
                         let _ = st.insert_note(st.len(), &text, ParaFormat::default());
                     }
                     InlineObject::NoteRef { .. } => {
@@ -491,7 +518,7 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
     let (mut para_styles, mut char_styles, names) = style_records(&doc.styles);
     let builtin_styles = lantern_wordmodel::styles::StyleSheet::builtin();
     let is_default_stylesheet = doc.styles.as_ref() == &builtin_styles;
-    let is_explicit = |s: &lantern_wordmodel::styles::Style| {
+    let is_explicit = |s: &Style| {
         if is_default_stylesheet {
             return false;
         }
@@ -510,13 +537,21 @@ pub fn import(bytes: &[u8]) -> Result<Imported, ImportError> {
         .and_then(|s| names.get(&s.id))
         .cloned()
         .unwrap_or_else(|| BASIC_PARAGRAPH.into());
+    let mut styles_by_id: HashMap<&str, &Style> = HashMap::new();
+    for style in &doc.styles.styles {
+        // As with a forward search, the first definition wins if an id is duplicated.
+        styles_by_id.entry(style.id.as_str()).or_insert(style);
+    }
     let mut story = Story::new(StoryId(0));
     let mut ctx = ImportContext {
         doc: &doc,
         names: &names,
+        styles_by_id,
+        style_numbers: HashMap::new(),
         default_para,
         warned_objects: false,
         notes_done: HashSet::new(),
+        notes_over_budget: HashSet::new(),
         note_bytes: 0,
         warnings: Vec::new(),
         numbering: NumberingState::default(),
