@@ -12,6 +12,7 @@ use crate::menus::run::After;
 pub(crate) struct Saving {
     completion: SaveCompletion,
     result: Receiver<Result<WrittenSave, EngineError>>,
+    worker: std::thread::JoinHandle<()>,
 }
 
 struct SaveCompletion {
@@ -58,16 +59,29 @@ impl DesignApp {
         }
         let request = SaveRequest::capture(&mut self.session, &completion.params, id == "file.saveACopy")
             .map_err(|error| engine_error(&self.ui.language, &error))?;
-        let result = super::opening::spawn_file_job(
+        let (result, worker) = super::opening::spawn_joinable_file_job(
             "lantern-design-save",
             self.egui_ctx.clone(),
             EngineError::Other("The file could not be saved".into()),
             move || request.write(),
         )
         .map_err(|e| format!("{}: {e}", tr(&self.ui.language, "Could not start saving the file")))?;
-        self.saving = Some(Saving { completion, result });
+        self.saving = Some(Saving { completion, result, worker });
         self.status(tr(&self.ui.language, "Saving…"));
         Ok(json!({"waiting": true}))
+    }
+
+    /// Let the writer finish before the host inspects the live documents for recovery.
+    pub fn finish_save_on_exit(&mut self) {
+        let Some(Saving { completion, result, worker }) = self.saving.take() else { return };
+        let _ = worker.join();
+        match result.recv() {
+            Ok(Ok(written)) => {
+                let _ = written.finish(&mut self.session, completion.id, completion.params);
+            }
+            Ok(Err(error)) => log::warn!("Could not finish saving on exit: {error}"),
+            Err(error) => log::warn!("Save worker disconnected on exit: {error}"),
+        }
     }
 
     pub(super) fn poll_saving(&mut self, ctx: &egui::Context) {
@@ -148,6 +162,37 @@ mod tests {
             app.poll_saving(&ctx);
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    fn control_saves_reject_an_in_flight_background_save() {
+        use crate::control::{ControlRequest, Outcome, handle};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("document.ldesign");
+        let blocked = dir.path().join("blocked.ldesign");
+        let services = crate::Services { save_in_background: true, ..Default::default() };
+        let mut app = DesignApp::new(Session::new(), services);
+        app.run("file.new", json!({})).unwrap();
+        app.run("file.saveAs", json!({"path": path})).unwrap();
+        app.run("frame.create", json!({"rect": [10, 10, 80, 80]})).unwrap();
+        assert_eq!(app.run("app.save", json!({})).unwrap()["waiting"], true);
+
+        let ctx = egui::Context::default();
+        let busy = app.check_file_write_idle().unwrap_err();
+        for (method, params) in [
+            ("app.save", json!({"path": path})),
+            ("engine.execute", json!({"command": "file.save", "params": {}})),
+            ("engine.execute", json!({"command": "file.saveAs", "params": {"path": blocked}})),
+            ("engine.execute", json!({"command": "file.saveACopy", "params": {"path": blocked}})),
+        ] {
+            let (request, _) = ControlRequest::new(method, params);
+            assert!(matches!(handle(&mut app, &ctx, &request), Outcome::Done(reply) if reply == json!({"ok": false, "error": busy})));
+        }
+        assert!(!blocked.exists());
+        finish_save_worker(&mut app);
+        let (request, _) = ControlRequest::new("app.save", json!({}));
+        assert!(matches!(handle(&mut app, &ctx, &request), Outcome::Done(reply) if reply["ok"] == true));
     }
 
     #[test]

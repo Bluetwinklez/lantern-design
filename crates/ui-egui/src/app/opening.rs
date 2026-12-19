@@ -22,9 +22,18 @@ pub(crate) fn spawn_file_job<T: Send + 'static, E: Send + 'static>(
     panic_error: E,
     job: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> std::io::Result<Receiver<Result<T, E>>> {
+    spawn_joinable_file_job(name, wake, panic_error, job).map(|(result, _worker)| result)
+}
+
+pub(super) fn spawn_joinable_file_job<T: Send + 'static, E: Send + 'static>(
+    name: &str,
+    wake: Option<egui::Context>,
+    panic_error: E,
+    job: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> std::io::Result<(Receiver<Result<T, E>>, std::thread::JoinHandle<()>)> {
     let (send, receive) = std::sync::mpsc::channel();
     let roots = lantern_design_engine::file_access::current();
-    std::thread::Builder::new().name(name.into()).spawn(move || {
+    let worker = std::thread::Builder::new().name(name.into()).spawn(move || {
         use lantern_design_engine::file_access::{confine, unconfined};
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match roots.as_ref() {
             Some(roots) => confine(Some(roots), job),
@@ -36,7 +45,7 @@ pub(crate) fn spawn_file_job<T: Send + 'static, E: Send + 'static>(
             ctx.request_repaint();
         }
     })?;
-    Ok(receive)
+    Ok((receive, worker))
 }
 
 /// A document file being read on a worker thread.

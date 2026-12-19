@@ -144,6 +144,7 @@ fn discard_marked_text() {
 /// Orderly OS termination can bypass egui's cancelable close event. Finish only a complete,
 /// current quit plan; otherwise preserve every live document, including edits after the timer.
 fn preserve_documents_on_exit(app: &mut DesignApp) -> Result<(), String> {
+    app.finish_save_on_exit();
     app.finish_startup_recovery_on_exit();
     app.finish_confirmed_quit()?;
     if app.session.documents().is_empty() {
@@ -814,6 +815,25 @@ mod exit_recovery_tests {
         }
         let mut out = ctx.run_ui(raw, |ui| app.logic(ui.ctx()));
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn exit_waits_for_the_background_save_before_preserving_documents() {
+        let services = Services { save_in_background: true, ..Default::default() };
+        let mut app = DesignApp::new(Session::new(), services);
+        app.run("file.new", json!({})).unwrap();
+        app.run("frame.create", json!({"rect": [20, 20, 120, 120]})).unwrap();
+        let path = std::env::temp_dir().join(format!("lantern-design-exit-save-{}.ldesign", std::process::id()));
+        assert!(!path.exists());
+        assert_eq!(app.run("app.saveDialog", json!({"path": path})).unwrap()["waiting"], true);
+        assert!(app.session.active().unwrap().is_dirty());
+
+        preserve_documents_on_exit(&mut app).unwrap();
+        assert!(!app.session.active().unwrap().is_dirty());
+        let mut reopened = Session::new();
+        reopened.execute("file.open", &json!({"path": path})).unwrap();
+        assert_eq!(reopened.active().unwrap().doc.spreads[0].items.len(), 1);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

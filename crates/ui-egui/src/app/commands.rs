@@ -79,6 +79,10 @@ impl DesignApp {
             return r;
         }
         #[cfg(not(target_arch = "wasm32"))]
+        if matches!(id, "file.save" | "file.saveAs" | "file.saveACopy") {
+            self.check_file_write_idle()?;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if self.background_exports_enabled() && params["dryRun"] != true {
             let output = match id {
                 "file.exportBatch" if params["dir"].is_string() => Some(FileOutput::Batch),

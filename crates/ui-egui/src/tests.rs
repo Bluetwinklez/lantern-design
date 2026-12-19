@@ -2570,3 +2570,34 @@ fn a_save_waits_for_the_checks_of_linked_files() {
     assert!(app.waiting_save.is_none() && !app.session.active().unwrap().is_dirty(), "Esc saves without waiting");
     assert_ne!(std::fs::read(&doc).unwrap(), before);
 }
+
+#[test]
+fn a_queued_save_as_survives_a_later_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("art.png");
+    std::fs::write(&image, lantern_design_render::Rendered { width: 10, height: 10, pixels: vec![200; 400] }.to_png()).unwrap();
+    let native = dir.path().join("original.ldesign");
+    let legacy = dir.path().join("original.designcraft");
+    let destination = dir.path().join("renamed.ldesign");
+    let mut writer = Session::new();
+    writer.execute("file.new", &json!({})).unwrap();
+    writer.execute("file.place", &json!({"path": image})).unwrap();
+    writer.execute("file.saveAs", &json!({"path": native})).unwrap();
+    std::fs::rename(native, &legacy).unwrap();
+    let original = std::fs::read(&legacy).unwrap();
+
+    let mut app = DesignApp::new(Session::new(), Services::default());
+    app.run("file.open", json!({"path": legacy})).unwrap();
+    assert!(app.session.active().unwrap().links.checking());
+    assert_eq!(app.run("app.saveDialog", json!({"path": destination})).unwrap()["waiting"], true);
+    app.run("frame.create", json!({"rect": [36, 36, 136, 136]})).unwrap();
+    assert_eq!(app.run("app.save", json!({})).unwrap()["waiting"], true);
+    assert!(!destination.exists());
+
+    app.run_waiting_save(true);
+    assert!(destination.is_file());
+    assert_eq!(std::fs::read(&legacy).unwrap(), original);
+    let doc = app.session.active().unwrap();
+    assert_eq!(doc.path.as_deref(), destination.to_str());
+    assert!(!doc.is_dirty());
+}

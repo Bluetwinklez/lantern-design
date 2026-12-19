@@ -639,14 +639,14 @@ impl DesignApp {
         self.run_waiting_save(now);
     }
 
-    /// The status line while a save waits for the checks of linked files ([`crate::menus::save_when_checked`]).
+    /// The status line while a save waits for the checks of linked files.
     pub(crate) fn show_save_wait(&mut self, remaining: usize) {
         self.status(crate::i18n::tr(&self.ui.language, "Checking {n} linked images…").replace("{n}", &remaining.max(1).to_string()));
     }
 
-    /// Run the save waiting for the checks of its document's linked files once they are done, or
-    /// at once when `now` (Esc). It saves its own document, which is made active for that and
-    /// the active one again after. A document closed meanwhile drops it.
+    /// Run the queued save when file writes are idle and either the link checks are done or
+    /// `now` (Esc) is set. Temporarily activate the document to save it, or drop the save if
+    /// its document has closed.
     pub(crate) fn run_waiting_save(&mut self, now: bool) {
         let Some(uid) = self.waiting_save.as_ref().map(|w| w.uid) else { return };
         let Some(st) = self.session.documents().iter().find(|d| d.uid == uid) else {
@@ -656,6 +656,10 @@ impl DesignApp {
         if st.links.checking() && !now {
             let remaining = st.links.remaining();
             self.show_save_wait(remaining);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.check_file_write_idle().is_err() {
             return;
         }
         let Some(waiting) = self.waiting_save.take() else { return };

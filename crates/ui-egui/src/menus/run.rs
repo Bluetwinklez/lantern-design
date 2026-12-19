@@ -106,9 +106,7 @@ fn save_as_dialog(app: &mut DesignApp, ext: &str, after: After) -> Result<Value,
 /// Save As to `path`, asking first when that is an IDML save that would lose content.
 fn save_as_checked(app: &mut DesignApp, path: String, after: After) -> Result<Value, String> {
     guard_idml_loss(app, is_idml_path(&path), move |app, answer| match answer {
-        LossyAnswer::SaveAnyway => save_when_checked(app, move |app| {
-            write_menu_save(app, "file.saveAs", json!({"path": path, "allowLoss": true}), after)
-        }),
+        LossyAnswer::SaveAnyway => save_when_checked(app, "file.saveAs", json!({"path": path, "allowLoss": true}), after),
         LossyAnswer::SaveAsLanternDesign => save_as_dialog(app, lantern_design_engine::SaveFormat::LanternDesign.extension(), after),
         LossyAnswer::Cancel => after(app),
     })
@@ -119,20 +117,31 @@ fn save_as_checked(app: &mut DesignApp, path: String, after: After) -> Result<Va
 fn save_to_own_file(app: &mut DesignApp, after: After) -> Result<Value, String> {
     let idml = app.session.active().and_then(|d| d.path.as_deref()).is_some_and(is_idml_path);
     guard_idml_loss(app, idml, move |app, answer| match answer {
-        LossyAnswer::SaveAnyway => save_when_checked(app, move |app| {
-            write_menu_save(app, "file.save", json!({"allowLoss": true}), after)
-        }),
+        LossyAnswer::SaveAnyway => save_when_checked(app, "file.save", json!({"allowLoss": true}), after),
         LossyAnswer::SaveAsLanternDesign => save_as_dialog(app, lantern_design_engine::SaveFormat::LanternDesign.extension(), after),
         LossyAnswer::Cancel => after(app),
     })
 }
 
+fn save_from_menu(app: &mut DesignApp, params: &Value) -> Option<Result<Value, String>> {
+    if let Some(doc) = app.session.active() {
+        // The queued Save As will capture the latest edits when it writes.
+        if app.waiting_save.as_ref().is_some_and(|waiting| waiting.id == "file.saveAs" && doc.uid == waiting.uid) {
+            return Some(Ok(json!({"waiting": true})));
+        }
+        if doc.path.is_some() {
+            return Some(save_to_own_file(app, Box::new(|_| Ok(Value::Null))));
+        }
+    }
+    run_ui(app, "app.saveDialog", params)
+}
+
 /// Save a Copy to `path`, asking first when that is an IDML save that would lose content.
 fn save_copy_checked(app: &mut DesignApp, path: String) -> Result<Value, String> {
     guard_idml_loss(app, is_idml_path(&path), move |app, answer| match answer {
-        LossyAnswer::SaveAnyway => save_when_checked(app, move |app| {
-            write_menu_save(app, "file.saveACopy", json!({"path": path, "allowLoss": true}), Box::new(|_| Ok(Value::Null)))
-        }),
+        LossyAnswer::SaveAnyway => {
+            save_when_checked(app, "file.saveACopy", json!({"path": path, "allowLoss": true}), Box::new(|_| Ok(Value::Null)))
+        }
         LossyAnswer::SaveAsLanternDesign => {
             let ext = lantern_design_engine::SaveFormat::LanternDesign.extension();
             let name = app.session.active().map(|d| format!("{} copy.{ext}", d.doc.title)).unwrap_or_default();
@@ -162,15 +171,20 @@ pub(crate) fn answer_idml_loss(app: &mut DesignApp, answer: LossyAnswer) -> Resu
     }
 }
 
-/// Run `save` (a save of the active document) now, or, while the open-time checks of its linked
+/// Save the active document now, or, while the open-time checks of its linked
 /// files run, once they are done ([`DesignApp::run_waiting_save`]): a document saved before
 /// linked storage then writes the links the checks confirm in its first save, not a copy of every
-/// image. The status line counts the files left; Esc saves at once. A later save replaces one
-/// still waiting.
-pub(crate) fn save_when_checked(app: &mut DesignApp, save: impl FnOnce(&mut DesignApp) -> Result<Value, String> + 'static) -> Result<Value, String> {
+/// image. The status line counts the files left; Esc skips the link check wait.
+fn save_when_checked(app: &mut DesignApp, id: &'static str, params: Value, after: After) -> Result<Value, String> {
+    let save = move |app: &mut DesignApp| write_menu_save(app, id, params, after);
     let Some(st) = app.session.active().filter(|st| st.links.checking()) else { return save(app) };
     let (uid, remaining) = (st.uid, st.links.remaining());
-    app.waiting_save = Some(crate::WaitingSave { uid, save: Box::new(save) });
+    if app.waiting_save.as_ref().is_some_and(|waiting| {
+        waiting.id == "file.saveAs" && app.session.documents().iter().any(|doc| doc.uid == waiting.uid)
+    }) {
+        return Err(crate::i18n::tr(&app.ui.language, "A save or export is already in progress").into());
+    }
+    app.waiting_save = Some(crate::WaitingSave { uid, id, save: Box::new(save) });
     app.show_save_wait(remaining);
     Ok(json!({"waiting": true}))
 }
@@ -311,12 +325,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             Ok(Value::Null)
         }
         "app.save" | "app.saveDialog" if app.services.download.is_some() => download_document(app, Box::new(|_| Ok(Value::Null))),
-        "app.save" => {
-            if app.session.active().is_some_and(|d| d.path.is_some()) {
-                return Some(save_to_own_file(app, Box::new(|_| Ok(Value::Null))));
-            }
-            return run_ui(app, "app.saveDialog", p);
-        }
+        "app.save" => return save_from_menu(app, p),
         "app.saveDialog" => match p.get("path").and_then(Value::as_str) {
             Some(path) => save_as_checked(app, path.to_string(), Box::new(|_| Ok(Value::Null))),
             None => {

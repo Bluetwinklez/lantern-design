@@ -148,6 +148,7 @@ struct ShotRequest {
 /// A save that waits for the checks of document `uid`'s linked files ([`DesignApp::waiting_save`]).
 pub(crate) struct WaitingSave {
     pub(crate) uid: u64,
+    pub(crate) id: &'static str,
     pub(crate) save: Box<dyn FnOnce(&mut DesignApp) -> Result<Value, String>>,
 }
 
