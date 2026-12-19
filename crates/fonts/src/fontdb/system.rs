@@ -35,8 +35,39 @@ impl FontFace {
 pub(super) type FileStamp = (u64, Option<std::time::SystemTime>);
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) struct DocumentFontFile {
+    stamp: FileStamp,
+    len: u64,
+    faces: Vec<std::sync::Weak<FontFace>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_INSTALLED_FONT_BYTES: u64 = MAX_DOCUMENT_FONT_BYTES;
+const MAX_FONT_SCAN_ENTRIES: usize = 32_768;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_CATALOG_FACES: usize = 32_768;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_CACHED_DOCUMENT_FILES: usize = 512;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_CACHED_DOCUMENT_FACES: usize = 8192;
+
+#[cfg(not(target_arch = "wasm32"))]
 fn file_stamp(path: &std::path::Path) -> Option<FileStamp> {
-    std::fs::metadata(path).ok().map(|m| (m.len(), m.modified().ok()))
+    let meta = std::fs::metadata(path).ok()?;
+    meta.is_file().then(|| (meta.len(), meta.modified().ok()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_installed_bytes(path: &std::path::Path, limit: u64) -> Option<(Vec<u8>, FileStamp)> {
+    use std::io::Read;
+
+    let stamp = file_stamp(path)?;
+    if stamp.0 > limit {
+        return None;
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(path).ok()?.take(limit + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= limit).then_some((data, stamp))
 }
 
 /// The code points any face of a font file maps, as sorted inclusive ranges.
@@ -146,6 +177,9 @@ pub(super) fn file_face_names(path: &std::path::Path) -> Vec<ScannedFace> {
     const MAX_NAME_TABLE: u32 = 1 << 20;
     const MAX_SMALL_TABLE: u32 = 64 << 10;
     const MAX_CMAP: u32 = 4 << 20;
+    if file_stamp(path).is_none_or(|stamp| stamp.0 > MAX_INSTALLED_FONT_BYTES) {
+        return vec![];
+    }
     let Ok(mut file) = std::fs::File::open(path) else { return vec![] };
     let mut read_at = |offset: u64, len: usize| -> Option<Vec<u8>> {
         let mut buf = vec![0; len];
@@ -227,7 +261,7 @@ pub fn system_font_dirs() -> Vec<std::path::PathBuf> {
         // Fonts macOS ships as assets (PingFang, Yu Mincho, …): com_apple_MobileAsset_Font<N>.
         for parent in ["/System/Library/AssetsV2", "/System/Library/AssetsV2/PreinstalledAssetsV2/InstallWithOs"] {
             let Ok(entries) = std::fs::read_dir(parent) else { continue };
-            for e in entries.flatten() {
+            for e in entries.take(MAX_FONT_SCAN_ENTRIES).flatten() {
                 if e.file_name().to_string_lossy().starts_with("com_apple_MobileAsset_Font") {
                     dirs.push(e.path());
                 }
@@ -272,9 +306,14 @@ pub(super) fn platform_font_files() -> Vec<std::path::PathBuf> {
 /// The files in `listed` that aren't in `scanned` (canonical paths), each once and added to
 /// `scanned`; paths that don't lead to a file (gone, unreadable folder) are left out.
 #[cfg(not(target_arch = "wasm32"))]
-fn unscanned_font_files(listed: Vec<std::path::PathBuf>, scanned: &mut std::collections::HashSet<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+fn unscanned_font_files(
+    listed: Vec<std::path::PathBuf>,
+    scanned: &mut std::collections::HashSet<std::path::PathBuf>,
+    limit: usize,
+) -> Vec<std::path::PathBuf> {
     listed
         .into_iter()
+        .take(limit)
         .filter(|p| {
             let Ok(canonical) = std::fs::canonicalize(p) else { return false };
             canonical.is_file() && scanned.insert(canonical)
@@ -336,8 +375,8 @@ impl FontDb {
     /// again (see [`FontDb::load_system_fonts`]), then let go of the shared faces whose installed
     /// file changed (length or modification time) or is gone, so the next lookup reads the file as
     /// it is now, or finds the font missing. What was composed with the old faces must be composed
-    /// again. Faces are never freed (see [`FaceRef`]): each reload of a changed file keeps the old
-    /// copy. Bundled, added and document fonts are left alone. Nothing to do on wasm.
+    /// again. Existing font handles keep the old faces alive until released. Bundled, added and
+    /// document fonts are left alone. Nothing to do on wasm.
     pub fn reload_fonts(&self) -> ReloadedFonts {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -362,7 +401,10 @@ impl FontDb {
                     }
                     keep
                 });
-                self.instances.write().unwrap_or_else(PoisonError::into_inner).retain(|(base, _), f| !dropped.contains(base) && !stale(f));
+                self.instances
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .retain(|(base, _), f| !dropped.contains(base) && f.upgrade().is_some_and(|f| !stale(&f)));
                 self.outlines.lock().unwrap_or_else(PoisonError::into_inner).retain(|(face, _), _| !dropped.contains(face));
                 log::debug!("reloading {} changed font files ({} faces)", changed.len(), dropped.len());
             }
@@ -375,9 +417,8 @@ impl FontDb {
     /// Read an installed font file, noting its length and modification time as they were before
     /// the read (a change during it is then found by the next reload).
     #[cfg(not(target_arch = "wasm32"))]
-    fn read_installed(&self, path: &std::path::Path) -> Option<Vec<u8>> {
-        let stamp = file_stamp(path)?;
-        let data = std::fs::read(path).ok()?;
+    fn read_installed(&self, path: &std::path::Path, limit: u64) -> Option<Vec<u8>> {
+        let (data, stamp) = read_installed_bytes(path, limit)?;
         self.installed_files.lock().unwrap_or_else(PoisonError::into_inner).insert(path.to_path_buf(), stamp);
         Some(data)
     }
@@ -390,12 +431,32 @@ impl FontDb {
         let mut visited = std::collections::HashSet::new();
         // The font files read, by canonical path, so the platform's list adds only the others.
         let mut scanned = std::collections::HashSet::new();
-        while let Some(d) = stack.pop() {
+        let mut remaining = MAX_FONT_SCAN_ENTRIES;
+        let mut add_faces = |p: &std::path::Path| {
+            let room = MAX_CATALOG_FACES - found.len();
+            found.extend(file_face_names(p).into_iter().take(room).map(|f| CatalogEntry {
+                family: f.family,
+                style: f.style,
+                wws: f.wws,
+                path: p.to_path_buf(),
+                group: f.group,
+                native: f.native,
+                aliases: f.aliases,
+                postscript: f.postscript,
+            }));
+            found.len() < MAX_CATALOG_FACES
+        };
+        'scan: while let Some(d) = stack.pop() {
+            if remaining == 0 {
+                break;
+            }
             if !visited.insert(std::fs::canonicalize(&d).unwrap_or_else(|_| d.clone())) {
                 continue;
             }
             let Ok(rd) = std::fs::read_dir(&d) else { continue };
-            for e in rd.flatten() {
+            for e in rd.take(remaining) {
+                remaining -= 1;
+                let Ok(e) = e else { continue };
                 let p = e.path();
                 if p.is_dir() {
                     stack.push(p);
@@ -405,35 +466,19 @@ impl FontDb {
                 if !matches!(ext.as_deref(), Some("ttf" | "otf" | "ttc" | "otc")) {
                     continue;
                 }
-                scanned.insert(std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone()));
-                for f in file_face_names(&p) {
-                    found.push(CatalogEntry {
-                        family: f.family,
-                        style: f.style,
-                        wws: f.wws,
-                        path: p.clone(),
-                        group: f.group,
-                        native: f.native,
-                        aliases: f.aliases,
-                        postscript: f.postscript,
-                    });
+                if scanned.insert(std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone())) && !add_faces(&p) {
+                    remaining = 0;
+                    break 'scan;
                 }
             }
         }
         // Font services name their files as they like (no extension, say): the face names read
         // decide what is a font.
-        for p in unscanned_font_files((self.font_files)(), &mut scanned) {
-            for f in file_face_names(&p) {
-                found.push(CatalogEntry {
-                    family: f.family,
-                    style: f.style,
-                    wws: f.wws,
-                    path: p.clone(),
-                    group: f.group,
-                    native: f.native,
-                    aliases: f.aliases,
-                    postscript: f.postscript,
-                });
+        if remaining > 0 {
+            for p in unscanned_font_files((self.font_files)(), &mut scanned, remaining) {
+                if !add_faces(&p) {
+                    break;
+                }
             }
         }
         let n = found.len();
@@ -455,7 +500,7 @@ impl FontDb {
         // The whole family arrives at once (see `insert_faces`).
         let mut faces = Vec::new();
         for p in paths {
-            if let Some(data) = self.read_installed(&p) {
+            if let Some(data) = self.read_installed(&p, MAX_INSTALLED_FONT_BYTES) {
                 faces.extend(self.new_faces(data, FontSource::Installed(p)));
             }
         }
@@ -465,8 +510,8 @@ impl FontDb {
     /// Load the font files (.ttf, .otf, .ttc, .otc; not in subfolders) of a document's `Document
     /// Fonts` folder under a new scope, for that document alone: looked up through
     /// [`FontDb::scoped`], they come before the shared faces of the same family and style, until
-    /// [`FontDb::close_scope`]. A file loaded before and unchanged since (same length and
-    /// modification time) isn't read again: its faces are shared. The files are untrusted: past
+    /// [`FontDb::close_scope`]. An unchanged file (same length and modification time) can share
+    /// faces that are still in use. The files are untrusted: past
     /// [`MAX_DOCUMENT_FONT_FILES`] (in name order), files over [`MAX_DOCUMENT_FONT_BYTES`] or past
     /// [`MAX_DOCUMENT_FONTS_TOTAL`] in all, and files that aren't fonts are skipped with a note. A
     /// missing folder loads nothing (scope 0).
@@ -553,10 +598,11 @@ impl FontDb {
         room: u64,
     ) -> Result<(Vec<Arc<FontFace>>, u64), String> {
         use std::io::Read;
-        if let Some((len, m, faces)) = self.document_files.lock().unwrap_or_else(PoisonError::into_inner).get(path)
-            && (*len, *m) == (listed, modified)
+        if let Some(file) = self.document_files.lock().unwrap_or_else(PoisonError::into_inner).get(path)
+            && file.stamp == (listed, modified)
+            && let Some(faces) = file.faces.iter().map(std::sync::Weak::upgrade).collect::<Option<Vec<_>>>()
         {
-            return Ok((faces.clone(), listed));
+            return if listed.max(file.len) > room { Err(over_total()) } else { Ok((faces, file.len)) };
         }
         // One byte past the limit catches a file that grew since it was listed.
         let mut data = Vec::new();
@@ -581,7 +627,21 @@ impl FontDb {
         if faces.is_empty() {
             return Err("not a font Lantern Design can read".into());
         }
-        self.document_files.lock().unwrap_or_else(PoisonError::into_inner).insert(path.to_path_buf(), (listed, modified, faces.clone()));
+        let mut cache = self.document_files.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.remove(path);
+        let at_capacity = |cache: &std::collections::HashMap<_, DocumentFontFile>| {
+            cache.len() >= MAX_CACHED_DOCUMENT_FILES
+                || cache.values().map(|file| file.faces.len()).sum::<usize>() + faces.len() > MAX_CACHED_DOCUMENT_FACES
+        };
+        if at_capacity(&cache) {
+            cache.retain(|_, file| file.faces.iter().all(|face| face.strong_count() > 0));
+            if at_capacity(&cache) {
+                cache.clear();
+            }
+        }
+        if faces.len() <= MAX_CACHED_DOCUMENT_FACES {
+            cache.insert(path.to_path_buf(), DocumentFontFile { stamp: (listed, modified), len, faces: faces.iter().map(Arc::downgrade).collect() });
+        }
         Ok((faces, len))
     }
 
@@ -628,7 +688,7 @@ impl FontDb {
             let ranges = match cached {
                 Some(r) => r,
                 None => {
-                    let Some(d) = self.read_installed(&p) else { continue };
+                    let Some(d) = self.read_installed(&p, 40 << 20) else { continue };
                     let r = Arc::new(coverage_ranges(&d));
                     let mut sys = self.sys.lock().unwrap_or_else(PoisonError::into_inner);
                     if sys.coverage_ranges + r.len() <= super::fallback::MAX_COVERAGE_RANGES {
@@ -645,7 +705,7 @@ impl FontDb {
             if !ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&cp)) {
                 continue;
             }
-            let Some(data) = data.or_else(|| self.read_installed(&p)) else { continue };
+            let Some(data) = data.or_else(|| self.read_installed(&p, 40 << 20)) else { continue };
             if self.add_faces(data, FontSource::Installed(p)) > 0 && covered(self) {
                 return true;
             }
@@ -678,10 +738,8 @@ impl ScopedFonts<'_> {
                 let entry = cat.iter().filter(of_family).find(|c| norm(&c.style) == norm(&style)).or_else(|| cat.iter().find(of_family));
                 entry.map(|c| c.path.clone())?
             };
-            if std::fs::metadata(&path).ok()?.len() > MAX_DOCUMENT_FONT_BYTES {
-                return None;
-            }
-            let data = Arc::new(std::fs::read(&path).ok()?);
+            let (data, _) = read_installed_bytes(&path, MAX_INSTALLED_FONT_BYTES)?;
+            let data = Arc::new(data);
             let found = enumerate_faces(&data);
             let pick = found
                 .iter()

@@ -373,7 +373,7 @@ pub fn pixel_size(bytes: &[u8]) -> Option<(u32, u32)> {
         })
 }
 
-/// The largest decoded raster, in RGBA bytes: 256 Mpx, a 300 ppi scan of an A0 sheet fits.
+/// Shared decoded raster limit in RGBA bytes, including PSD composites. A 300 ppi A0 scan fits.
 const MAX_RGBA_BYTES: u64 = 1 << 30;
 
 /// Whether a raster's header gives it more pixels than [`decode_rgba`] decodes.

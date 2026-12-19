@@ -408,6 +408,8 @@ fn reloading_reads_changed_font_files_again_and_keeps_the_others() {
     write_font(&path, &font_with_glyph(family, &['a'], 'W').unwrap(), 10);
     let db = FontDb::with_font_dirs(vec![dir.clone()]);
     let before = db.face(family, "Regular");
+    let old_face = Arc::downgrade(&before);
+    let handle = FaceRef::of(&before);
     let wide = before.advance(before.glyph_for('a'));
     let kept = db.face(FAMILY, "Regular");
     // The font is edited and installed again under the same name (#328).
@@ -420,8 +422,28 @@ fn reloading_reads_changed_font_files_again_and_keeps_the_others() {
     assert_ne!(after.id(), before.id());
     let narrow = after.advance(after.glyph_for('a'));
     assert!(narrow < wide, "the edited font sets 'a' as its i: {narrow} vs {wide}");
+    drop(before);
+    assert_eq!(handle.advance(handle.glyph_for('a')), wide);
+    drop(handle);
+    assert!(old_face.upgrade().is_none());
     assert_eq!(db.face(FAMILY, "Regular").id(), kept.id(), "unchanged files aren't read again");
     assert_eq!(db.reload_fonts().changed, Vec::<PathBuf>::new(), "nothing changed since");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn oversized_installed_font_is_skipped_during_reload() {
+    let dir = font_dir("reload-oversized");
+    let path = dir.join("Oversized.ttf");
+    let family = "DC Test Oversized";
+    write_font(&path, &crate::testing::font_with(family, &['a']).unwrap(), 10);
+    let db = FontDb::with_font_dirs(vec![dir.clone()]);
+    assert_eq!(db.face(family, "Regular").family, family);
+
+    std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(MAX_DOCUMENT_FONT_BYTES + 1).unwrap();
+    assert!(file_face_names(&path).is_empty());
+    assert_eq!(db.reload_fonts().changed, [path]);
+    assert!(!db.has_family(family));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -6,6 +6,21 @@ use crate::decode_rgba;
 const W: u32 = 12;
 const H: u32 = 8;
 
+#[test]
+fn psd_header_uses_the_shared_rgba_budget() {
+    for (side, rejected) in [(16_384u32, false), (16_385, true)] {
+        let mut psd = Psd::new(3, vec![vec![], vec![], vec![]]);
+        psd.w = side;
+        psd.h = side;
+        let bytes = psd.write();
+        assert_eq!(crate::pixel_size(&bytes), Some((side, side)));
+        assert_eq!(crate::too_large_to_decode(&bytes), rejected);
+        if rejected {
+            assert!(decode_rgba(&bytes).is_none());
+        }
+    }
+}
+
 /// A `W`×`H` 8-bit plane: `bg` everywhere, `val` in the square `[x0, x1)×[y0, y1)`.
 fn plane(bg: u8, square: Option<(u32, u32, u32, u32, u8)>) -> Vec<u8> {
     let mut p = vec![bg; (W * H) as usize];

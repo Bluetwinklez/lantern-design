@@ -308,15 +308,16 @@ fn validate_pdf(args: &[String]) -> Result<(), String> {
     let (name, issues) = if ua {
         ("PDF/UA-1", lantern_design_pdf::check_pdfua(&bytes))
     } else {
+        let bytes = std::sync::Arc::new(bytes);
         let standard = match standard.map(lantern_design_pdf::Standard::parse) {
             Some(Some(s)) => s,
             Some(None) => return Err(USAGE.into()),
-            None if lantern_design_pdf::pdfx_version(&bytes).is_some_and(|v| v.starts_with("PDF/X-1:")) => lantern_design_pdf::Standard::PdfX1a,
+            None if lantern_design_pdf::pdfx_version_shared(&bytes).is_some_and(|v| v.starts_with("PDF/X-1:")) => lantern_design_pdf::Standard::PdfX1a,
             None => lantern_design_pdf::Standard::PdfX4,
         };
         match standard {
             lantern_design_pdf::Standard::PdfX1a => ("PDF/X-1a:2003", lantern_design_pdf::check_pdfx1a(&bytes)),
-            lantern_design_pdf::Standard::PdfX4 => ("PDF/X-4", lantern_design_pdf::check_pdfx4(&bytes)),
+            lantern_design_pdf::Standard::PdfX4 => ("PDF/X-4", lantern_design_pdf::check_pdfx4_shared(&bytes)),
             _ => return Err(USAGE.into()),
         }
     };

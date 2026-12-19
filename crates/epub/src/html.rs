@@ -165,13 +165,18 @@ pub(crate) struct Body<'a> {
 
 /// The content in reading order as HTML sections and figures; `img_src` names each image
 /// (a package path, or a data URI for single-file HTML).
-pub(crate) fn body_html<'a>(doc: &'a Document, epub: bool, split: Option<&EpubSplit>, img_src: &dyn Fn(&str, &str, &[u8]) -> String) -> Body<'a> {
+pub(crate) fn body_html<'a>(
+    doc: &'a Document,
+    epub: bool,
+    split: Option<&EpubSplit>,
+    img_src: &dyn Fn(&str, &str, &[u8]) -> String,
+    mut body: String,
+) -> Body<'a> {
     let order = reading_order(doc);
     let mut writer = StoryWriter::new(doc, epub, Some(img_src));
     if let Some(split) = split {
         writer.split = split.clone();
     }
-    let mut body = String::new();
     let mut toc = toc_entries(doc, &order);
     // `Document::item` searches every spread: one pre-order index for all the placed graphics.
     let mut items: std::collections::HashMap<ItemId, &Item> = std::collections::HashMap::new();
@@ -228,7 +233,7 @@ pub(crate) fn body_html<'a>(doc: &'a Document, epub: bool, split: Option<&EpubSp
 /// Placed and anchored images (not video or sound) without alt text, by asset name: they are exported as
 /// decorative (`alt=""`), which an export can report.
 pub fn images_without_alt(doc: &Document) -> Vec<String> {
-    body_html(doc, true, None, &|name, _, _| name.to_string()).no_alt
+    body_html(doc, true, None, &|name, _, _| name.to_string(), String::new()).no_alt
 }
 
 /// Options for [`export_html`].
@@ -241,7 +246,20 @@ pub struct HtmlOptions {
 }
 
 /// Bytes of data URIs one HTML export may write (a document can place one large asset many times).
-const MAX_DATA_URI_BYTES: usize = 512 * 1024 * 1024;
+const MAX_DATA_URI_BYTES: usize = 64 * 1024 * 1024;
+
+fn data_uri(mime: &str, data: &[u8], remaining: &std::cell::Cell<usize>) -> String {
+    let n = data.len().div_ceil(3).saturating_mul(4).saturating_add(mime.len()).saturating_add(13);
+    let Some(room) = remaining.get().checked_sub(n) else { return String::new() };
+    remaining.set(room);
+    let mut uri = String::with_capacity(n);
+    let _ = write!(uri, "data:{mime};base64,");
+    // Base64 encodes groups of three bytes. Keep the temporary encoding small and pad only at EOF.
+    for chunk in data.chunks(3 * 4096) {
+        uri.push_str(&base64(chunk));
+    }
+    uri
+}
 
 /// File › Export › HTML: one self-contained page (styles inline, images as data URIs) with the
 /// document's stories and graphics in reading order.
@@ -249,22 +267,33 @@ pub fn export_html(doc: &Document, opts: &HtmlOptions) -> String {
     let title = opts.title.clone().unwrap_or_else(|| doc.metadata_title().to_string());
     let language = opts.language.as_deref().unwrap_or("en");
     let lang = language_tag(language);
-    // Each placement embeds its own copy of the asset; past the budget a placement gets no source.
-    let spent = std::cell::Cell::new(0usize);
-    let body = body_html(doc, false, None, &|_, mime, data| {
-        let n = data.len().div_ceil(3).saturating_mul(4).saturating_add(mime.len() + 13);
-        if n > MAX_DATA_URI_BYTES - spent.get() {
-            return String::new();
-        }
-        spent.set(spent.get() + n);
-        format!("data:{mime};base64,{}", base64(data))
-    })
-    .html;
-    format!(
-        "<!DOCTYPE html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"generator\" content=\"Lantern Design\">\n<title>{}</title>\n<style>\nbody {{ max-width: 40em; margin: 2em auto; padding: 0 1em; }}\nfigure {{ margin: 1em 0; }} figure img {{ max-width: 100%; height: auto; }}\n{}</style>\n</head>\n<body>\n{body}</body>\n</html>\n",
+    let head = format!(
+        "<!DOCTYPE html>\n<html lang=\"{lang}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"generator\" content=\"Lantern Design\">\n<title>{}</title>\n<style>\nbody {{ max-width: 40em; margin: 2em auto; padding: 0 1em; }}\nfigure {{ margin: 1em 0; }} figure img {{ max-width: 100%; height: auto; }}\n{}</style>\n</head>\n<body>\n",
         xml_text(&title),
         stylesheet_with(doc, &opts.generic_families, &[])
-    )
+    );
+    // Each placement embeds its own copy of the asset; past the budget a placement gets no source.
+    let remaining = std::cell::Cell::new(MAX_DATA_URI_BYTES);
+    let mut html = body_html(doc, false, None, &|_, mime, data| data_uri(mime, data, &remaining), head).html;
+    html.push_str("</body>\n</html>\n");
+    html
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_uri_budget_counts_encoded_bytes_and_each_placement() {
+        let data = [0xfb; 3 * 4096 + 1];
+        let expected = format!("data:image/png;base64,{}", base64(&data));
+        let remaining = std::cell::Cell::new(expected.len() * 2);
+        assert_eq!(data_uri("image/png", &data, &remaining), expected);
+        assert_eq!(remaining.get(), expected.len());
+        assert_eq!(data_uri("image/png", &data, &remaining), expected);
+        assert_eq!(remaining.get(), 0);
+        assert!(data_uri("image/png", &data, &remaining).is_empty());
+    }
 }
 
 pub(crate) use lantern_mime::transfer::base64;

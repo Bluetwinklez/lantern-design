@@ -216,6 +216,19 @@ fn metadata_with_only_endstream_does_not_panic() {
     }
     out.extend_from_slice(b"trailer\n<</Size 4/Root 1 0 R>>\nstartxref\n0\n%%EOF\n");
     assert!(super::make_pdfx4(&out, None).is_none());
+    let original = out.clone();
+    assert!(super::finish_pdfx4(&mut out, None).is_none());
+    assert_eq!(out, original);
+}
+
+#[test]
+fn shared_pdfx_checks_preserve_the_export_buffer_and_results() {
+    let bytes = Arc::new(x4(&Document::new(&NewDocument::default())).bytes);
+    let original = bytes.as_ptr();
+    assert_eq!(super::pdfx_version_shared(&bytes).as_deref(), Some("PDF/X-4"));
+    assert_eq!(super::check_pdfx4_shared(&bytes), check_pdfx4(&bytes));
+    let recovered = Arc::try_unwrap(bytes).unwrap();
+    assert_eq!(recovered.as_ptr(), original);
 }
 
 /// DeviceRGB is allowed when a `DefaultRGB` colour space makes it colour-managed.

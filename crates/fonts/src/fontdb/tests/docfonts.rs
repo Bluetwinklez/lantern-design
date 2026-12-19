@@ -156,6 +156,27 @@ fn a_closed_scope_finds_nothing_and_reopening_reuses_the_faces() {
 }
 
 #[test]
+fn closing_a_scope_releases_its_faces_after_the_last_handle() {
+    const FAMILY: &str = "DocFont Released";
+    let folder = temp_dir("released");
+    write_font(&folder, "r.ttf", FAMILY, &['r']);
+    let db = FontDb::with_font_dirs(vec![]);
+    let scope = db.load_document_fonts(&folder, &|_| Ok(())).scope;
+    let face = db.scoped(scope).face(FAMILY, "Regular");
+    let weak = Arc::downgrade(&face);
+    let glyph_face = crate::FaceRef::of(&face);
+    let retained = glyph_face.clone();
+
+    db.close_scope(scope);
+    drop(face);
+    drop(glyph_face);
+    assert!(retained.covers('r'));
+    drop(retained);
+    assert!(weak.upgrade().is_none(), "the file index must not keep the font alive");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
 fn restricted_licence_reads_the_embedding_bits() {
     let db = FontDb::with_font_dirs(vec![]);
     for (fs_type, restricted) in [(0x0000, false), (0x0002, true), (0x0006, false), (0x000A, false), (0x0008, false), (0x0302, true)] {

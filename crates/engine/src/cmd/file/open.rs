@@ -318,7 +318,7 @@ mod document_fonts_tests {
         for (sid, story) in &st.doc.stories {
             let cs = s.cache.get(&st.doc, *sid, None);
             for g in cs.frames.iter().flat_map(|ft| &ft.lines).flat_map(|l| &l.glyphs).filter(|g| g.visible && g.len > 0) {
-                out.push((story.text[g.byte..].chars().next().unwrap(), g.face));
+                out.push((story.text[g.byte..].chars().next().unwrap(), g.face.clone()));
             }
         }
         out
@@ -541,7 +541,7 @@ mod document_fonts_tests {
 
         let mut s = Session::new();
         open(&mut s, &path);
-        let first = glyph_faces(&s)[0].1;
+        let first = glyph_faces(&s)[0].1.clone();
         assert_eq!(first.family, FAMILY);
         s.execute("file.close", &json!({})).unwrap();
         // A new document can't use the closed document's font.

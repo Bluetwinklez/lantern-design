@@ -320,7 +320,7 @@ fn out_line(ex: &mut Exporter, cs: &ComposedStory, l: &Line, story: &str) -> Out
         };
         let natural: f64 = if is_tab { 0.0 } else { text.chars().map(|c| ex.fonts.advance(face, c).unwrap_or(face.upem * 0.5) * g.sy).sum() };
         let rs = cs.styles.get(g.style as usize).cloned();
-        units.push(Unit { text, style: g.style, face: g.face, size, y: g.y, x: g.x, end: next_x, natural, tab: is_tab, rs });
+        units.push(Unit { text, style: g.style, face: g.face.clone(), size, y: g.y, x: g.x, end: next_x, natural, tab: is_tab, rs });
     }
     // A space the composer left out of the line (it ends there): in the story at the line's end.
     let end_byte = l.glyphs.iter().filter(|g| g.len > 0).map(|g| g.byte.saturating_add(g.len)).max().unwrap_or(l.range.end);
@@ -335,7 +335,7 @@ fn out_line(ex: &mut Exporter, cs: &ComposedStory, l: &Line, story: &str) -> Out
     for u in &units {
         if u.tab {
             tabs.push(u.end);
-            runs.push(Run { text: "\t".into(), style: u.style, face: u.face, size: u.size, y: u.y, spc: 0.0, rs: u.rs.clone() });
+            runs.push(Run { text: "\t".into(), style: u.style, face: u.face.clone(), size: u.size, y: u.y, spc: 0.0, rs: u.rs.clone() });
             pen = u.end;
             continue;
         }
@@ -354,7 +354,7 @@ fn out_line(ex: &mut Exporter, cs: &ComposedStory, l: &Line, story: &str) -> Out
         // A new run whose spacing lands this unit where the composer put it (0.01 pt steps).
         let spc = ((u.end - pen - u.natural) / n * 100.0).round() / 100.0;
         let spc = if spc.is_finite() { spc.clamp(-100.0, 100.0) } else { 0.0 };
-        runs.push(Run { text: u.text.clone(), style: u.style, face: u.face, size: u.size, y: u.y, spc, rs: u.rs.clone() });
+        runs.push(Run { text: u.text.clone(), style: u.style, face: u.face.clone(), size: u.size, y: u.y, spc, rs: u.rs.clone() });
         pen += u.natural + spc * n;
     }
     let size = units.iter().map(|u| u.size).fold(0.0, f64::max);
@@ -410,7 +410,7 @@ pub(crate) fn model_body(ex: &mut Exporter, seg: &Segment, k: f64, opacity: f32,
         let actual_size = if shifted { size * 1.5 } else { size };
         let mut props = lantern_pptx::text::RunProps { size: Some(actual_size * k), lang: Some("en-US".into()), ..Default::default() };
         let Some(run) = run else { return props };
-        let font = ex.fonts.use_face(run.face);
+        let font = ex.fonts.use_face(&run.face);
         props.font = Some(font.family.clone());
         props.font_ea = Some(font.family.clone());
         props.font_cs = Some(font.family.clone());

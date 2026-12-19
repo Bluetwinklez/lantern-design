@@ -102,7 +102,7 @@ pub fn export_fixed_epub(doc: &Document, pages: &[FixedPage], opts: &EpubOptions
 pub fn export_epub(doc: &Document, opts: &EpubOptions) -> Result<Vec<u8>, EpubError> {
     let title = capped_title(opts.title.clone().unwrap_or_else(|| doc.metadata_title().to_string()));
     let lang = language_tag(&opts.language);
-    let Body { html: body, images, toc, .. } = body_html(doc, true, opts.split.as_ref(), &|name, _, _| name.to_string());
+    let Body { html: body, images, toc, .. } = body_html(doc, true, opts.split.as_ref(), &|name, _, _| name.to_string(), String::new());
     let chapters: Vec<String> = split_chapters(&body)
         .into_iter()
         .map(|part| {

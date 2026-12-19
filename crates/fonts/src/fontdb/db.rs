@@ -164,8 +164,7 @@ impl FontDb {
         added
     }
 
-    /// Close a document's font scope: its fonts are no longer found (in it or anywhere). Their
-    /// files stay read, for the document opening again.
+    /// Close a document's font scope. Existing font handles keep their faces alive.
     pub fn close_scope(&self, scope: u32) {
         self.scopes.write().unwrap_or_else(PoisonError::into_inner).remove(&scope);
     }

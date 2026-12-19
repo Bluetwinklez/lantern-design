@@ -56,10 +56,10 @@ mod svg_options;
 mod transitions;
 pub use export::{
     BookletKind, BookletOptions, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report, item_exported, layer_exported,
-    merge_pdfs, print_color, sheet_spreads, shown_parent_items,
+    merge_owned_pdfs, merge_pdfs, print_color, sheet_spreads, shown_parent_items,
 };
 pub use pdfua::{check_pdfua, document_language, paragraph_heading_level};
-pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
+pub use pdfx::{check_pdfx4, check_pdfx4_shared, has_rgb_groups, make_pdfx4, pdfx_version, pdfx_version_shared};
 pub use pdfx1a::check_pdfx1a;
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions};
 

@@ -122,11 +122,9 @@ pub struct FontFace {
     postscript: std::sync::OnceLock<Option<String>>,
 }
 
-/// A cheap `Copy` handle to a face. Faces are never unloaded, so the handle lives for the rest of
-/// the process; unlike cloning an `Arc`, copying it touches no shared reference count (which made
-/// parallel composition scale negatively).
-#[derive(Clone, Copy)]
-pub struct FaceRef(pub(crate) &'static FontFace);
+/// A shared handle that keeps a face alive independent of its database or document scope.
+#[derive(Clone)]
+pub struct FaceRef(pub(crate) Arc<FontFace>);
 
 impl FontFace {
     pub fn data(&self) -> &[u8] {

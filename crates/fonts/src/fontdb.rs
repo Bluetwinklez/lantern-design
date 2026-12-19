@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 use kurbo::BezPath;
 use skrifa::instance::{Location, LocationRef, Size};
@@ -25,33 +25,19 @@ impl FontSource {
 }
 
 impl FaceRef {
-    /// The handle for a loaded face (memoised per face).
+    /// Keep a loaded face alive for the glyphs and export jobs that use it.
     pub fn of(face: &Arc<FontFace>) -> FaceRef {
-        static LEAKED: RwLock<Vec<Option<&FontFace>>> = RwLock::new(Vec::new());
-        let id = face.id as usize;
-        if let Some(Some(f)) = LEAKED.read().unwrap_or_else(PoisonError::into_inner).get(id) {
-            return FaceRef(f);
-        }
-        let mut w = LEAKED.write().unwrap_or_else(PoisonError::into_inner);
-        if w.len() <= id {
-            w.resize(id + 1, None);
-        }
-        let f: &'static FontFace = w[id].unwrap_or_else(|| {
-            let keep: &'static Arc<FontFace> = Box::leak(Box::new(face.clone()));
-            keep
-        });
-        w[id] = Some(f);
-        FaceRef(f)
+        FaceRef(Arc::clone(face))
     }
-    pub fn get(self) -> &'static FontFace {
-        self.0
+    pub fn get(&self) -> &FontFace {
+        &self.0
     }
 }
 
 impl std::ops::Deref for FaceRef {
     type Target = FontFace;
     fn deref(&self) -> &FontFace {
-        self.0
+        self.get()
     }
 }
 
@@ -79,12 +65,11 @@ pub struct FontDb {
     faces: RwLock<Vec<Arc<FontFace>>>,
     /// Each open document's fonts (its `Document Fonts` folder), by scope.
     scopes: RwLock<HashMap<u32, Arc<[Arc<FontFace>]>>>,
-    /// The document font files read, by path: (length, modification time, faces). A document
-    /// opened again finds its unchanged files here instead of reading them again.
+    /// A bounded index of unchanged document font files whose faces are still in use.
     #[cfg(not(target_arch = "wasm32"))]
-    document_files: Mutex<HashMap<std::path::PathBuf, (u64, Option<std::time::SystemTime>, Vec<Arc<FontFace>>)>>,
-    /// Variable font instances (`Style {wght:650}`), made on first use, by base face and style.
-    instances: RwLock<HashMap<(u32, String), Arc<FontFace>>>,
+    document_files: Mutex<HashMap<std::path::PathBuf, DocumentFontFile>>,
+    /// Live variable font instances (`Style {wght:650}`), by base face and style.
+    instances: RwLock<HashMap<(u32, String), Weak<FontFace>>>,
     outlines: Mutex<HashMap<(u32, u32), Arc<BezPath>>>,
     #[cfg(not(target_arch = "wasm32"))]
     catalog: RwLock<Vec<CatalogEntry>>,
@@ -147,7 +132,7 @@ use system::file_face_names;
 #[cfg(all(test, not(any(target_os = "macos", windows))))]
 use system::unix_font_dirs;
 #[cfg(not(target_arch = "wasm32"))]
-use system::{CatalogEntry, FileStamp};
+use system::{CatalogEntry, DocumentFontFile, FileStamp};
 pub use system::{ReloadedFonts, system_font_dirs};
 
 impl OutlinePen for FlipPen {

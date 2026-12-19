@@ -7,17 +7,14 @@ use lantern_psd::header::ColorMode;
 use crate::CmykRaster;
 use crate::colour::{DisplayColour, Pixels, to_display_rgba};
 
-/// The largest decoded raster in RGBA bytes.
-const MAX_RGBA_BYTES: u64 = 512 << 20;
-
 pub(crate) fn decode(bytes: &[u8]) -> Option<image::RgbaImage> {
     let (file, _) = lantern_psd::PsdFile::from_bytes_salvaging(bytes).ok()?;
     let header = &file.header;
-    let pixels = usize::try_from(header.width).ok()?.checked_mul(usize::try_from(header.height).ok()?)?;
-    if u64::try_from(pixels).ok()?.checked_mul(4)? > MAX_RGBA_BYTES {
+    if crate::over_rgba_budget(header.width, header.height) {
         return None;
     }
     if header.color_mode == ColorMode::Cmyk {
+        let pixels = usize::try_from(header.width).ok()?.checked_mul(usize::try_from(header.height).ok()?)?;
         let raster = cmyk(&file, pixels)?;
         return to_display_rgba(Pixels::Cmyk(raster), file.icc_profile(), &DisplayColour::active());
     }

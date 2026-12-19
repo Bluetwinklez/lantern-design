@@ -46,10 +46,10 @@ fn english(face: &FontFace, id: StringId) -> Option<String> {
 
 impl Fonts {
     /// The run font for a face a slide uses (recorded for embedding).
-    pub fn use_face(&mut self, face: lantern_design_fonts::FaceRef) -> RunFont {
+    pub fn use_face(&mut self, face: &lantern_design_fonts::FaceRef) -> RunFont {
         let rf = self.run_font(face.get());
         if !self.used.iter().any(|(u, _)| *u == rf) {
-            self.used.push((rf.clone(), face));
+            self.used.push((rf.clone(), face.clone()));
         }
         rf
     }

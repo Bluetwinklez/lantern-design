@@ -454,7 +454,7 @@ fn drawn_faces(cs: &ComposedStory, depth: usize, out: &mut Vec<FaceRef>) {
     for f in &cs.frames {
         for g in f.lines.iter().flat_map(|l| &l.glyphs).filter(|g| g.visible) {
             if !out.iter().any(|o| o.id() == g.face.id()) {
-                out.push(g.face);
+                out.push(g.face.clone());
             }
         }
         for c in f.tables.iter().flat_map(|t| &t.cells) {

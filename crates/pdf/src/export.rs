@@ -37,7 +37,7 @@ mod paint;
 mod pipeline;
 mod walk;
 
-pub use booklet::{BookletKind, BookletOptions, booklet_pairs, export_booklet, merge_pdfs};
+pub use booklet::{BookletKind, BookletOptions, booklet_pairs, export_booklet, merge_owned_pdfs, merge_pdfs};
 use common::TagEntry;
 pub(crate) use common::{norm, q, registration, regular, solid_fill, tf, to_path};
 use graphics::CoverageImage;

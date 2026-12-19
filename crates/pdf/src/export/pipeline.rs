@@ -299,16 +299,17 @@ fn export_pdf_with_report_inner(doc: &Document, cache: &Cache, opts: &PdfOptions
     }
     if opts.standard == Standard::PdfX4 {
         // The XMP dates krilla doesn't write, then check the result after DefaultCMYK is attached.
-        match crate::pdfx::make_pdfx4(&bytes, created) {
-            Some(b) => bytes = b,
-            None => warnings.push("PDF/X-4: the XMP metadata date couldn't be added".into()),
+        if crate::pdfx::finish_pdfx4(&mut bytes, created).is_none() {
+            warnings.push("PDF/X-4: the XMP metadata date couldn't be added".into());
         }
     }
     bytes = crate::default_cmyk::attach(bytes, cmyk_icc.as_deref(), opts.standard, &mut warnings)?;
     if opts.standard == Standard::PdfX4 {
-        for issue in crate::pdfx::check_pdfx4(&bytes) {
+        let shared = Arc::new(bytes);
+        for issue in crate::pdfx::check_pdfx4_shared(&shared) {
             warnings.push(format!("PDF/X-4: {issue}"));
         }
+        bytes = Arc::unwrap_or_clone(shared);
     }
     if opts.standard == Standard::PdfX1a {
         bytes = crate::pdfx1a::flatten_x1a(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &mut warnings)?;

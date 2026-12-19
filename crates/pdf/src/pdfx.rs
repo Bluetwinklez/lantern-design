@@ -5,6 +5,7 @@
 //! for.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use lantern_pdfkit::syntax::content::UntypedIter;
 use lantern_pdfkit::syntax::object::{Array, Dict, Name, Object, ObjectIdentifier, Stream};
@@ -73,21 +74,36 @@ pub(crate) fn print_settings_and_profile_with(
 /// file isn't the simple kind this understands (a classic cross-reference table, uncompressed
 /// XMP).
 pub fn make_pdfx4(pdf: &[u8], date: Option<i64>) -> Option<Vec<u8>> {
+    let update = pdfx4_update(pdf, date)?;
+    let mut out = Vec::with_capacity(pdf.len() + update.len());
+    out.extend_from_slice(pdf);
+    out.extend_from_slice(&update);
+    Some(out)
+}
+
+/// Add the metadata update to an owned export buffer.
+pub(crate) fn finish_pdfx4(pdf: &mut Vec<u8>, date: Option<i64>) -> Option<()> {
+    let update = pdfx4_update(pdf, date)?;
+    pdf.extend_from_slice(&update);
+    Some(())
+}
+
+fn pdfx4_update(pdf: &[u8], date: Option<i64>) -> Option<Vec<u8>> {
     let t_at = rfind(pdf, b"trailer")?;
-    let trailer = String::from_utf8_lossy(pdf.get(t_at..)?).to_string();
+    let trailer = String::from_utf8_lossy(pdf.get(t_at..)?);
     let size = int_after(&trailer, "/Size")?;
     let root = int_after(&trailer, "/Root")?;
     let prev = int_after(&trailer, "startxref")?;
     let info = int_after(&trailer, "/Info").map(|i| format!("/Info {i} 0 R")).unwrap_or_default();
-    let id = trailer.find("/ID").and_then(|i| trailer.get(i..)?.find(']').and_then(|j| trailer.get(i..i + j + 1)).map(str::to_string));
-    let cat = String::from_utf8_lossy(pdf.get(object(pdf, root)?)?).to_string();
+    let id = trailer.find("/ID").and_then(|i| trailer.get(i..)?.find(']').and_then(|j| trailer.get(i..i + j + 1)));
+    let cat = String::from_utf8_lossy(pdf.get(object(pdf, root)?)?);
     let meta = int_after(&cat, "/Metadata")?;
     let body = pdf.get(object(pdf, meta)?)?;
     let s0 = find(body, b"stream", 0)? + b"stream".len();
     let s0 = s0 + body.get(s0..)?.iter().take_while(|c| **c == b'\r' || **c == b'\n').count();
     let s1 = rfind(body, b"endstream")?;
-    let xml = String::from_utf8_lossy(body.get(s0..s1)?).trim_end().to_string();
-    let dict = String::from_utf8_lossy(body.get(..find(body, b"stream", 0)?)?).to_string();
+    let xml = String::from_utf8_lossy(body.get(s0..s1)?);
+    let dict = String::from_utf8_lossy(body.get(..find(body, b"stream", 0)?)?);
     if dict.contains("/Filter") || !xml.contains("</rdf:RDF>") {
         return None;
     }
@@ -97,24 +113,24 @@ pub fn make_pdfx4(pdf: &[u8], date: Option<i64>) -> Option<Vec<u8>> {
         "<rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\">\
          <xmp:MetadataDate>{stamp}</xmp:MetadataDate><xmpMM:VersionID>1</xmpMM:VersionID></rdf:Description>"
     );
-    let xml = xml.replacen("</rdf:RDF>", &format!("{dates}</rdf:RDF>"), 1);
+    let xml = xml.trim_end().replacen("</rdf:RDF>", &format!("{dates}</rdf:RDF>"), 1);
     let dict = {
         let i = dict.find("/Length")?;
         let rest = dict.get(i + 7..)?.trim_start();
         let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
         format!("{}/Length {}{}", dict.get(..i)?, xml.len(), rest.get(end..)?)
     };
-    let mut out = pdf.to_vec();
-    if !out.ends_with(b"\n") {
+    let mut out = Vec::new();
+    if !pdf.ends_with(b"\n") {
         out.push(b'\n');
     }
-    let at = out.len();
+    let at = pdf.len() + out.len();
     out.extend_from_slice(format!("{meta} 0 obj\n").as_bytes());
     out.extend_from_slice(dict.trim().as_bytes());
     out.extend_from_slice(b"\nstream\n");
     out.extend_from_slice(xml.as_bytes());
     out.extend_from_slice(b"\nendstream\nendobj\n");
-    let xref_at = out.len();
+    let xref_at = pdf.len() + out.len();
     let id = id.unwrap_or_default();
     out.extend_from_slice(
         format!("xref\n{meta} 1\n{at:010} 00000 n\r\ntrailer\n<</Size {size}/Root {root} 0 R{info}{id}/Prev {prev}>>\nstartxref\n{xref_at}\n%%EOF\n")
@@ -133,9 +149,15 @@ pub fn has_rgb_groups(pdf: &[u8]) -> bool {
 /// PDF/X-4 checks on an exported file: what's missing or not allowed, device RGB under the CMYK
 /// output intent included (empty = passes these checks).
 pub fn check_pdfx4(pdf: &[u8]) -> Vec<String> {
+    check_pdfx4_shared(&Arc::new(pdf.to_vec()))
+}
+
+/// PDF/X-4 checks for callers that can share their input buffer with the parser.
+pub fn check_pdfx4_shared(bytes: &Arc<Vec<u8>>) -> Vec<String> {
+    let pdf = bytes.as_slice();
     let mut issues = Vec::new();
-    let text = String::from_utf8_lossy(pdf);
-    let file = lantern_pdfkit::syntax::Pdf::new(pdf.to_vec()).ok();
+    let contains = |needle: &[u8]| find(pdf, needle, 0).is_some();
+    let file = lantern_pdfkit::syntax::Pdf::new(Arc::clone(bytes)).ok();
     if !pdf.starts_with(b"%PDF-1.") || pdf.get(7).is_none_or(|v| *v > b'6') {
         issues.push("the PDF version must be 1.6 or lower".into());
     }
@@ -149,38 +171,53 @@ pub fn check_pdfx4(pdf: &[u8]) -> Vec<String> {
     if file.as_ref().and_then(|f| info_text(pdf, f, b"GTS_PDFXVersion")).as_deref() != Some("PDF/X-4") {
         issues.push("the document information doesn't name PDF/X-4".into());
     }
-    if !text.contains("pdfxid:GTS_PDFXVersion>PDF/X-4<") {
+    if !contains(b"pdfxid:GTS_PDFXVersion>PDF/X-4<") {
         issues.push("the XMP metadata doesn't name PDF/X-4".into());
     }
-    if !text.contains("<xmp:MetadataDate>") {
+    if !contains(b"<xmp:MetadataDate>") {
         issues.push("the XMP metadata has no xmp:MetadataDate".into());
     }
-    if !text.contains("<xmpMM:VersionID>") {
+    if !contains(b"<xmpMM:VersionID>") {
         issues.push("the XMP metadata has no xmpMM:VersionID".into());
     }
-    if text.contains("/Interpolate true") {
+    if contains(b"/Interpolate true") {
         issues.push("an image asks for interpolation".into());
     }
-    if text.contains("/Encrypt") {
+    if contains(b"/Encrypt") {
         issues.push("the file is encrypted".into());
     }
-    let pages = text.matches("/Type/Page/").count() + text.matches("/Type/Page>").count();
-    let trims = text.matches("/TrimBox").count();
+    let count = |needle: &[u8]| {
+        let mut at = 0;
+        std::iter::from_fn(|| {
+            at = find(pdf, needle, at)? + needle.len();
+            Some(())
+        })
+        .count()
+    };
+    let pages = count(b"/Type/Page/") + count(b"/Type/Page>");
+    let trims = count(b"/TrimBox");
     if pages > 0 && trims < pages {
         issues.push("every page needs a trim box".into());
     }
-    if text.contains("/Subtype/Type3") {
+    if contains(b"/Subtype/Type3") {
         issues.push("Type 3 fonts aren't allowed".into());
     }
     issues.extend(device_rgb(file.as_ref()));
-    issues.extend(fonts::unembedded_fonts(pdf));
+    if let Some(file) = &file {
+        issues.extend(fonts::scan_unembedded_fonts(file));
+    }
     issues
 }
 
 /// The document information's `GTS_PDFXVersion` (`PDF/X-4`, `PDF/X-1:2003`, …), read as an
 /// object; `None` when the file can't be read or doesn't name one.
 pub fn pdfx_version(pdf: &[u8]) -> Option<String> {
-    info_text(pdf, &lantern_pdfkit::syntax::Pdf::new(pdf.to_vec()).ok()?, b"GTS_PDFXVersion")
+    pdfx_version_shared(&Arc::new(pdf.to_vec()))
+}
+
+/// Read the PDF/X version with a shared input buffer.
+pub fn pdfx_version_shared(pdf: &Arc<Vec<u8>>) -> Option<String> {
+    info_text(pdf, &lantern_pdfkit::syntax::Pdf::new(Arc::clone(pdf)).ok()?, b"GTS_PDFXVersion")
 }
 
 /// The catalog's `GTS_PDFX` output intents, read as objects (whitespace and object streams

@@ -322,8 +322,8 @@ impl ScopedFonts<'_> {
             return Some(base);
         }
         let key = (base.id, style.to_string());
-        if let Some(f) = self.db.instances.read().unwrap_or_else(PoisonError::into_inner).get(&key) {
-            return Some(f.clone());
+        if let Some(f) = self.db.instances.read().unwrap_or_else(PoisonError::into_inner).get(&key).and_then(std::sync::Weak::upgrade) {
+            return Some(f);
         }
         let mut coords = base.coords.clone();
         // The font's own axes, and where each tag is in `coords`: a setting for an axis the font
@@ -352,7 +352,20 @@ impl ScopedFonts<'_> {
             }
         }
         let f = make_face(base.bytes.clone(), base.source.clone(), base.index, base.family.clone(), style.to_string(), coords)?;
-        Some(self.db.instances.write().unwrap_or_else(PoisonError::into_inner).entry(key).or_insert_with(|| Arc::new(f)).clone())
+        const MAX_INSTANCES: usize = 256;
+        let mut cache = self.db.instances.write().unwrap_or_else(PoisonError::into_inner);
+        if let Some(f) = cache.get(&key).and_then(std::sync::Weak::upgrade) {
+            return Some(f);
+        }
+        if cache.len() >= MAX_INSTANCES && !cache.contains_key(&key) {
+            cache.retain(|_, face| face.strong_count() > 0);
+            if cache.len() >= MAX_INSTANCES {
+                cache.clear();
+            }
+        }
+        let f = Arc::new(f);
+        cache.insert(key, Arc::downgrade(&f));
+        Some(f)
     }
 
     pub(super) fn find(&self, family: &str, style: &str) -> Option<Arc<FontFace>> {

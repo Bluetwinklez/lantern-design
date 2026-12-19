@@ -8,17 +8,24 @@ use super::*;
 /// One PDF from several (a book's documents), every page carried over as vectors; each part
 /// comes with its pages' sizes (points).
 pub fn merge_pdfs(parts: &[(Vec<u8>, Vec<(f32, f32)>)], title: Option<&str>) -> Result<Vec<u8>> {
-    write::guard(|| merge_pdfs_inner(parts, title))
+    write::guard(|| merge_pdfs_inner(parts.iter().map(|(bytes, sizes)| (Arc::new(bytes.clone()), sizes.as_slice())), title))
 }
 
-fn merge_pdfs_inner(parts: &[(Vec<u8>, Vec<(f32, f32)>)], title: Option<&str>) -> Result<Vec<u8>> {
+/// Merge exported chapters, transferring their buffers to the PDF reader.
+pub fn merge_owned_pdfs(parts: Vec<(Vec<u8>, Vec<(f32, f32)>)>, title: Option<&str>) -> Result<Vec<u8>> {
+    write::guard(|| merge_pdfs_inner(parts.into_iter().map(|(bytes, sizes)| (Arc::new(bytes), sizes)), title))
+}
+
+fn merge_pdfs_inner<S: AsRef<[(f32, f32)]>>(parts: impl Iterator<Item = (Arc<Vec<u8>>, S)>, title: Option<&str>) -> Result<Vec<u8>> {
     let metadata = Metadata { creator: "Lantern Design".into(), producer: "Lantern Design".into(), title: title.map(str::to_owned), ..Default::default() };
     let mut writer = Writer::new(krilla::SerializeSettings::default(), metadata);
     let pdf = writer.document_mut();
     let mut pages = 0;
     let mut has_optional_content = false;
     for (bytes, sizes) in parts {
-        let variant = crate::optional_content::prepare(&Arc::new(bytes.clone()), None)?;
+        let sizes = sizes.as_ref();
+        let variant = crate::optional_content::prepare(&bytes, None)?;
+        drop(bytes);
         has_optional_content |= !sizes.is_empty() && variant.has_optional_content;
         let src = krilla::pdf::Pdf::new(variant.data).map_err(|e| PdfError::Write(format!("{e:?}")))?;
         let doc = krilla::pdf::PdfDocument::new(Arc::new(src));

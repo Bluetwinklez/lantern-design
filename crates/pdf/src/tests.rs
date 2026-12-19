@@ -220,6 +220,15 @@ fn spreads_and_ranges() {
 }
 
 #[test]
+fn owned_pdf_merge_keeps_every_chapter_page() {
+    let doc = Document::new(&NewDocument { pages: 2, ..Default::default() });
+    let source = export_pdf(&doc, &Cache::new(), &PdfOptions::default()).unwrap();
+    let parts = vec![(source.clone(), vec![(612.0, 792.0); 2]), (source, vec![(612.0, 792.0); 2])];
+    let merged = crate::merge_owned_pdfs(parts, Some("Chapters")).unwrap();
+    assert_eq!(lantern_pdfkit::syntax::Pdf::new(merged).unwrap().pages().len(), 4);
+}
+
+#[test]
 fn pdfx4_xmp_has_metadata_date_and_version_id() {
     let d = doc_with_text("Print me");
     let opts = PdfOptions { standard: Standard::PdfX4, created: Some(1_700_000_000), ..Default::default() };
