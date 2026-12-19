@@ -17,6 +17,11 @@ const MAX_GRID: u32 = 256;
 /// Boundary edges an outline may have.
 const MAX_EDGES: usize = 1 << 16;
 
+/// With no raster assets there is nothing to trace. Old outlines can still need pruning.
+pub(crate) fn needs_sync(doc: &Document) -> bool {
+    !doc.alpha_outlines.is_empty() || doc.assets.values().any(|asset| asset.is_raster())
+}
+
 /// Trace the outlines new Alpha Channel contours need and drop the ones nothing uses. Cheap when
 /// nothing changed: tracing happens only for an image and threshold not seen before.
 pub(crate) fn sync(doc: &mut Document) {

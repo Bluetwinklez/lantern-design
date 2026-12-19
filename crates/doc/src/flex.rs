@@ -4,6 +4,9 @@
 //! holding its objects as nested items (as Edit › Paste Into does), so it draws its fill, clips its
 //! objects and strokes like any frame; [`layout`] moves the objects to where the settings put them.
 
+use std::borrow::Cow;
+use std::sync::Arc;
+
 use lantern_design_geom::{Affine, Rect, Vec2, shapes};
 use serde::{Deserialize, Serialize};
 
@@ -216,40 +219,59 @@ pub fn arrange(f: &FlexLayout, rect: Rect, bounds: &[Rect]) -> Arrangement {
 
 /// Lay out a container's objects (and size it, for Auto sides). Returns whether anything moved.
 pub fn layout(it: &mut Item) -> bool {
-    let Some(f) = it.flex.clone() else { return false };
-    let Content::Group { items } = &it.content else { return false };
+    let Some((rect, moves)) = layout_adjustments(it) else { return false };
+    apply_layout(it, rect, &moves);
+    true
+}
+
+fn layout_adjustments(it: &Item) -> Option<(Option<Rect>, Vec<Vec2>)> {
+    let f = it.flex.as_ref()?;
+    let Content::Group { items } = &it.content else { return None };
     let rect = it.inner_bounds();
     let bounds: Vec<Rect> = items.iter().map(|c| c.bounds()).collect();
-    let a = arrange(&f, rect, &bounds);
-    let mut changed = false;
-    if (a.rect.width() - rect.width()).abs() > 1e-6 || (a.rect.height() - rect.height()).abs() > 1e-6 {
-        it.path = shapes::rectangle(a.rect);
-        changed = true;
+    let a = arrange(f, rect, &bounds);
+    let resize = (a.rect.width() - rect.width()).abs() > 1e-6 || (a.rect.height() - rect.height()).abs() > 1e-6;
+    (resize || a.moves.iter().any(|d| d.hypot() > 1e-6)).then_some((resize.then_some(a.rect), a.moves))
+}
+
+fn apply_layout(it: &mut Item, rect: Option<Rect>, moves: &[Vec2]) {
+    if let Some(rect) = rect {
+        it.path = shapes::rectangle(rect);
     }
     if let Content::Group { items } = &mut it.content {
-        for (c, d) in items.iter_mut().zip(&a.moves) {
+        for (c, d) in items.iter_mut().zip(moves) {
             if d.hypot() > 1e-6 {
-                let c = std::sync::Arc::make_mut(c);
+                let c = Arc::make_mut(c);
                 c.xf = Affine::translate(*d) * c.xf;
-                changed = true;
             }
         }
     }
-    changed
 }
 
-/// Lay out every container among `items` and the objects nested in them, inner containers first
-/// (an Auto container's size is its parent's object size). Only changed items are copied.
-pub fn layout_all(items: &mut [std::sync::Arc<Item>]) {
-    for a in items.iter_mut() {
-        if !contains_flex(a) {
-            continue;
+/// Prepare replacements only for items whose layout or descendants change. Inner containers
+/// are laid out first so an outer layout sees their updated bounds.
+pub fn layout_changes(items: &[Arc<Item>]) -> Vec<(usize, Arc<Item>)> {
+    items.iter().enumerate().filter_map(|(index, item)| relayout(item).map(|updated| (index, Arc::new(updated)))).collect()
+}
+
+fn relayout(it: &Item) -> Option<Item> {
+    let mut updated = Cow::Borrowed(it);
+    if let Content::Group { items } = &it.content {
+        let changes = layout_changes(items);
+        if !changes.is_empty()
+            && let Content::Group { items } = &mut updated.to_mut().content
+        {
+            for (index, child) in changes {
+                items[index] = child;
+            }
         }
-        let it = std::sync::Arc::make_mut(a);
-        if let Content::Group { items } = &mut it.content {
-            layout_all(items);
-        }
-        layout(it);
+    }
+    if let Some((rect, moves)) = layout_adjustments(&updated) {
+        apply_layout(updated.to_mut(), rect, &moves);
+    }
+    match updated {
+        Cow::Borrowed(_) => None,
+        Cow::Owned(it) => Some(it),
     }
 }
 

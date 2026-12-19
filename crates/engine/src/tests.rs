@@ -18,6 +18,34 @@ fn session() -> Session {
     s
 }
 
+pub(super) enum SyncPass {
+    Placeholders = 1,
+    Flex = 2,
+    AlphaWrap = 4,
+    Endnotes = 8,
+}
+
+thread_local! {
+    static SYNC_PASSES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn record_sync_pass(pass: SyncPass) {
+    SYNC_PASSES.with(|passes| passes.set(passes.get() | pass as u8));
+}
+
+#[test]
+fn editing_plain_text_without_placeholders_skips_sync_passes() {
+    let mut s = session();
+    let frame = s.execute("frame.create", &json!({"rect": [36, 36, 300, 200], "content": "text"})).unwrap();
+    SYNC_PASSES.with(|passes| passes.set(0));
+
+    s.execute("text.insert", &json!({"text": "Plain text"})).unwrap();
+
+    assert_eq!(SYNC_PASSES.with(|passes| passes.get()), 0);
+    let story = s.execute("story.get", &json!({"story": frame["story"]})).unwrap();
+    assert_eq!(story["text"], "Plain text");
+}
+
 #[test]
 fn create_frame_type_and_undo() {
     let mut s = session();
@@ -175,7 +203,7 @@ fn a_command_that_runs_another_is_one_undo_step() {
         let st = s.doc().unwrap();
         assert_ne!(st.doc, before, "{id} changes the document");
         assert_eq!(st.history.undo.len(), steps + 1, "{id}");
-        assert_eq!(st.history.undo.last().unwrap().label, label);
+        assert_eq!(st.history.undo.back().unwrap().label, label);
         let after = st.doc.clone();
         s.execute("edit.undo", &json!({})).unwrap();
         assert_eq!(s.doc().unwrap().doc, before, "one Undo takes {id} back");
@@ -235,7 +263,7 @@ fn a_command_that_fails_after_the_one_it_ran_can_be_undone() {
     let st = s.doc().unwrap();
     assert_ne!(st.doc, before, "the frame was converted");
     assert_eq!(st.history.undo.len(), steps + 1);
-    assert_eq!(st.history.undo.last().unwrap().label, "Nested Failure");
+    assert_eq!(st.history.undo.back().unwrap().label, "Nested Failure");
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(s.doc().unwrap().doc, before);
 }

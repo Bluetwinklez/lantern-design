@@ -274,8 +274,8 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(noundo "edit.undo", "Undo", ["Edit"], Some("Cmd+Z"), "{}", can_undo, |s, _| {
             let st = s.doc_mut()?;
-            let e = st.history.undo.pop().ok_or_else(|| super::bad("edit.undo", "nothing to undo"))?;
-            st.history.redo.push(HistoryEntry { label: e.label.clone(), doc: st.doc.clone(), selection: st.selection.clone() });
+            let e = st.history.undo.pop_back().ok_or_else(|| super::bad("edit.undo", "nothing to undo"))?;
+            st.history.redo.push_back(HistoryEntry { label: e.label.clone(), doc: st.doc.clone(), selection: st.selection.clone() });
             let mut doc = e.doc;
             super::rulers::keep_zero_point(&st.doc, &mut doc);
             st.doc = doc;
@@ -287,8 +287,8 @@ pub fn specs() -> Vec<CommandSpec> {
         }),
         cmd!(noundo "edit.redo", "Redo", ["Edit"], Some("Cmd+Shift+Z"), "{}", can_redo, |s, _| {
             let st = s.doc_mut()?;
-            let e = st.history.redo.pop().ok_or_else(|| super::bad("edit.redo", "nothing to redo"))?;
-            st.history.undo.push(HistoryEntry { label: e.label.clone(), doc: st.doc.clone(), selection: st.selection.clone() });
+            let e = st.history.redo.pop_back().ok_or_else(|| super::bad("edit.redo", "nothing to redo"))?;
+            st.history.undo.push_back(HistoryEntry { label: e.label.clone(), doc: st.doc.clone(), selection: st.selection.clone() });
             let mut doc = e.doc;
             super::rulers::keep_zero_point(&st.doc, &mut doc);
             st.doc = doc;

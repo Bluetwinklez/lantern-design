@@ -27,6 +27,7 @@ pub mod script;
 pub mod separations;
 mod tooling;
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use lantern_design_compose::Cache;
@@ -80,8 +81,8 @@ pub struct HistoryEntry {
 
 #[derive(Clone, Debug, Default)]
 pub struct History {
-    pub undo: Vec<HistoryEntry>,
-    pub redo: Vec<HistoryEntry>,
+    pub undo: VecDeque<HistoryEntry>,
+    pub redo: VecDeque<HistoryEntry>,
     pub limit: usize,
 }
 
@@ -965,15 +966,27 @@ impl Session {
         let mut doc = (*st.doc).clone();
         let mut sel = st.selection.clone();
         let r = f(&mut doc, &mut sel)?;
-        crate::cmd::sync_placeholders(&mut doc);
+        if !doc.data_merge.placeholders.is_empty() {
+            crate::cmd::sync_placeholders(&mut doc);
+        }
         crate::cmd::flex::sync(&mut doc);
-        crate::cmd::alpha_wrap::sync(&mut doc);
+        if crate::cmd::alpha_wrap::needs_sync(&doc) {
+            #[cfg(test)]
+            tests::record_sync_pass(tests::SyncPass::AlphaWrap);
+            crate::cmd::alpha_wrap::sync(&mut doc);
+        }
         // The generated endnote story first: it replaces its text, anchored frames pasted into it
         // included.
-        doc.sync_endnote_story();
+        if doc.endnote_story.is_some() {
+            #[cfg(test)]
+            tests::record_sync_pass(tests::SyncPass::Endnotes);
+            doc.sync_endnote_story();
+        }
         // Text and frames copied or deleted: anchored items keep ids and stories of their own. The
         // repair copies and removes stories with their endnotes, so the endnotes follow it.
-        if doc.anchored_items_changed_since(&st.doc) && doc.fix_anchored_text_frames() > 0 {
+        if doc.anchored_items_changed_since(&st.doc) && doc.fix_anchored_text_frames() > 0 && doc.endnote_story.is_some() {
+            #[cfg(test)]
+            tests::record_sync_pass(tests::SyncPass::Endnotes);
             doc.sync_endnote_story();
         }
         st.doc = Arc::new(doc);
@@ -985,10 +998,10 @@ impl Session {
 }
 
 fn push_undo(st: &mut DocState, e: HistoryEntry) {
-    st.history.undo.push(e);
+    st.history.undo.push_back(e);
     st.history.redo.clear();
     if st.history.undo.len() > st.history.limit.max(1) {
-        st.history.undo.remove(0);
+        st.history.undo.pop_front();
     }
 }
 

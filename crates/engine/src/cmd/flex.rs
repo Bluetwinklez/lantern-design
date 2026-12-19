@@ -74,11 +74,22 @@ fn is_container(s: &Session) -> std::result::Result<(), String> {
     }
 }
 
-/// Lay out every container (called after each edit). Spreads without one aren't copied.
+/// Lay out every container (called after each edit). Copy a spread only when layout changes.
 pub(crate) fn sync(d: &mut Document) {
+    use lantern_design_doc::flex::{contains_flex, layout_changes};
+
     for sp in d.spreads.iter_mut().chain(d.parents.iter_mut()) {
-        if sp.items.iter().any(|i| lantern_design_doc::flex::contains_flex(i)) {
-            lantern_design_doc::flex::layout_all(&mut Arc::make_mut(sp).items);
+        if !sp.items.iter().any(|i| contains_flex(i)) {
+            continue;
+        }
+        #[cfg(test)]
+        crate::tests::record_sync_pass(crate::tests::SyncPass::Flex);
+        let changes = layout_changes(&sp.items);
+        if !changes.is_empty() {
+            let items = &mut Arc::make_mut(sp).items;
+            for (index, item) in changes {
+                items[index] = item;
+            }
         }
     }
 }
@@ -432,6 +443,33 @@ mod tests {
 
     fn rect_of(s: &Session, id: u64) -> Rect {
         s.doc().unwrap().doc.item(ItemId(id)).unwrap().bounds()
+    }
+
+    #[test]
+    fn no_op_flex_sync_keeps_arc_pointers() {
+        let (mut s, ids) = session_with_boxes(&[[84.0, 84.0, 184.0, 184.0], [284.0, 84.0, 384.0, 184.0], [84.0, 300.0, 184.0, 400.0]]);
+        let flex = s.execute("flex.add", &json!({"ids": &ids[..2]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("object.group", &json!({"ids": [flex, ids[2]]})).unwrap();
+        let before = s.doc().unwrap().doc.clone();
+
+        s.edit(|doc, _| {
+            doc.title.push('!');
+            Ok(())
+        })
+        .unwrap();
+
+        let after = &s.doc().unwrap().doc;
+        let before_spread = &before.spreads[0];
+        let after_spread = &after.spreads[0];
+        assert!(Arc::ptr_eq(before_spread, after_spread));
+        let before_group = &before_spread.items[0];
+        let after_group = &after_spread.items[0];
+        assert!(Arc::ptr_eq(before_group, after_group));
+        let find_flex = |group: &Item| group.children().iter().position(|child| child.id == ItemId(flex)).unwrap();
+        let before_flex = &before_group.children()[find_flex(before_group)];
+        let after_flex = &after_group.children()[find_flex(after_group)];
+        assert!(Arc::ptr_eq(before_flex, after_flex));
+        assert!(before_flex.children().iter().zip(after_flex.children()).all(|(before, after)| Arc::ptr_eq(before, after)));
     }
 
     #[test]

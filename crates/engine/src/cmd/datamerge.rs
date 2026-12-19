@@ -618,8 +618,8 @@ fn add_placeholder(d: &mut Document, sel: &mut Selection, p: &Value, name: &str)
         if matches!(role, PlaceholderRole::Text | PlaceholderRole::Image) {
             let marker = format!("<<{name}>>");
             let at = {
-                let text = d.story(story).map(|st| st.text.clone()).unwrap_or_default();
-                lantern_design_doc::floor_char_boundary(&text, at.min(text.len()))
+                let text = d.story(story).map_or("", |st| st.text.as_str());
+                lantern_design_doc::floor_char_boundary(text, at.min(text.len()))
             };
             if let Some(st) = d.story_mut(story) {
                 st.replace(at..at, &marker);
@@ -632,9 +632,9 @@ fn add_placeholder(d: &mut Document, sel: &mut Selection, p: &Value, name: &str)
             }
             PlaceholderAnchor::Text { story, start: at, end: at.saturating_add(marker.len()) }
         } else {
-            let text = d.story(story).map(|st| st.text.clone()).unwrap_or_default();
-            let start = lantern_design_doc::floor_char_boundary(&text, at.min(text.len()));
-            let end = lantern_design_doc::floor_char_boundary(&text, end.min(text.len())).max(start);
+            let text = d.story(story).map_or("", |st| st.text.as_str());
+            let start = lantern_design_doc::floor_char_boundary(text, at.min(text.len()));
+            let end = lantern_design_doc::floor_char_boundary(text, end.min(text.len())).max(start);
             PlaceholderAnchor::Text { story, start, end }
         }
     };
@@ -658,20 +658,19 @@ fn text_target(p: &Value, sel: &Selection) -> Option<(StoryId, usize, usize)> {
 /// After an edit, drop a text placeholder whose marker is gone unless the story still has exactly
 /// one copy of it, and drop an item placeholder whose frame is gone.
 pub(crate) fn sync_placeholders(doc: &mut Document) {
-    if doc.data_merge.placeholders.is_empty() {
-        return;
-    }
+    #[cfg(test)]
+    crate::tests::record_sync_pass(crate::tests::SyncPass::Placeholders);
     let old = std::mem::take(&mut doc.data_merge.placeholders);
     let mut keep = Vec::with_capacity(old.len());
     for mut ph in old {
-        match ph.anchor.clone() {
+        match ph.anchor {
             PlaceholderAnchor::Item { id } => {
                 if doc.item(id).is_some() {
                     keep.push(ph);
                 }
             }
             PlaceholderAnchor::Text { story, start, end } => {
-                let text = doc.story(story).map(|st| st.text.clone()).unwrap_or_default();
+                let text = doc.story(story).map_or("", |st| st.text.as_str());
                 if !matches!(ph.role, PlaceholderRole::Text | PlaceholderRole::Image) {
                     if start <= end && end <= text.len() {
                         keep.push(ph);
@@ -683,11 +682,11 @@ pub(crate) fn sync_placeholders(doc: &mut Document) {
                     keep.push(ph);
                     continue;
                 }
-                let found = marker_ranges(&text, &marker);
-                if found.len() == 1
-                    && let Some(&(s, e)) = found.first()
+                let mut found = text.match_indices(marker.as_str());
+                if let Some((start, matched)) = found.next()
+                    && found.next().is_none()
                 {
-                    ph.anchor = PlaceholderAnchor::Text { story, start: s, end: e };
+                    ph.anchor = PlaceholderAnchor::Text { story, start, end: start + matched.len() };
                     keep.push(ph);
                 }
             }
