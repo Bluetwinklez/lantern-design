@@ -4,7 +4,7 @@
 //! Column widths are scaled down to fit the text column; each cell's story is composed into its
 //! cell (insets applied) with the regular composer; a row is as tall as its tallest single-row
 //! cell (or its fixed height); rows that don't fit continue in the next column / frame, repeating
-//! header (and footer) rows. Rows tied together by row spans never split.
+//! header and footer rows. Auto-height body rows can continue at cell line boundaries.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -31,6 +31,8 @@ pub struct PlacedCell {
     /// Graphic content is clipped to this box.
     pub clip: Rect,
     pub overset: bool,
+    /// Text in this cell is one slice of a split row.
+    pub split: bool,
     /// A header/footer row repeated in a continuation fragment.
     pub repeated: bool,
     /// Graphic cell content (drawn at `clip`'s top left, clipped to it).
@@ -61,9 +63,8 @@ pub struct TableFrag {
     /// The table rows in the fragment, each with its top and bottom; repeated header and footer
     /// rows are left out.
     pub rows: Vec<(usize, f64, f64)>,
-    /// Rows in the fragment cut to fit their column: taller than an empty column (rows don't
-    /// split across columns yet), so their contents are overset at the row. Repeated header and
-    /// footer rows are left out.
+    /// Rows clipped with content or height still unplaced. Repeated header and footer rows
+    /// are left out.
     pub overset_rows: Vec<usize>,
     pub strokes: Vec<StrokeSeg>,
     /// Index of the fragment's (glyph-less) line in the frame's lines.
@@ -123,8 +124,81 @@ impl TableFrag {
 
 struct CellLayout {
     text: Arc<ComposedStory>,
+    source: Arc<str>,
     content_h: f64,
     line_heights: Vec<f64>,
+    remaining_heights: Vec<f64>,
+}
+
+impl CellLayout {
+    fn part_top(&self, start: usize) -> f64 {
+        if start == 0 {
+            return 0.0;
+        }
+        self.text.frames[0].lines.get(start).map_or(0.0, |line| line.baseline - line.ascent)
+    }
+}
+
+struct CellPart {
+    lines: std::ops::Range<usize>,
+    top: f64,
+}
+
+struct RowPart {
+    cells: Vec<CellPart>,
+    height: f64,
+    progress: bool,
+    more: bool,
+}
+
+struct RowContinuation {
+    starts: Vec<usize>,
+    min_height: f64,
+}
+
+impl RowContinuation {
+    fn remaining_height(&self, layouts: &[Option<CellLayout>], cells: &[Cell]) -> f64 {
+        layouts.iter().zip(cells).zip(&self.starts).fold(self.min_height, |height, ((layout, cell), &start)| {
+            let Some(layout) = layout else { return height };
+            let Some(&bottom) = layout.remaining_heights.get(start) else { return height };
+            height.max(cell.insets[0] + bottom - layout.part_top(start) + cell.insets[2])
+        })
+    }
+}
+
+/// Fit a prefix independently in each cell, so a line in one cell never forces a cut
+/// through a line at a different baseline in another cell.
+fn row_part(layouts: &[Option<CellLayout>], cells: &[Cell], starts: &[usize], room: f64) -> RowPart {
+    let mut part = RowPart { cells: Vec::with_capacity(cells.len()), height: 0.0, progress: false, more: false };
+    for ((layout, cell), &start) in layouts.iter().zip(cells).zip(starts) {
+        let mut end = start;
+        let mut top = 0.0;
+        if let Some(layout) = layout && let Some(frame) = layout.text.frames.first() {
+            top = layout.part_top(start);
+            let insets = cell.insets[0] + cell.insets[2];
+            if cell.graphic.is_some() || !frame.notes.is_empty() {
+                // Keep graphic content whole and cell-local footnotes with their references.
+                let height = insets + layout.content_h;
+                if start == 0 && height <= room + 0.01 {
+                    end = frame.lines.len();
+                    part.height = part.height.max(height);
+                }
+            } else {
+                for bottom in &layout.line_heights[start..] {
+                    let height = insets + bottom - top;
+                    if height > room + 0.01 {
+                        break;
+                    }
+                    end += 1;
+                    part.height = part.height.max(height);
+                }
+            }
+            part.progress |= end > start;
+            part.more |= end < frame.lines.len();
+        }
+        part.cells.push(CellPart { lines: start..end, top });
+    }
+    part
 }
 
 /// Cell text fits by its baseline, while its typographic/inline-object bounds must still
@@ -172,7 +246,10 @@ fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, (lef
         .frames
         .first()
         .map(|f| {
-            let mut extents: Vec<_> = f.lines.iter().map(|l| CellLineExtent { baseline: l.baseline, bottom: l.baseline + l.descent }).collect();
+            let mut extents: Vec<_> = f.lines.iter().map(|l| {
+                let bottom = l.drop_cap.map_or(l.baseline + l.descent, |cap| cap.rect.y1.max(l.baseline + l.descent));
+                CellLineExtent { baseline: l.baseline, bottom }
+            }).collect();
             // Line metrics include baseline shifts and super/subscript. Include the final
             // geometry of in-flow objects too, but leave custom anchors out of text flow.
             for object in &f.objects {
@@ -189,7 +266,13 @@ fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, (lef
     // extend below the final baseline when leading is fixed.
     let note_bottom = cs.frames.first().map_or(0.0, |f| f.notes.iter().map(|n| n.rect.y1).fold(0.0, f64::max));
     let content_h = line_heights.iter().copied().fold(note_bottom, f64::max);
-    CellLayout { text: Arc::new(cs), content_h, line_heights }
+    let mut remaining_heights = line_heights.clone();
+    let mut bottom = note_bottom;
+    for height in remaining_heights.iter_mut().rev() {
+        bottom = bottom.max(*height);
+        *height = bottom;
+    }
+    CellLayout { text: Arc::new(cs), source: Arc::from(cell.text.text.as_str()), content_h, line_heights, remaining_heights }
 }
 
 /// Lay out `table` (anchored at byte `anchor` of paragraph `pi`) from the cursor. Returns false
@@ -316,7 +399,7 @@ pub(crate) fn place_table(
     let footer_heights = heights[body_end..].to_vec();
     let footer_h = footer_heights.iter().sum::<f64>();
     let mut fragment_footer_h = footer_h;
-    // Rows cut to fit an empty column (rows don't split across columns yet): overset at the row.
+    // Rows cut without a continuation: overset at the row.
     let mut cut = vec![false; nr];
     let o = &table.options;
     let mut y = match cur.last_baseline {
@@ -324,6 +407,9 @@ pub(crate) fn place_table(
         None => col.y0,
     };
     let mut frag_rows: Vec<(usize, f64, bool)> = Vec::new(); // (row, y, repeated)
+    let mut parts = HashMap::new();
+    let mut continuation: Option<RowContinuation> = None;
+    let first_lines = vec![0; nc];
     let mut first_frag = true;
     let mut body_placed = 0usize;
     let mut top = y;
@@ -346,6 +432,12 @@ pub(crate) fn place_table(
             break;
         }
         let ge = group_end[r].min(body_end).max(r + 1);
+        let cell_range = r * nc..(r + 1) * nc;
+        let row_layouts = &layouts[cell_range.clone()];
+        let row_cells = &table.cells[cell_range];
+        if let Some(state) = &continuation {
+            heights[r] = state.remaining_height(row_layouts, row_cells);
+        }
         let gh = sum_rows(&heights, r..ge);
         let bottom = col.y1 - reserve;
         let needs_footer = repeat_footer || ge == body_end;
@@ -368,7 +460,55 @@ pub(crate) fn place_table(
             && !header_spans_body
             && has_next_column
             && (header_bottom >= bottom - 0.01 || body_fits_without_header);
-        if header_only {
+        let splittable = ge == r + 1
+            && group_end[r] == ge
+            && table.rows[r].mode == RowHeightMode::AtLeast
+            && !(original_header && header_spans_body);
+        let starts = continuation.as_ref().map_or(first_lines.as_slice(), |state| state.starts.as_slice());
+        let split_with = |footer_space| {
+            let candidate = |header_y| row_part(row_layouts, row_cells, starts, bottom - footer_space - header_y);
+            // A repeated header can compete for space even when the entire row cannot fit.
+            let with_header = (original_header || can_repeat_header).then(|| candidate(header_bottom));
+            if let Some(part) = with_header.filter(|part| part.progress && part.more) {
+                Some((part, can_repeat_header))
+            } else if !original_header {
+                let part = candidate(y);
+                (part.progress && part.more).then_some((part, false))
+            } else {
+                None
+            }
+        };
+        let mut emit_repeat_footer = repeat_footer;
+        let split = if !fits && !header_only && has_next_column && splittable {
+            split_with(footer_space).or_else(|| {
+                // A repeat that leaves no room for a line can wait until a later fragment.
+                let part = (footer_space > 0.0).then(|| split_with(0.0)).flatten()?;
+                emit_repeat_footer = false;
+                Some(part)
+            })
+        } else {
+            None
+        };
+        let defer_row = has_next_column
+            && splittable
+            && (continuation.is_some()
+                || (!fits
+                    && row_layouts.iter().flatten().any(|layout| layout.line_heights.len() > 1)
+                    && !row_part(row_layouts, row_cells, starts, bottom - y).progress));
+        if let Some((part, repeat_header)) = split {
+            if original_header || repeat_header {
+                place_rows(&heights, 0..header, &mut y, repeat_header, &mut frag_rows);
+            }
+            let min_height = continuation.as_ref().map_or(table.rows[r].height, |state| state.min_height);
+            continuation = Some(RowContinuation {
+                starts: part.cells.iter().map(|cell| cell.lines.end).collect(),
+                min_height: (min_height - part.height).max(0.0),
+            });
+            heights[r] = part.height;
+            parts.insert(r, part);
+            place_rows(&heights, r..ge, &mut y, false, &mut frag_rows);
+            body_placed += 1;
+        } else if header_only {
             // Give the header its own fragment when it fills the column or leaves too little
             // space for a body group that could fit on its own. Keep the group pending and
             // preserve the natural header heights for repeats in taller columns.
@@ -376,15 +516,13 @@ pub(crate) fn place_table(
             let mut room = (bottom - top).max(0.0);
             cut_rows(&mut clipped, 0..header, &mut room, &mut cut);
             place_rows(&clipped, 0..header, &mut y, false, &mut frag_rows);
-            emit(table, anchor, pi, &frag_rows, &clipped, &cut, &colx, col.x0 + x_off, top, y, first_frag, false, &layouts, &owners, cur, col, out);
+            emit(table, anchor, pi, &frag_rows, &clipped, &cut, &parts, &colx, col.x0 + x_off, top, y, first_frag, false, &layouts, &owners, cur, col, out);
             cut[..header].fill(false);
             first_frag = false;
-        } else if fits || can_cut {
+        } else if fits || (can_cut && !defer_row) {
             if !fits {
-                // The header, this row group and the footer don't fit an empty column, and rows
-                // don't split across columns yet. Cut the header, then the group, then the footer
-                // to the column and mark the cut rows overset, so the rest of the table and the
-                // text after it still compose instead of the whole table going overset.
+                // An indivisible group (or a row with no usable continuation column) still
+                // uses the clipped-row fallback so the rest of the story can compose.
                 let mut room = (bottom - top).max(0.0);
                 if original_header {
                     cut_rows(&mut heights, 0..header, &mut room, &mut cut);
@@ -398,6 +536,11 @@ pub(crate) fn place_table(
             if original_header || repeat_header {
                 place_rows(&heights, 0..header, &mut y, repeat_header, &mut frag_rows);
             }
+            if let Some(state) = continuation.take() {
+                let part = row_part(row_layouts, row_cells, &state.starts, heights[r]);
+                cut[r] |= part.more;
+                parts.insert(r, part);
+            }
             place_rows(&heights, r..ge, &mut y, false, &mut frag_rows);
             body_placed += 1;
             r = ge;
@@ -405,10 +548,10 @@ pub(crate) fn place_table(
         }
         // Continue in the next column / frame.
         if body_placed > 0 {
-            if repeat_footer {
+            if emit_repeat_footer {
                 place_rows(&heights, body_end..nr, &mut y, true, &mut frag_rows);
             }
-            emit(table, anchor, pi, &frag_rows, &heights, &cut, &colx, col.x0 + x_off, top, y, first_frag, false, &layouts, &owners, cur, col, out);
+            emit(table, anchor, pi, &frag_rows, &heights, &cut, &parts, &colx, col.x0 + x_off, top, y, first_frag, false, &layouts, &owners, cur, col, out);
             if fragment_footer_h < footer_h {
                 // A footer cut in this fragment can still fit at full height in a later column.
                 heights[body_end..].copy_from_slice(&footer_heights);
@@ -426,10 +569,11 @@ pub(crate) fn place_table(
         y = col.y0;
         top = y;
         frag_rows.clear();
+        parts.clear();
         body_placed = 0;
     }
     place_rows(&heights, body_end..nr, &mut y, false, &mut frag_rows);
-    emit(table, anchor, pi, &frag_rows, &heights, &cut, &colx, col.x0 + x_off, top, y, first_frag, true, &layouts, &owners, cur, col, out);
+    emit(table, anchor, pi, &frag_rows, &heights, &cut, &parts, &colx, col.x0 + x_off, top, y, first_frag, true, &layouts, &owners, cur, col, out);
     cur.last_baseline = Some(y);
     cur.last_descent = 0.0;
     cur.pending = o.space_after;
@@ -473,6 +617,44 @@ fn clip_overset(lay: &CellLayout, clip_height: f64) -> Arc<ComposedStory> {
     Arc::new(t)
 }
 
+/// Copy only the lines and line-owned content in this slice. Keep story byte offsets and
+/// coordinates from the original composition so glyph lookup and nested content still agree.
+fn slice_cell(lay: &CellLayout, part: &CellPart, height: f64, overset: bool) -> Arc<ComposedStory> {
+    let Some(frame) = lay.text.frames.first() else { return lay.text.clone() };
+    let lines = &frame.lines[part.lines.clone()];
+    let start = frame.lines.get(part.lines.start).map_or(frame.range.end, |line| line.range.start);
+    let end = lines.last().map_or(start, |line| line.range.end);
+    let has_lines = !lines.is_empty();
+    let text = crate::FrameText {
+        frame: frame.frame,
+        vertical: frame.vertical,
+        lines: lines.to_vec(),
+        decos: frame.decos.iter().filter(|d| has_lines && d.rect.y1 > part.top && d.rect.y0 < part.top + height).cloned().collect(),
+        range: start..end,
+        columns: frame.columns.clone(),
+        content_height: height,
+        tables: frame.tables.iter().filter(|t| part.lines.contains(&t.line)).map(|t| {
+            let mut table = t.clone();
+            table.line -= part.lines.start;
+            table
+        }).collect(),
+        notes: if has_lines { frame.notes.clone() } else { Vec::new() },
+        objects: frame.objects.iter().filter(|o| part.lines.contains(&o.line)).map(|o| {
+            let mut object = o.clone();
+            object.line -= part.lines.start;
+            object
+        }).collect(),
+    };
+    Arc::new(ComposedStory {
+        story: lay.text.story,
+        rev: lay.text.rev,
+        frames: vec![text],
+        overset_at: frame.lines.get(part.lines.end).filter(|_| overset).map(|line| line.range.start).or(lay.text.overset_at),
+        styles: lay.text.styles.clone(),
+        text_len: lay.text.text_len,
+    })
+}
+
 /// Build one fragment from its rows and push it (with its glyph-less line) to the current frame.
 #[allow(clippy::too_many_arguments)]
 fn emit(
@@ -482,6 +664,7 @@ fn emit(
     rows: &[(usize, f64, bool)],
     heights: &[f64],
     cut: &[bool],
+    parts: &HashMap<usize, RowPart>,
     colx: &[f64],
     x0: f64,
     top: f64,
@@ -537,14 +720,22 @@ fn emit(
             };
             let Some(lay) = layouts.get(r * nc + c).and_then(Option::as_ref) else { continue };
             let clip = Rect::new(rect.x0 + cell.insets[1], rect.y0 + cell.insets[0], rect.x1 - cell.insets[3], rect.y1 - cell.insets[2]);
-            let space = clip.height() - lay.content_h;
-            let dy = match cell.vj {
-                VerticalJustification::Center if space > 0.0 => space / 2.0,
-                VerticalJustification::Bottom if space > 0.0 => space,
-                _ => 0.0,
+            let part = parts.get(&r).map(|part| &part.cells[c]);
+            let (text, dy, overset) = if let Some(part) = part {
+                let text = slice_cell(lay, part, (rect.y1 - clip.y0).max(0.0), cut[r]);
+                let overset = text.is_overset();
+                (text, -part.top, overset)
+            } else {
+                let space = clip.height() - lay.content_h;
+                let dy = match cell.vj {
+                    VerticalJustification::Center if space > 0.0 => space / 2.0,
+                    VerticalJustification::Bottom if space > 0.0 => space,
+                    _ => 0.0,
+                };
+                let overset = space < -0.01 || lay.text.is_overset();
+                let text = if overset { clip_overset(lay, clip.height()) } else { lay.text.clone() };
+                (text, dy, overset)
             };
-            let overset = space < -0.01 || lay.text.is_overset();
-            let text = if overset { clip_overset(lay, clip.height()) } else { lay.text.clone() };
             cells.push(PlacedCell {
                 row: r,
                 col: c,
@@ -552,11 +743,12 @@ fn emit(
                 fill,
                 origin: Point::new(clip.x0, clip.y0 + dy),
                 text,
-                source: Arc::from(cell.text.text.as_str()),
+                source: lay.source.clone(),
                 clip,
                 overset,
+                split: part.is_some(),
                 repeated,
-                graphic: cell.graphic.clone(),
+                graphic: cell.graphic.clone().filter(|_| part.is_none_or(|part| part.lines.start == 0 && !part.lines.is_empty())),
                 diagonals: cell
                     .diagonal
                     .segments(rect)
@@ -843,7 +1035,7 @@ pub fn hit_cell_with(
         for c in &t.cells {
             if c.rect.contains(p) {
                 let local = Point::new(p.x - c.origin.x, p.y - c.origin.y);
-                let b = hit(&c.text, 0, local).unwrap_or(0);
+                let b = hit(&c.text, 0, local).unwrap_or_else(|| c.text.frames.first().map_or(0, |f| f.range.start));
                 return Some((t.table, c.row, c.col, b));
             }
         }
@@ -901,30 +1093,38 @@ pub fn hit_border(cs: &ComposedStory, fi: usize, tables: &std::collections::BTre
     best.map(|(_, h)| h)
 }
 
+/// All placed occurrences of a cell, in thread order, including header and footer repeats.
+pub fn cell_fragments(cs: &ComposedStory, table: u64, row: usize, col: usize) -> impl Iterator<Item = (usize, &TableFrag, &PlacedCell)> {
+    cs.frames.iter().enumerate().flat_map(move |(fi, ft)| {
+        ft.tables.iter().filter(move |t| t.table == table).filter_map(move |t| Some((fi, t, t.cell(row, col)?)))
+    })
+}
+
 /// Frame index and placed cell for a cell address (the first, non-repeated occurrence).
 pub fn find_cell(cs: &ComposedStory, table: u64, row: usize, col: usize) -> Option<(usize, &TableFrag, &PlacedCell)> {
-    let mut found = None;
-    for (fi, ft) in cs.frames.iter().enumerate() {
-        for t in ft.tables.iter().filter(|t| t.table == table) {
-            if let Some(c) = t.cell(row, col) {
-                if !c.repeated {
-                    return Some((fi, t, c));
-                }
-                found = found.or(Some((fi, t, c)));
-            }
-        }
-    }
-    found
+    cell_fragments(cs, table, row, col).find(|(_, _, c)| !c.repeated).or_else(|| cell_fragments(cs, table, row, col).next())
 }
 
 /// Caret geometry for byte `pos` of a cell's story, in frame inner space:
 /// (frame index, x, baseline, ascent, descent).
 pub fn cell_caret(cs: &ComposedStory, table: u64, row: usize, col: usize, pos: usize) -> Option<(usize, f64, f64, f64, f64)> {
-    let (fi, _, c) = find_cell(cs, table, row, col)?;
-    match crate::caret(&c.text, pos) {
-        Some((_, x, bl, a, d)) => Some((fi, x + c.origin.x, bl + c.origin.y, a, d)),
-        None => Some((fi, c.origin.x, c.origin.y + 10.0, 9.0, 3.0)),
+    let (fi, _, first) = find_cell(cs, table, row, col)?;
+    let geometry = |fi, c: &PlacedCell| {
+        crate::caret(&c.text, pos).map(|(_, x, bl, a, d)| (fi, x + c.origin.x, bl + c.origin.y, a, d))
+    };
+    if first.split {
+        let mut at_end = None;
+        for (fi, _, c) in cell_fragments(cs, table, row, col) {
+            if let Some(caret) = geometry(fi, c) {
+                if c.text.frames[0].range.end > pos {
+                    return Some(caret);
+                }
+                at_end = Some(caret);
+            }
+        }
+        return at_end;
     }
+    geometry(fi, first).or(Some((fi, first.origin.x, first.origin.y + 10.0, 9.0, 3.0)))
 }
 
 #[cfg(test)]
@@ -959,6 +1159,94 @@ mod height_tests {
         let mut table = Table::new(77, 1, 1, 0, 0, 100.0);
         table.cells[0] = cell;
         table
+    }
+
+    fn check_split_row(parts: usize, side_by_side: bool) {
+        let line_count = 3 * (parts - 1) + 1;
+        let text = (0..line_count).map(|n| format!("Line {n}")).collect::<Vec<_>>().join("\n");
+        let mut body = text_cell(&text, 8.5);
+        body.text.format_chars(0..body.text.len(), |f| f.over.leading = Some(lantern_design_doc::Leading::Points(18.0)));
+        let layout = measure(&body, 82.0);
+        let expected = &layout.text.frames[0].lines;
+        assert_eq!(expected.len(), line_count);
+        let band = 25.0;
+        let room = expected[2].baseline + 17.0 + 5.0;
+        let height = 2.0 * band + room;
+        let mut table = Table::new(77, 1, 2, 1, 1, 180.0);
+        for row in [0, 2] {
+            table.rows[row].mode = RowHeightMode::Exactly;
+            table.rows[row].height = band;
+        }
+        *table.cell_mut(1, 0).unwrap() = body;
+        *table.cell_mut(1, 1).unwrap() = text_cell("Short cell", 8.5);
+
+        let pages = if side_by_side { 1 } else { parts };
+        let mut doc = Document::new(&NewDocument { pages, facing_pages: false, ..NewDocument::default() });
+        let layer = doc.default_layer();
+        let mut frames = Vec::new();
+        for page in 0..pages {
+            let (spread, _) = doc.page_loc(page).unwrap();
+            let width = if side_by_side { 220.0 * parts as f64 } else { 200.0 };
+            let (frame, story) = doc.add_text_frame(SpreadRef::Doc(spread), Rect::new(0.0, 0.0, width, height), layer, "", ParaFormat::default()).unwrap();
+            if let Some(&(previous, _)) = frames.last() {
+                doc.thread(previous, frame).unwrap();
+            }
+            frames.push((frame, story));
+        }
+        let (first_frame, sid) = frames[0];
+        if side_by_side {
+            doc.item_mut(first_frame).unwrap().text_frame_mut().unwrap().options.columns = parts as u32;
+        }
+        let story = doc.story_mut(sid).unwrap();
+        story.insert_table(0, table);
+        let after = story.len();
+        story.insert(after, "After");
+        doc.check().unwrap();
+
+        let cs = crate::compose_story(&doc, sid, &ComposeOptions::default());
+        assert!(!cs.is_overset());
+        let fragments: Vec<_> = cell_fragments(&cs, 77, 1, 0).collect();
+        assert_eq!(fragments.len(), parts);
+        let mut shown = Vec::new();
+        for (i, &(fi, fragment, cell)) in fragments.iter().enumerate() {
+            assert_eq!(fi, if side_by_side { 0 } else { i });
+            assert_eq!(fragment.column as usize, if side_by_side { i } else { 0 });
+            assert_eq!(fragment.first, i == 0);
+            assert_eq!(fragment.last, i + 1 == parts);
+            assert!(fragment.overset_rows.is_empty());
+            assert_eq!(fragment.cell(0, 0).unwrap().repeated, i > 0);
+            assert_eq!(fragment.cell(2, 0).unwrap().repeated, i + 1 < parts);
+            assert_eq!(fragment.cell(1, 1).unwrap().text.line_count(), usize::from(i == 0));
+            assert!(!cell.overset && !cell.text.is_overset());
+            let lines = &cell.text.frames[0].lines;
+            assert_eq!(lines.len(), if i + 1 == parts { 1 } else { 3 });
+            for line in lines {
+                assert!(cell.origin.y + line.baseline + line.descent <= cell.rect.y1 + 0.01);
+                shown.push(line.range.clone());
+            }
+            let byte = lines[0].range.start;
+            let (caret_frame, x, y, _, _) = cell_caret(&cs, 77, 1, 0, byte).unwrap();
+            assert_eq!(caret_frame, fi);
+            assert_eq!(hit_cell(&cs, fi, Point::new(x, y)), Some((77, 1, 0, byte)));
+        }
+        assert_eq!(shown, expected.iter().map(|line| line.range.clone()).collect::<Vec<_>>());
+        let (fi, last, _) = fragments[parts - 1];
+        assert!(cs.frames[fi].lines.iter().any(|line| line.range.start == after && line.baseline > last.rect.y1));
+    }
+
+    #[test]
+    fn auto_height_row_splits_across_two_pages_with_repeated_bands() {
+        check_split_row(2, false);
+    }
+
+    #[test]
+    fn auto_height_row_splits_across_three_pages_with_repeated_bands() {
+        check_split_row(3, false);
+    }
+
+    #[test]
+    fn auto_height_row_splits_across_columns_in_one_frame() {
+        check_split_row(2, true);
     }
 
     fn object(position: AnchorPosition) -> AnchoredObject {

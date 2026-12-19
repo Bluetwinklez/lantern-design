@@ -129,19 +129,14 @@ fn draw_cell_selection(
     ts: lantern_design_doc::TextSel,
     cell: lantern_design_doc::CellAddr,
 ) {
-    // Footnote text or a cell: its composed story and where it sits in the frame.
-    let found = match cell.footnote_id() {
-        Some(id) => compose::find_note(cs, id).map(|(fi, n)| (fi, n.origin, n.text.clone())),
-        None => compose::find_cell(cs, cell.table, cell.row, cell.col).map(|(fi, _, pc)| (fi, pc.origin, pc.text.clone())),
+    let frame_xf = |fi: usize| {
+        let ft = cs.frames.get(fi)?;
+        Some(item_canvas_xf(doc, layout, ft.frame)?.0 * doc.text_xf(doc.item(ft.frame)?))
     };
-    let Some((fi, origin, text)) = found else { return };
-    let Some(ft) = cs.frames.get(fi) else { return };
-    let (Some((a, _)), Some(it)) = (item_canvas_xf(doc, layout, ft.frame), doc.item(ft.frame)) else { return };
-    let m = a * doc.text_xf(it) * lantern_design_geom::Affine::translate(origin.to_vec2());
     let range = ts.range();
-    if !range.is_empty()
-        && let Some(cft) = text.frames.first()
-    {
+    let highlight = |fi, origin: Point, text: &compose::ComposedStory| {
+        let (Some(m), Some(cft)) = (frame_xf(fi), text.frames.first()) else { return };
+        let m = m * lantern_design_geom::Affine::translate(origin.to_vec2());
         for l in &cft.lines {
             let s = range.start.max(l.range.start);
             let e = range.end.min(l.range.end);
@@ -154,14 +149,27 @@ fn draw_cell_selection(
                 painter.add(egui::Shape::convex_polygon(poly.to_vec(), Color32::from_rgba_unmultiplied(80, 140, 255, 110), Stroke::NONE));
             }
         }
-    }
-    if ts.is_caret()
-        && let Some((_, x, bl, asc, desc)) = match cell.footnote_id() {
+    };
+    if !range.is_empty() {
+        if let Some(id) = cell.footnote_id() {
+            if let Some((fi, note)) = compose::find_note(cs, id) {
+                highlight(fi, note.origin, &note.text);
+            }
+        } else if let Some((fi, _, first)) = compose::find_cell(cs, cell.table, cell.row, cell.col) {
+            if first.split {
+                for (fi, _, part) in compose::cell_fragments(cs, cell.table, cell.row, cell.col) {
+                    highlight(fi, part.origin, &part.text);
+                }
+            } else {
+                highlight(fi, first.origin, &first.text);
+            }
+        }
+    } else if let Some((fi, x, bl, asc, desc)) = match cell.footnote_id() {
             Some(id) => compose::note_caret(cs, id, ts.focus),
             None => compose::cell_caret(cs, cell.table, cell.row, cell.col, ts.focus),
         }
+        && let Some(m) = frame_xf(fi)
     {
-        let m = a * doc.text_xf(it);
         let (p0, p1) = (xf.to_screen(m * Point::new(x, bl - asc)), xf.to_screen(m * Point::new(x, bl + desc)));
         if caret::visible(painter.ctx(), ts) {
             painter.line_segment([p0, p1], Stroke::new(1.0, Color32::BLACK));

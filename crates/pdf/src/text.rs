@@ -346,11 +346,18 @@ impl Exporter<'_> {
                 s.pop();
             }
         } else if let Some(cft) = c.text.frames.first() {
+            let clip = c.split.then(|| to_path(&c.rect.to_path(0.1))).flatten();
+            if let Some(path) = &clip {
+                s.push_clip_path(path, &krilla::paint::FillRule::NonZero);
+            }
             s.push_transform(&tf(Affine::translate(c.origin.to_vec2())));
             let area = std::mem::replace(&mut self.text_area, lines_area(cft));
             self.frame_text(s, &c.text, cft, &c.source, None);
             self.text_area = area;
             s.pop();
+            if clip.is_some() {
+                s.pop();
+            }
         }
     }
 

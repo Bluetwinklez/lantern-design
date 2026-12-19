@@ -3153,12 +3153,12 @@ fn text_selection_frames(s: &Session, t: &TextSel) -> Vec<ItemId> {
     let last = story.frames.last().copied();
     let cs = s.cache.get(&st.doc, t.story, None);
     // In footnote text or a table cell, `anchor` and `focus` index that text: the frame the caret
-    // is drawn in (the placed footnote, or the cell's first non-repeated occurrence), else the
+    // is drawn in (the placed footnote or cell fragment), else the
     // frame that shows the footnote reference or the table's anchor character.
     if let Some(c) = t.cell {
         let (drawn, anchor) = match c.footnote_id() {
             Some(id) => (lantern_design_compose::find_note(&cs, id).map(|(fi, _)| fi), story.note_anchor(id)),
-            None => (lantern_design_compose::find_cell(&cs, c.table, c.row, c.col).map(|(fi, ..)| fi), story.table_anchor(c.table)),
+            None => (lantern_design_compose::cell_caret(&cs, c.table, c.row, c.col, t.focus).map(|(fi, ..)| fi), story.table_anchor(c.table)),
         };
         return drawn
             .or_else(|| anchor.and_then(|a| lantern_design_compose::caret(&cs, a)).map(|(fi, ..)| fi))

@@ -177,7 +177,20 @@ fn word_or_spaces_at(s: &str, i: usize) -> (usize, usize) {
 fn text_composition(cs: std::sync::Arc<compose::ComposedStory>, cell: Option<CellAddr>) -> std::sync::Arc<compose::ComposedStory> {
     match cell {
         Some(c) if c.footnote_id().is_some() => compose::find_note(&cs, c.row as u64).map(|(_, n)| n.text.clone()).unwrap_or(cs),
-        Some(c) => compose::find_cell(&cs, c.table, c.row, c.col).map(|(_, _, pc)| pc.text.clone()).unwrap_or(cs),
+        Some(c) => {
+            let Some((_, _, first)) = compose::find_cell(&cs, c.table, c.row, c.col) else { return cs };
+            if !first.split {
+                return first.text.clone();
+            }
+            let mut text = (*first.text).clone();
+            text.frames = compose::cell_fragments(&cs, c.table, c.row, c.col)
+                .flat_map(|(_, _, part)| part.text.frames.iter().cloned())
+                .collect();
+            if let Some((_, _, last)) = compose::cell_fragments(&cs, c.table, c.row, c.col).last() {
+                text.overset_at = last.text.overset_at;
+            }
+            std::sync::Arc::new(text)
+        }
         None => cs,
     }
 }

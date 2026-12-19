@@ -509,7 +509,15 @@ impl Renderer {
                     ctx.set_transform(f.view * xf);
                     ctx.pop_layer();
                 } else if let Some(cft) = c.text.frames.first() {
+                    if c.split {
+                        ctx.set_transform(f.view * xf);
+                        ctx.push_clip_layer(&c.rect.to_path(0.1));
+                    }
                     self.draw_text(ctx, f, &c.text, cft, xf * Affine::translate(c.origin.to_vec2()));
+                    if c.split {
+                        ctx.set_transform(f.view * xf);
+                        ctx.pop_layer();
+                    }
                 }
                 if c.diagonals_in_front {
                     draw_cell_diagonals(ctx, f, xf, c);

@@ -202,15 +202,25 @@ fn underlines(cx: &ToolContext, ts: TextSel, r: Range<usize>) -> Vec<(Point, Poi
     match ts.cell {
         // A cell's or footnote's text is composed on its own and placed in the frame.
         Some(c) => {
-            let found = match c.footnote_id() {
-                Some(id) => compose::find_note(&cs, id).map(|(fi, n)| (fi, n.origin, n.text.clone())),
-                None => compose::find_cell(&cs, c.table, c.row, c.col).map(|(fi, _, pc)| (fi, pc.origin, pc.text.clone())),
+            let mut add_text = |fi, origin: Point, text: &compose::ComposedStory| {
+                if let Some(m) = cs.frames.get(fi).and_then(|ft| text_canvas_xf(cx, ft.frame))
+                    && let Some(ft) = text.frames.first()
+                {
+                    add(&ft.lines, m * Affine::translate(origin.to_vec2()));
+                }
             };
-            if let Some((fi, origin, text)) = found
-                && let Some(m) = cs.frames.get(fi).and_then(|ft| text_canvas_xf(cx, ft.frame))
-                && let Some(ft) = text.frames.first()
-            {
-                add(&ft.lines, m * Affine::translate(origin.to_vec2()));
+            if let Some(id) = c.footnote_id() {
+                if let Some((fi, note)) = compose::find_note(&cs, id) {
+                    add_text(fi, note.origin, &note.text);
+                }
+            } else if let Some((fi, _, first)) = compose::find_cell(&cs, c.table, c.row, c.col) {
+                if first.split {
+                    for (fi, _, part) in compose::cell_fragments(&cs, c.table, c.row, c.col) {
+                        add_text(fi, part.origin, &part.text);
+                    }
+                } else {
+                    add_text(fi, first.origin, &first.text);
+                }
             }
         }
         None => {
