@@ -141,6 +141,13 @@ pub(crate) struct Trace {
     info: Vec<ParaInfo>,
 }
 
+impl Trace {
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.marks.capacity() * std::mem::size_of::<Mark>()
+            + self.info.capacity() * std::mem::size_of::<ParaInfo>()
+    }
+}
+
 /// A story as it was before an edit, its composition and that composition's trace.
 #[derive(Clone, Copy)]
 pub(crate) struct Reuse<'a> {

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::sync::Arc;
 
+use lantern_design_doc::package_limits::{MAX_FILE_BYTES, MAX_UNCOMPRESSED_BYTES, check_package};
 use lantern_design_doc::{AssetData, AssetId, Document, LinkedSource, Storage};
 use serde_json::Value;
 #[cfg(test)]
@@ -79,8 +80,23 @@ pub fn write<W: std::io::Write + std::io::Seek>(out: &mut W, doc: &Document, pre
     let value = serde_json::to_value(&compact).map_err(|error| FormatError::Io(error.to_string()))?;
     let version = lantern_lantern_design_format::required_version(&value, &assets);
     let json = serde_json::to_vec_pretty(&value).map_err(|error| FormatError::Io(error.to_string()))?;
-    lantern_document_bundle::write_to(out, &json, version, concat!("Lantern Design ", env!("CARGO_PKG_VERSION")), preview, &assets, &proxies, BUNDLE)
-        .map_err(Into::into)
+    let total = owned_assets
+        .iter()
+        .chain(&owned_proxies)
+        .map(|(_, _, data)| data.len() as u64)
+        .chain([json.len() as u64, preview.map_or(0, |bytes| bytes.len() as u64)])
+        .fold(0u64, u64::saturating_add);
+    // Reserve room for the mimetype and metadata entries written by the bundle encoder.
+    if total > MAX_UNCOMPRESSED_BYTES - 1024 {
+        return Err(FormatError::Unsaveable("the document exceeds the package's uncompressed size limit".into()));
+    }
+    let start = out.stream_position().map_err(|error| FormatError::Io(error.to_string()))?;
+    lantern_document_bundle::write_to(out, &json, version, concat!("Lantern Design ", env!("CARGO_PKG_VERSION")), preview, &assets, &proxies, BUNDLE)?;
+    let end = out.stream_position().map_err(|error| FormatError::Io(error.to_string()))?;
+    if end.saturating_sub(start) > MAX_FILE_BYTES {
+        return Err(FormatError::Unsaveable(format!("encoded file is longer than {MAX_FILE_BYTES} bytes")));
+    }
+    Ok(())
 }
 
 /// The shared writer accepts deeper JSON than its bounded reader. Check the actual encoding,
@@ -92,6 +108,7 @@ pub fn write<W: std::io::Write + std::io::Seek>(out: &mut W, doc: &Document, pre
 /// metadata only; those temporary buffers are dropped before the real archive is written.
 fn check_document_readable(doc: &Document) -> Result<(), FormatError> {
     let probe = lantern_lantern_design_format::save(doc, concat!("Lantern Design ", env!("CARGO_PKG_VERSION")), None, &[], &[])?;
+    check_package(&probe).map_err(|error| FormatError::Unsaveable(format!("the document would not reopen: {error}")))?;
     lantern_lantern_design_format::load::<Document>(&probe)
         .map(drop)
         .map_err(|error| FormatError::Unsaveable(format!("the document would not reopen: {error}")))
@@ -110,6 +127,7 @@ fn required_version(doc: &Document) -> u32 {
 
 /// Read `.ldesign` bytes (ZIP, or legacy single JSON).
 pub fn load(bytes: &[u8]) -> Result<Document, FormatError> {
+    check_package(bytes).map_err(|error| FormatError::NotOurs(error.into()))?;
     // Both ZIP markers use the same layout. The shared reader reads its entries by name.
     let loaded = lantern_lantern_design_format::load::<Document>(bytes)?;
     let mut doc = loaded.document;

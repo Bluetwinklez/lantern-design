@@ -13,7 +13,8 @@
 //! new composition starts from the entry's and composes the paragraphs the edit can change
 //! ([`crate::reuse`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::mem::{size_of, size_of_val};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use lantern_design_doc::numbering::NumberStarts;
@@ -47,6 +48,66 @@ impl From<Option<usize>> for ShownOn {
 /// (`true`) or not.
 type Key = (StoryId, ShownOn, bool);
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum CacheKey {
+    Current(Key),
+    Previous(StoryId),
+}
+
+const MAX_CACHE_ENTRIES: usize = 4096;
+const MAX_CACHE_BYTES: usize = 128 << 20;
+
+struct Cached {
+    entry: Entry,
+    stamp: u64,
+    bytes: usize,
+}
+
+#[derive(Default)]
+struct Entries {
+    by_key: HashMap<CacheKey, Cached>,
+    by_age: BTreeMap<u64, CacheKey>,
+    stamp: u64,
+    bytes: usize,
+}
+
+impl Entries {
+    fn get(&mut self, key: CacheKey, matches: impl FnOnce(&[usize]) -> bool) -> Option<Arc<ComposedStory>> {
+        let cached = self.by_key.get_mut(&key)?;
+        if !matches(&cached.entry.sig) {
+            return None;
+        }
+        self.by_age.remove(&cached.stamp);
+        self.stamp += 1;
+        cached.stamp = self.stamp;
+        self.by_age.insert(self.stamp, key);
+        Some(cached.entry.out.clone())
+    }
+
+    fn remove(&mut self, key: CacheKey) -> Option<Cached> {
+        let cached = self.by_key.remove(&key)?;
+        self.by_age.remove(&cached.stamp);
+        self.bytes -= cached.bytes;
+        Some(cached)
+    }
+
+    fn insert(&mut self, key: CacheKey, entry: Entry, bytes: usize, limits: (usize, usize)) {
+        self.remove(key);
+        let (max_entries, max_bytes) = limits;
+        if max_entries == 0 || bytes > max_bytes {
+            return;
+        }
+        while self.by_key.len() >= max_entries || self.bytes > max_bytes - bytes {
+            let Some((_, &oldest)) = self.by_age.first_key_value() else { break };
+            self.remove(oldest);
+        }
+        self.stamp += 1;
+        self.bytes += bytes;
+        self.by_key.insert(key, Cached { entry, stamp: self.stamp, bytes });
+        self.by_age.insert(self.stamp, key);
+    }
+}
+
 /// The hosts and wrap neighbours already resolved while answering one [`Cache::get_on`], by
 /// story, whether other stories wrap it, and depth. A story reached from many others (frames of
 /// many stories anchored in it, at several levels) is resolved once instead of once per path to
@@ -60,7 +121,6 @@ struct Entry {
     sig: Vec<usize>,
     _keep: (Arc<Story>, Arc<Styles>, SignatureItems, Vec<Arc<Story>>),
     out: Arc<ComposedStory>,
-    stamp: u64,
     /// For composing the story again after an edit ([`crate::reuse`]).
     trace: Option<Arc<Trace>>,
 }
@@ -73,6 +133,30 @@ type Before = (Arc<Story>, Arc<ComposedStory>, Arc<Trace>);
 const STORY_SIG: usize = 2;
 
 impl Entry {
+    // Charge shared inputs to each entry that pins them. This deliberately errs on the side of
+    // eviction when several entries keep the same allocation.
+    fn estimated_bytes(&self) -> usize {
+        let (story, styles, items, neighbours) = &self._keep;
+        size_of::<Cached>()
+            + vec_bytes(&self.sig)
+            + layout_bytes(&self.out)
+            + self.trace.as_deref().map_or(0, Trace::estimated_bytes)
+            + story_bytes(story)
+            + vec_bytes(&styles.paragraph)
+            + vec_bytes(&styles.character)
+            + vec_bytes(&styles.object)
+            + vec_bytes(&styles.cell)
+            + vec_bytes(&styles.table)
+            + vec_bytes(neighbours)
+            + neighbours.iter().map(|story| story_bytes(story)).sum::<usize>()
+            + vec_bytes(&items.frames)
+            + items.frames.iter().map(|item| item_bytes(item)).sum::<usize>()
+            + items.spreads.values().map(|spread| {
+                size_of::<SpreadSignature>() + vec_bytes(&spread._wrap_items)
+                    + spread._wrap_items.iter().map(|item| item_bytes(item)).sum::<usize>()
+            }).sum::<usize>()
+    }
+
     /// What composing for `sig` can take from this entry: set when only the story itself differs
     /// (an edit of its text or formatting) and the entry's composition left a trace.
     fn before(&self, sig: &[usize]) -> Option<Before> {
@@ -82,9 +166,50 @@ impl Entry {
     }
 }
 
+fn vec_bytes<T>(vec: &Vec<T>) -> usize {
+    vec.capacity() * size_of::<T>()
+}
+
+fn item_bytes(item: &Item) -> usize {
+    size_of::<Item>() + item.name.capacity() + vec_bytes(&item.path.subpaths)
+        + item.path.subpaths.iter().map(|path| vec_bytes(&path.anchors)).sum::<usize>()
+        + size_of_val(item.children())
+        + item.children().iter().map(|child| item_bytes(child)).sum::<usize>()
+}
+
+fn story_bytes(story: &Story) -> usize {
+    size_of::<Story>() + story.text.capacity() + vec_bytes(&story.chars) + vec_bytes(&story.paras) + vec_bytes(&story.frames)
+        + story.notes.iter().chain(&story.endnotes).map(|note| story_bytes(&note.text)).sum::<usize>()
+        + story.objects.iter().map(|object| item_bytes(&object.item)).sum::<usize>()
+        + story.tables.values().map(|table| {
+            vec_bytes(&table.rows) + vec_bytes(&table.columns) + vec_bytes(&table.cells)
+                + table.cells.iter().map(|cell| story_bytes(&cell.text)).sum::<usize>()
+        }).sum::<usize>()
+}
+
+fn layout_bytes(story: &ComposedStory) -> usize {
+    size_of::<ComposedStory>()
+        + vec_bytes(&story.styles)
+        + vec_bytes(&story.frames)
+        + story.frames.iter().map(|frame| {
+            vec_bytes(&frame.lines) + vec_bytes(&frame.decos) + vec_bytes(&frame.columns)
+                + vec_bytes(&frame.objects) + vec_bytes(&frame.notes) + vec_bytes(&frame.tables)
+                + frame.lines.iter().map(|line| vec_bytes(&line.glyphs)
+                    + line.glyphs.iter().filter_map(|glyph| glyph.generated_text.as_deref()).map(str::len).sum::<usize>()
+                ).sum::<usize>()
+                + frame.notes.iter().map(|note| note.source.len() + layout_bytes(&note.text)).sum::<usize>()
+                + frame.tables.iter().map(|table| {
+                    vec_bytes(&table.cells) + vec_bytes(&table.rows) + vec_bytes(&table.overset_rows) + vec_bytes(&table.strokes)
+                        + table.cells.iter().map(|cell| {
+                            vec_bytes(&cell.diagonals) + cell.source.len() + layout_bytes(&cell.text)
+                        }).sum::<usize>()
+                }).sum::<usize>()
+        }).sum::<usize>()
+}
+
 #[derive(Default)]
 pub struct Cache {
-    map: Mutex<(HashMap<Key, Entry>, u64)>,
+    entries: Mutex<Entries>,
     /// The two most recently used spread and layer snapshots. Damage tracking alternates
     /// between the old and new document while comparing story compositions.
     spreads: Mutex<[Option<Arc<SpreadIndex>>; 2]>,
@@ -94,9 +219,6 @@ pub struct Cache {
     xrefs: Mutex<Option<(u64, Arc<crate::xref::XrefIndex>)>>,
     /// List, footnote and endnote starts with the signature and spreads they were built for.
     starts: Mutex<Option<StartsEntry>>,
-    /// The composition each story (page-independent key) had before its latest recomposition,
-    /// with the story revision it was composed from (repaint only the frames an edit changed).
-    previous: Mutex<HashMap<StoryId, (Vec<usize>, Arc<ComposedStory>)>>,
     /// A cache this one reads without writing to: a composition or index found there for the same
     /// inputs is used, and anything composed is kept here only.
     base: Option<Arc<Cache>>,
@@ -401,7 +523,7 @@ impl Cache {
             }
             sig.push(h.finish() as usize);
         }
-        let key = (sid, on, !neighbours.is_empty());
+        let key = CacheKey::Current((sid, on, !neighbours.is_empty()));
         // The key holds the page's index, which a renumbering doesn't change: its name (section
         // start number, style, prefix) is part of the signature.
         let (page_name, page) = match on {
@@ -479,24 +601,18 @@ impl Cache {
             sig.extend(list_signature(starts, sid));
         }
         let before = {
-            let mut g = self.map.lock().unwrap_or_else(PoisonError::into_inner);
-            g.1 += 1;
-            let stamp = g.1;
-            match g.0.get_mut(&key) {
-                Some(e) if e.sig == sig => {
-                    e.stamp = stamp;
-                    return e.out.clone();
-                }
-                Some(e) => e.before(&sig),
-                None => None,
+            let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(out) = entries.get(key, |s| s == sig.as_slice()) {
+                return out;
             }
+            entries.by_key.get(&key).and_then(|cached| cached.entry.before(&sig))
         };
         if let Some(base) = &self.base {
-            let g = base.map.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(e) = g.0.get(&key)
-                && e.sig == sig
+            let entries = base.entries.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(cached) = entries.by_key.get(&key)
+                && cached.entry.sig == sig
             {
-                return e.out.clone();
+                return cached.entry.out.clone();
             }
         }
         // Parent-page items are composed per page: markers show its name, variables need its index.
@@ -520,21 +636,25 @@ impl Cache {
             before.as_ref().map(|(story, composed, trace)| Reuse { story, composed, trace }),
         );
         let (out, trace) = (Arc::new(out), trace.map(Arc::new));
-        let mut g = self.map.lock().unwrap_or_else(PoisonError::into_inner);
-        let stamp = g.1;
-        if g.0.len() > 4096 {
-            g.0.retain(|_, e| stamp - e.stamp < 64);
-        }
-        let replaced =
-            g.0.insert(key, Entry { sig, _keep: (story.clone(), doc.styles.clone(), keep_items, keep_stories), out: out.clone(), stamp, trace });
-        drop(g);
-        // Only the composition that is shown (not one made for another story's wrap).
-        if key.1 == ShownOn::Own
+        let entry = Entry { sig, _keep: (story.clone(), doc.styles.clone(), keep_items, keep_stories), out: out.clone(), trace };
+        let bytes = entry.estimated_bytes();
+        let limits = (MAX_CACHE_ENTRIES, MAX_CACHE_BYTES);
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        // Keep the last shown composition for damage tracking under the same budget.
+        if let Some(old) = entries.remove(key)
+            && on == ShownOn::Own
             && cross
-            && let Some(old) = replaced
+            && old.entry.sig != entry.sig
         {
-            self.previous.lock().unwrap_or_else(PoisonError::into_inner).insert(sid, (old.sig, old.out));
+            let old_bytes = old.bytes - old.entry.trace.as_deref().map_or(0, Trace::estimated_bytes);
+            let previous = CacheKey::Previous(sid);
+            entries.remove(previous);
+            let new_bytes = if bytes <= MAX_CACHE_BYTES { bytes } else { 0 };
+            if old_bytes <= MAX_CACHE_BYTES - new_bytes {
+                entries.insert(previous, Entry { trace: None, ..old.entry }, old_bytes, limits);
+            }
         }
+        entries.insert(key, entry, bytes, limits);
         out
     }
 
@@ -545,18 +665,10 @@ impl Cache {
         let (sig, _) = signature(doc, story, &self.spread_index(doc));
         // Only the geometry/story part of the signature (variables etc. add to it).
         let matches = |s: &[usize]| s.len() >= sig.len() && s[..sig.len()] == sig[..];
-        {
-            let g = self.map.lock().unwrap_or_else(PoisonError::into_inner);
-            for cross in [true, false] {
-                if let Some(e) = g.0.get(&(sid, ShownOn::Own, cross))
-                    && matches(&e.sig)
-                {
-                    return Some(e.out.clone());
-                }
-            }
-        }
-        let g = self.previous.lock().unwrap_or_else(PoisonError::into_inner);
-        g.get(&sid).filter(|(s, _)| matches(s)).map(|(_, c)| c.clone())
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        [CacheKey::Current((sid, ShownOn::Own, true)), CacheKey::Current((sid, ShownOn::Own, false)), CacheKey::Previous(sid)]
+            .into_iter()
+            .find_map(|key| entries.get(key, matches))
     }
 
     /// Frames whose composed content differs between two compositions of a story.
@@ -611,7 +723,7 @@ impl Cache {
     }
 
     pub fn clear(&self) {
-        self.map.lock().unwrap_or_else(PoisonError::into_inner).0.clear();
+        *self.entries.lock().unwrap_or_else(PoisonError::into_inner) = Entries::default();
         *self.spreads.lock().unwrap_or_else(PoisonError::into_inner) = [None, None];
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.xrefs.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -730,4 +842,36 @@ fn signature(doc: &Document, story: &Arc<Story>, index: &SpreadIndex) -> (Vec<us
         }
     }
     (sig, keep)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lru_evicts_oldest_under_either_budget() {
+        let key = |id| CacheKey::Current((StoryId(id), ShownOn::Own, false));
+        let entry = |id: u64| Entry {
+            sig: vec![id as usize],
+            _keep: (Arc::new(Story::with_text(StoryId(id), "", Default::default())), Arc::new(Styles::default()), SignatureItems::default(), Vec::new()),
+            out: Arc::new(ComposedStory { story: StoryId(id), ..Default::default() }),
+            trace: None,
+        };
+        for limits in [(2, 100), (10, 20)] {
+            let mut entries = Entries::default();
+            entries.insert(key(1), entry(1), 10, limits);
+            entries.insert(key(2), entry(2), 10, limits);
+            assert!(entries.get(key(1), |sig| sig == [1].as_slice()).is_some());
+            assert!(entries.get(key(2), |sig| sig == [99].as_slice()).is_none(), "a stale signature does not refresh recency");
+            entries.insert(key(3), entry(3), 10, limits);
+            assert!(!entries.by_key.contains_key(&key(2)));
+            assert!(entries.by_key.contains_key(&key(1)));
+            assert!(entries.by_key.contains_key(&key(3)));
+            assert_eq!(entries.bytes, 20);
+            assert_eq!(entries.by_age.len(), 2);
+
+            entries.insert(key(4), entry(4), 101, limits);
+            assert_eq!(entries.by_key.len(), 2, "an oversized entry does not evict other entries");
+        }
+    }
 }

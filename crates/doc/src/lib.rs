@@ -31,6 +31,7 @@ pub mod mojikumi;
 pub mod notes;
 pub mod numbering;
 pub mod otf;
+pub mod package_limits;
 pub mod page;
 pub mod ruby;
 pub mod selection;

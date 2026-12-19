@@ -8,6 +8,7 @@ pub(super) struct Package<'a> {
 
 impl<'a> Package<'a> {
     pub(super) fn open(bytes: &'a [u8]) -> Result<Self> {
+        lantern_design_doc::package_limits::check_package(bytes).map_err(|error| IdmlError::NotIdml(error.into()))?;
         lantern_idml::Package::open(bytes).map(|inner| Package { inner }).map_err(|e| IdmlError::NotIdml(e.to_string()))
     }
 

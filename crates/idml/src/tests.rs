@@ -4731,6 +4731,23 @@ fn unreferenced_entries_are_not_read() {
     assert_eq!(d.spreads.len(), 1);
 }
 
+#[test]
+fn compression_bomb_fixture_is_refused() {
+    // Small enough for a unit test, but beyond the per-entry ratio. No document part references it.
+    let padding = " ".repeat(2 << 20);
+    let bytes = zip_files(&[
+        ("designmap.xml", DESIGNMAP),
+        ("Resources/Graphic.xml", GRAPHIC),
+        ("Resources/Styles.xml", STYLES),
+        ("Resources/Preferences.xml", PREFS),
+        ("MasterSpreads/MasterSpread_m1.xml", MASTER),
+        ("Spreads/Spread_sp1.xml", SPREAD),
+        ("Stories/Story_s1.xml", STORY),
+        ("junk/padding.txt", &padding),
+    ]);
+    assert!(matches!(import_idml(&bytes), Err(IdmlError::NotIdml(message)) if message.contains("compression ratio")));
+}
+
 /// A part that expands past the 512 MiB limit while claiming to hold one byte is refused once the
 /// limit is reached, with an error that says so, instead of being read whole into memory.
 #[test]

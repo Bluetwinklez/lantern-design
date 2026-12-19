@@ -89,10 +89,10 @@ fn touch(path: &Path) {
 }
 
 /// The most a whole file read in one piece ([`read_file`], [`read`], [`read_to_string`]) may
-/// hold: the format's own limit on what a document unpacks to. What is opened must be a regular
+/// hold. What is opened must be a regular
 /// file: a device or a pipe (`/dev/zero`, a FIFO) has no end, and reading it to the end would
 /// take all the memory there is.
-pub const MAX_FILE_BYTES: u64 = 4 << 30;
+pub use lantern_design_doc::package_limits::MAX_FILE_BYTES;
 
 /// `File::open` for reading that never blocks in the open or the reads: a FIFO with no writer would
 /// otherwise hang the open, and a stream-backed pseudo-file that reports as regular (a tracefs

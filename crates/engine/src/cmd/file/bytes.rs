@@ -83,12 +83,7 @@ pub(super) const PREVIEW_PX: f64 = 320.0;
 /// in its recent files. A page that can't be drawn just leaves the picture out.
 pub(super) fn to_bytes_with_preview(d: &Document, cache: &crate::Cache) -> Result<Vec<u8>> {
     let png = preview_png(d, cache);
-    let bytes = save_bytes(d, png.as_deref())?;
-    // `file.open` and `file.revert` refuse a longer file, so don't write one the app can't read back.
-    if bytes.len() as u64 > crate::io::MAX_FILE_BYTES {
-        return Err(EngineError::Other(format!("could not write the document: encoded file is longer than {} bytes", crate::io::MAX_FILE_BYTES)));
-    }
-    Ok(bytes)
+    save_bytes(d, png.as_deref())
 }
 
 fn preview_png(d: &Document, cache: &crate::Cache) -> Option<Vec<u8>> {
@@ -134,7 +129,10 @@ pub fn bytes_for_path(d: &Document, path: &str, cache: &crate::Cache, allow_loss
                     lost.editorial_notes, lost.endnotes
                 )));
             }
-            crate::cmd::interchange::idml_bytes(d, &lantern_design_idml::ExportOptions::default())
+            let (bytes, warnings) = crate::cmd::interchange::idml_bytes(d, &lantern_design_idml::ExportOptions::default())?;
+            lantern_design_doc::package_limits::check_package(&bytes)
+                .map_err(|error| EngineError::Other(format!("could not write the document: {error}")))?;
+            Ok((bytes, warnings))
         }
         crate::SaveFormat::LanternDesign => Ok((to_bytes_with_preview(d, cache)?, Vec::new())),
     }
