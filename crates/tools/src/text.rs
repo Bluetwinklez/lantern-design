@@ -202,7 +202,7 @@ fn underlines(cx: &ToolContext, ts: TextSel, r: Range<usize>) -> Vec<(Point, Poi
     match ts.cell {
         // A cell's or footnote's text is composed on its own and placed in the frame.
         Some(c) => {
-            let mut add_text = |fi, origin: Point, text: &compose::ComposedStory| {
+            let mut add_text = |fi: usize, origin: Point, text: &compose::ComposedStory| {
                 if let Some(m) = cs.frames.get(fi).and_then(|ft| text_canvas_xf(cx, ft.frame))
                     && let Some(ft) = text.frames.first()
                 {
