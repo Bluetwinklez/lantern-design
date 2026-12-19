@@ -2,6 +2,15 @@
 
 Start the app with `--control <port>` (or `LANTERN_DESIGN_CONTROL_PORT`). The server listens on
 `127.0.0.1` only and speaks JSON lines: one request object per line, one reply per line.
+Each server start generates a new token. The CLI and MCP client load it automatically for local
+connections. Direct clients read it from the user-only file and send it in the top-level `token`
+field of every request. The token stays in the user profile for portable and isolated settings.
+A missing or incorrect token results in one error reply and closes the connection.
+
+- Windows uses `%LOCALAPPDATA%\Lantern Design\control\<port>.token`.
+- macOS uses `~/Library/Application Support/Lantern Design/control/<port>.token`.
+- Linux uses `$XDG_DATA_HOME/lantern-design/control/<port>.token`, with `~/.local/share` as the default
+  data directory. For Flatpak, use the data directory of the app's sandbox.
 
 For an isolated native test profile, set `LANTERN_DESIGN_CONFIG_DIR` to a dedicated directory before
 launch. UI/engine preferences and the `Recovery` directory then live under that root. An unset
@@ -22,11 +31,11 @@ nothing sent after it on that connection runs. That covers text that isn't JSON,
 an object without `method`, invalid UTF-8, and a line longer than 4 MiB. An HTTP request (for example a
 web page's cross-origin `fetch` to `127.0.0.1:<port>`) therefore can't smuggle a command in its body:
 its request line is rejected first. At most 16 connections are served at once; further ones get an error
-line and are closed. Clients that get an error reply should reconnect. The port has no authentication,
-so only enable it while you use it. Transport: `apps/lantern-design/src/control_server.rs`.
+line and are closed. An idle connection is closed after 30 seconds without incoming data.
+Transport: `apps/lantern-design/src/control_server.rs`.
 
 ```json
-{"id": 1, "method": "engine.execute", "params": {"command": "frame.create", "params": {"rect": [36, 36, 300, 200], "content": "text"}}}
+{"id": 1, "token": "<session token>", "method": "engine.execute", "params": {"command": "frame.create", "params": {"rect": [36, 36, 300, 200], "content": "text"}}}
 {"id": 1, "ok": true, "result": {"id": 10, "story": 11}}
 ```
 

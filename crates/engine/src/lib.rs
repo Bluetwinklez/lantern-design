@@ -13,6 +13,8 @@ pub mod asset_io;
 pub mod atomic;
 pub mod autosize;
 pub mod cmd;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod control_token;
 pub mod dtd;
 pub mod file_access;
 pub mod guard;

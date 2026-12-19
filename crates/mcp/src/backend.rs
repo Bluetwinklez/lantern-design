@@ -1,10 +1,11 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! Where MCP tool calls end up: a control-channel method call.
 
-use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::{IpAddr, Ipv4Addr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
+use lantern_design_engine::control_token;
 use serde_json::{Value, json};
 
 /// Something that answers control-channel methods (`engine.execute`, `document.inspect`,
@@ -28,13 +29,14 @@ pub trait Backend {
 pub struct Remote {
     addr: String,
     conn: Option<(BufReader<TcpStream>, TcpStream)>,
+    token: Option<String>,
     next_id: u64,
 }
 
 impl Remote {
     /// Connect to `addr` (`127.0.0.1:7979`), failing fast when nothing is listening.
     pub fn connect(addr: &str) -> std::io::Result<Self> {
-        let mut r = Self { addr: addr.to_string(), conn: None, next_id: 1 };
+        let mut r = Self { addr: addr.to_string(), conn: None, token: None, next_id: 1 };
         r.reconnect()?;
         Ok(r)
     }
@@ -49,6 +51,16 @@ impl Remote {
         for sa in self.addr.to_socket_addrs()? {
             match TcpStream::connect_timeout(&sa, Duration::from_millis(800)) {
                 Ok(s) => {
+                    // Refresh on reconnect, since a restarted app rotates the token.
+                    self.token = if sa.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST) {
+                        match control_token::read(sa.port()) {
+                            Ok(token) => Some(token),
+                            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                            Err(e) => return Err(e),
+                        }
+                    } else {
+                        None
+                    };
                     s.set_nodelay(true).ok();
                     // The app answers within 60 s (its own timeout); leave headroom.
                     s.set_read_timeout(Some(Duration::from_secs(90))).ok();
@@ -101,11 +113,15 @@ impl Backend for Remote {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_id;
         self.next_id += 1;
-        let line = json!({"id": id, "method": method, "params": params}).to_string();
         if let Err(e) = self.prepare_connection() {
             self.conn = None;
             return Err(format!("Lantern Design app at {} is not reachable: {e}; nothing was sent", self.addr));
         }
+        let mut request = json!({"id": id, "method": method, "params": params});
+        if let Some(token) = &self.token {
+            request["token"] = json!(token);
+        }
+        let line = request.to_string();
         let reply = match self.roundtrip(&line) {
             Ok(r) => r,
             Err(e) => {

@@ -6,7 +6,7 @@
 //! tools and resources and forwards everything to a [`Backend`]:
 //!
 //! - [`Remote`] talks to a running desktop app through its loopback JSON-lines control channel
-//!   (`lantern-design --control 7979`): one `{"id","method","params"}` line in, one
+//!   (`lantern-design --control 7979`): one `{"id","method","params","token"}` line in, one
 //!   `{"id","ok","result"|"error"}` line out (see `docs/control-protocol.md`).
 //! - [`Headless`] hosts an in-process [`lantern_design_engine::Session`] and implements the
 //!   engine-level control-channel methods itself (rendering pages with `lantern-design-render`), so

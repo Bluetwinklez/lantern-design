@@ -4,7 +4,7 @@
 //! Usage: `lantern-design [--control <port>] [--sample] [files…]`
 //!
 //! `--control <port>` (or `LANTERN_DESIGN_CONTROL_PORT`) starts a localhost JSON-lines control server:
-//! `{"id":1,"method":"ui.inspect","params":{}}` → `{"id":1,"ok":true,"result":…}`.
+//! `{"id":1,"method":"ui.inspect","params":{},"token":"<session token>"}` → `{"id":1,"ok":true,"result":…}`.
 //! See `lantern_design_ui_egui::control` for the methods.
 //!
 //! The graphics backend (DirectX 12, Vulkan, Metal or OpenGL) and the adapter that draws the
