@@ -14,6 +14,9 @@ use lantern_design_geom::{Point, Rect};
 
 use crate::{ComposeOptions, ComposedStory, Cursor, FrameSpec, Line};
 
+mod cell_cache;
+pub(crate) use cell_cache::{CellCache, LayoutSession};
+
 /// A cell placed in a frame (frame inner space).
 #[derive(Clone, Debug)]
 pub struct PlacedCell {
@@ -123,6 +126,9 @@ impl TableFrag {
 }
 
 struct CellLayout {
+    width: u64,
+    bytes: usize,
+    external: Option<Vec<cell_cache::External>>,
     text: Arc<ComposedStory>,
     source: Arc<str>,
     content_h: f64,
@@ -157,7 +163,7 @@ struct RowContinuation {
 }
 
 impl RowContinuation {
-    fn remaining_height(&self, layouts: &[Option<CellLayout>], cells: &[Cell]) -> f64 {
+    fn remaining_height(&self, layouts: &[Option<Arc<CellLayout>>], cells: &[Cell]) -> f64 {
         layouts.iter().zip(cells).zip(&self.starts).fold(self.min_height, |height, ((layout, cell), &start)| {
             let Some(layout) = layout else { return height };
             let Some(&bottom) = layout.remaining_heights.get(start) else { return height };
@@ -168,7 +174,7 @@ impl RowContinuation {
 
 /// Fit a prefix independently in each cell, so a line in one cell never forces a cut
 /// through a line at a different baseline in another cell.
-fn row_part(layouts: &[Option<CellLayout>], cells: &[Cell], starts: &[usize], room: f64) -> RowPart {
+fn row_part(layouts: &[Option<Arc<CellLayout>>], cells: &[Cell], starts: &[usize], room: f64) -> RowPart {
     let mut part = RowPart { cells: Vec::with_capacity(cells.len()), height: 0.0, progress: false, more: false };
     for ((layout, cell), &start) in layouts.iter().zip(cells).zip(starts) {
         let mut end = start;
@@ -217,6 +223,9 @@ impl CellLineExtent {
 
 /// Compose a cell story at width `w` (content space, top-left at the origin).
 fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, (left_page, right_page): (bool, bool)) -> CellLayout {
+    #[cfg(test)]
+    cell_cache::COMPOSED_CELLS.with(|count| count.set(count.get() + 1));
+
     let mut spec = FrameSpec {
         id: ItemId(0),
         area: Rect::new(0.0, 0.0, w.max(1.0), 1.0e6),
@@ -272,7 +281,17 @@ fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, (lef
         bottom = bottom.max(*height);
         *height = bottom;
     }
-    CellLayout { text: Arc::new(cs), source: Arc::from(cell.text.text.as_str()), content_h, line_heights, remaining_heights }
+    let story = &cell.text;
+    CellLayout {
+        width: spec.area.width().to_bits(),
+        bytes: 0,
+        external: None,
+        text: Arc::new(cs),
+        source: Arc::from(story.text.as_str()),
+        content_h,
+        line_heights,
+        remaining_heights,
+    }
 }
 
 /// Lay out `table` (anchored at byte `anchor` of paragraph `pi`) from the cursor. Returns false
@@ -280,7 +299,7 @@ fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, (lef
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_table(
     doc: &Document,
-    table: &Table,
+    table: &Arc<Table>,
     anchor: usize,
     pi: usize,
     pp: &ParaProps,
@@ -290,6 +309,7 @@ pub(crate) fn place_table(
     out: &mut ComposedStory,
     notes: &mut crate::notes::Notes,
     opts: &ComposeOptions,
+    cell_layouts: &mut LayoutSession<'_>,
 ) -> bool {
     if cur.fi >= frames.len() || table.nrows() == 0 || table.ncols() == 0 {
         return false;
@@ -317,20 +337,7 @@ pub(crate) fn place_table(
     let owners = table.owners();
     let is_owner = |r: usize, c: usize| owners[r * nc + c] == (r, c);
     let side = (frames[cur.fi].left_page, frames[cur.fi].right_page);
-    // Compose every owner cell.
-    let mut layouts: Vec<Option<CellLayout>> = Vec::with_capacity(nr * nc);
-    for r in 0..nr {
-        for c in 0..nc {
-            if !is_owner(r, c) {
-                layouts.push(None);
-                continue;
-            }
-            let cell = &table.cells[r * nc + c];
-            let cs = (cell.col_span.max(1) as usize).min(nc - c);
-            let w = colx[c + cs] - colx[c] - cell.insets[1] - cell.insets[3];
-            layouts.push(Some(compose_cell(doc, cell, w, opts, side)));
-        }
-    }
+    let layouts = cell_layouts.measure(doc, table, &colx, &owners, opts, side, k.to_bits());
     // Row heights.
     let need = |r: usize, c: usize| -> f64 {
         let cell = &table.cells[r * nc + c];
@@ -671,7 +678,7 @@ fn emit(
     bottom: f64,
     first: bool,
     last: bool,
-    layouts: &[Option<CellLayout>],
+    layouts: &[Option<Arc<CellLayout>>],
     owners: &[(usize, usize)],
     cur: &Cursor,
     col: Rect,
@@ -1159,6 +1166,40 @@ mod height_tests {
         let mut table = Table::new(77, 1, 1, 0, 0, 100.0);
         table.cells[0] = cell;
         table
+    }
+
+    #[test]
+    fn recompose_of_an_unchanged_table_composes_zero_cells() {
+        let mut doc = Document::new(&NewDocument::default());
+        let layer = doc.default_layer();
+        let (_, sid) = doc
+            .add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 0.0, 200.0, 300.0), layer, "", ParaFormat::default())
+            .unwrap();
+        let mut table = Table::new(77, 2, 2, 0, 0, 100.0);
+        *table.cell_mut(0, 0).unwrap() = text_cell("First", 4.0);
+        doc.story_mut(sid).unwrap().insert_table(0, table);
+        let cache = crate::Cache::new();
+        let take_count = || cell_cache::COMPOSED_CELLS.with(|count| count.replace(0));
+
+        take_count();
+        let cold = cache.get(&doc, sid, None);
+        assert_eq!(take_count(), 4);
+        let story = doc.story_mut(sid).unwrap();
+        story.insert(story.len(), "After the table");
+        let warm = cache.get(&doc, sid, None);
+        assert!(warm.text_len > cold.text_len);
+        assert_eq!(take_count(), 0);
+
+        let table = doc.story_mut(sid).unwrap().table_mut(77).unwrap();
+        *table.cell_mut(0, 0).unwrap() = text_cell("Edited", 4.0);
+        let edited = cache.get(&doc, sid, None);
+        assert_eq!(take_count(), 1);
+        assert_eq!(edited.frames[0].tables[0].cell(0, 0).unwrap().source.as_ref(), "Edited");
+
+        doc.story_mut(sid).unwrap().table_mut(77).unwrap().columns[0].width += 20.0;
+        let resized = cache.get(&doc, sid, None);
+        assert_eq!(take_count(), 2);
+        assert_eq!(resized.frames[0].tables[0].cell(0, 0).unwrap().rect.width(), 70.0);
     }
 
     fn check_split_row(parts: usize, side_by_side: bool) {

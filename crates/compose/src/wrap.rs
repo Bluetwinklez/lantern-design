@@ -204,7 +204,7 @@ fn settled(a: &[Vec<Exclusion>], b: &[Vec<Exclusion>]) -> bool {
 /// Compose story `sid` with the wrapping anchored objects of `others` (compositions of its
 /// [`neighbours`]) and of its own.
 pub(crate) fn compose_among(doc: &Document, sid: StoryId, opts: &ComposeOptions, others: &[&ComposedStory]) -> ComposedStory {
-    compose_among_traced(doc, sid, opts, others, None).0
+    compose_among_traced(doc, sid, opts, others, None, None).0
 }
 
 /// [`compose_among`], also giving the trace for composing the story again after an edit, when
@@ -218,6 +218,7 @@ pub(crate) fn compose_among_traced(
     opts: &ComposeOptions,
     others: &[&ComposedStory],
     before: Option<Reuse<'_>>,
+    cells: Option<&crate::table::CellCache>,
 ) -> (ComposedStory, Option<Trace>) {
     let Some(st) = doc.story(sid) else { return (ComposedStory { story: sid, ..Default::default() }, None) };
     let mut specs = crate::frame_specs_placed(doc, sid, &opts.placed);
@@ -234,9 +235,9 @@ pub(crate) fn compose_among_traced(
         }
     }
     if !has_wrapping_objects(st) {
-        return crate::compose_traced(doc, st, &specs, opts, before);
+        return crate::compose_traced(doc, st, &specs, opts, before, cells);
     }
-    let mut out = crate::compose(doc, st, &specs, opts);
+    let mut out = crate::compose_with_cell_cache(doc, st, &specs, opts, cells);
     let own = st.objects.iter().filter(|o| wraps(o) && !matches!(o.position, AnchorPosition::Inline { .. })).count();
     let mut prev = vec![Vec::new(); specs.len()];
     for _ in 0..(own + 1).clamp(MIN_PASSES, MAX_PASSES) {
@@ -244,7 +245,7 @@ pub(crate) fn compose_among_traced(
         if settled(&added, &prev) {
             break;
         }
-        out = crate::compose(doc, st, &with_exclusions(&specs, &added), opts);
+        out = crate::compose_with_cell_cache(doc, st, &with_exclusions(&specs, &added), opts, cells);
         prev = added;
     }
     (out, None)

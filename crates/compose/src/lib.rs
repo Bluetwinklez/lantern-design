@@ -1571,9 +1571,10 @@ fn paragraph_progress(input: ParagraphProgressInput<'_>) -> ParagraphProgress {
     ParagraphProgress::Complete
 }
 
-struct TableParagraphInput<'a> {
+struct TableParagraphInput<'a, 'cache> {
     doc: &'a Document,
-    table: &'a lantern_design_doc::Table,
+    table: &'a Arc<lantern_design_doc::Table>,
+    cell_layouts: &'a mut table::LayoutSession<'cache>,
     anchor: usize,
     paragraph: usize,
     range_start: usize,
@@ -1605,10 +1606,11 @@ enum TableParagraphResult {
     Overset,
 }
 
-fn place_table_paragraph(input: TableParagraphInput<'_>) -> TableParagraphResult {
+fn place_table_paragraph(input: TableParagraphInput<'_, '_>) -> TableParagraphResult {
     let TableParagraphInput {
         doc,
         table,
+        cell_layouts,
         anchor,
         paragraph,
         range_start,
@@ -1640,7 +1642,7 @@ fn place_table_paragraph(input: TableParagraphInput<'_>) -> TableParagraphResult
     }
     let at_top = cursor.last_baseline.is_none();
     let start_at = (cursor.fi, cursor.col);
-    if !table::place_table(doc, table, anchor, paragraph, props, frames, columns, cursor, out, notes, opts) {
+    if !table::place_table(doc, table, anchor, paragraph, props, frames, columns, cursor, out, notes, opts, cell_layouts) {
         if let Some(j) = trial_failed(trial, limits, *balance_runs < balance_budget) {
             *balance_runs += 1;
             rewind(j, snaps, note_snaps, notes, out, cursor, list_counter, force_col, line_cap, no_hyph);
@@ -3203,7 +3205,17 @@ fn finish_paragraph(input: ParagraphFinishInput<'_>) -> ParagraphFinish {
 }
 
 fn compose_with_db(doc: &Document, story: &Story, frames: &[FrameSpec], opts: &ComposeOptions, db: &FontDb) -> ComposedStory {
-    compose_run(doc, story, frames, opts, db, None, false).map(|(out, _)| out).unwrap_or_default()
+    compose_run(doc, story, frames, opts, db, None, false, None).map(|(out, _)| out).unwrap_or_default()
+}
+
+fn compose_with_cell_cache(
+    doc: &Document,
+    story: &Story,
+    frames: &[FrameSpec],
+    opts: &ComposeOptions,
+    cells: Option<&table::CellCache>,
+) -> ComposedStory {
+    compose_run(doc, story, frames, opts, FontDb::global(), None, false, cells).map(|(out, _)| out).unwrap_or_default()
 }
 
 /// [`compose`], leaving a trace for composing the story again after an edit when it can
@@ -3215,19 +3227,21 @@ pub(crate) fn compose_traced(
     frames: &[FrameSpec],
     opts: &ComposeOptions,
     before: Option<reuse::Reuse<'_>>,
+    cells: Option<&table::CellCache>,
 ) -> (ComposedStory, Option<reuse::Trace>) {
     let db = FontDb::global();
     if before.is_some()
-        && let Some(done) = compose_run(doc, story, frames, opts, db, before.as_ref(), true)
+        && let Some(done) = compose_run(doc, story, frames, opts, db, before.as_ref(), true, cells)
     {
         return done;
     }
-    compose_run(doc, story, frames, opts, db, None, true).unwrap_or_default()
+    compose_run(doc, story, frames, opts, db, None, true, cells).unwrap_or_default()
 }
 
 /// Compose `story` into `frames`, from its start or from what `before` holds for it; with
 /// `traced`, also give the trace when the composition can leave one. `None` only with `before`:
 /// its trace does not cover the edit, so the story has to be composed from its start.
+#[allow(clippy::too_many_arguments)]
 fn compose_run(
     doc: &Document,
     story: &Story,
@@ -3236,8 +3250,10 @@ fn compose_run(
     db: &FontDb,
     before: Option<&reuse::Reuse<'_>>,
     traced: bool,
+    cells: Option<&table::CellCache>,
 ) -> Option<(ComposedStory, Option<reuse::Trace>)> {
     let db = &db.scoped(doc.font_scope);
+    let mut cell_layouts = table::LayoutSession::new(cells);
     let mut out = ComposedStory { story: story.id, rev: story.rev, text_len: story.text.len(), ..Default::default() };
     let mut styles_tab: Vec<RunStyle> = Vec::new();
     let mut missing_fonts: HashMap<String, bool> = HashMap::new();
@@ -3385,6 +3401,7 @@ fn compose_run(
             match place_table_paragraph(TableParagraphInput {
                 doc,
                 table: t,
+                cell_layouts: &mut cell_layouts,
                 anchor,
                 paragraph: pi,
                 range_start: prange.start,

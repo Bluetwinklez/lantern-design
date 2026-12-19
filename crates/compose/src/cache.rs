@@ -177,7 +177,7 @@ fn item_bytes(item: &Item) -> usize {
         + item.children().iter().map(|child| item_bytes(child)).sum::<usize>()
 }
 
-fn story_bytes(story: &Story) -> usize {
+pub(crate) fn story_bytes(story: &Story) -> usize {
     size_of::<Story>() + story.text.capacity() + vec_bytes(&story.chars) + vec_bytes(&story.paras) + vec_bytes(&story.frames)
         + story.notes.iter().chain(&story.endnotes).map(|note| story_bytes(&note.text)).sum::<usize>()
         + story.objects.iter().map(|object| item_bytes(&object.item)).sum::<usize>()
@@ -187,7 +187,7 @@ fn story_bytes(story: &Story) -> usize {
         }).sum::<usize>()
 }
 
-fn layout_bytes(story: &ComposedStory) -> usize {
+pub(crate) fn layout_bytes(story: &ComposedStory) -> usize {
     size_of::<ComposedStory>()
         + vec_bytes(&story.styles)
         + vec_bytes(&story.frames)
@@ -210,6 +210,7 @@ fn layout_bytes(story: &ComposedStory) -> usize {
 #[derive(Default)]
 pub struct Cache {
     entries: Mutex<Entries>,
+    cells: crate::table::CellCache,
     /// The two most recently used spread and layer snapshots. Damage tracking alternates
     /// between the old and new document while comparing story compositions.
     spreads: Mutex<[Option<Arc<SpreadIndex>>; 2]>,
@@ -634,6 +635,7 @@ impl Cache {
             },
             &others.iter().map(|o| &**o).collect::<Vec<_>>(),
             before.as_ref().map(|(story, composed, trace)| Reuse { story, composed, trace }),
+            Some(&self.cells),
         );
         let (out, trace) = (Arc::new(out), trace.map(Arc::new));
         let entry = Entry { sig, _keep: (story.clone(), doc.styles.clone(), keep_items, keep_stories), out: out.clone(), trace };
@@ -724,6 +726,7 @@ impl Cache {
 
     pub fn clear(&self) {
         *self.entries.lock().unwrap_or_else(PoisonError::into_inner) = Entries::default();
+        self.cells.clear();
         *self.spreads.lock().unwrap_or_else(PoisonError::into_inner) = [None, None];
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.xrefs.lock().unwrap_or_else(PoisonError::into_inner) = None;
