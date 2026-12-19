@@ -25,10 +25,13 @@
 //! frame options (with column rules), text wrap, transparency (opacity, blend mode, drop shadow,
 //! feather, gradient feather, directional feather), images (embedded `Contents` or linked), stories with paragraph/character style ranges and local overrides, special
 //! characters and breaks, text threading, ruler and liquid guides, and stored page liquid rules.
+//! Stories can contain tables and footnotes, anchored and inline objects, tracked insertions and
+//! deletions, hyperlinks, index and cross-reference markers, text variables, and conditional text.
 //!
-//! ## TODO (ignored on import / not written on export)
-//! - Tables, footnotes, anchored/inline objects, notes, tracked changes, hyperlinks, index and
-//!   cross-reference markers, text variables, conditions, XML structure (`XML/*` parts).
+//! ## Known limitations
+//! - Editorial notes and XML structure (`XML/*` parts) are omitted.
+//!   Endnote text can survive export as plain text without its note references.
+//! - Cell diagonal lines are outside the IDML table subset.
 //! - Page-item overrides of parent items (only the page's `OverrideList` is read),
 //!   parent-of-parent page mapping beyond `AppliedMaster`, alternate layouts, liquid object constraints.
 //! - Nested/GREP/line styles, bullets & numbering details (bullet glyph, number format), OpenType

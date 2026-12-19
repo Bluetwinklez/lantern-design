@@ -45,7 +45,7 @@ basics of editing fail for too many users on Windows and Linux.
 | Document views: scrollbars (each split pane), Hand tool by Space, middle drag, or Alt while editing text | ✓ | ✓ | ✓ | `canvas/scroll.rs` `scrollbar_tests` |
 | Gridify while drawing, Gap tool, Live Distribute | ✓ | ✓ | ✓ | |
 | Type tool: caret, selection, double/triple click, drag-and-drop text | ✓ | ✓ | ~ | formatting at a caret discarded (#289); text editing complaints (#23, #174) |
-| Threading: click out port, load text cursor, click frame | ✓ | ✗ ports drawn only; no thread/unthread command; Primary Text Frame and autoflow on Place | ✗ | **alpha blocker** (#352, #194, #165, #140) |
+| Threading: click a port, load text cursor, click frame | ✓ | In and out ports load the text cursor for threading. Double-click a port to break a thread. Commands include `text.thread`, `text.unthread`, and `text.removeFromThread`. | ~ | Primary Text Frame autoflow remains an **alpha blocker** (#165) |
 | Copy / cut / paste objects and text, Paste Into / in Place | ✓ | ✓ on macOS | ~ | **failing on Windows/Linux** (#351, #348, #312, #185, #164, #201, #212) |
 | Context menus (canvas, panels, rulers) | ✓ everywhere | 9 context-menu sites, ruler units by right-click | ~ | **not opening for several users** (#238, #187, #160) |
 | IME text input on the canvas | ✓ | ✓ | ~ | not checked by hand with a system IME (#322) |
@@ -63,9 +63,9 @@ basics of editing fail for too many users on Windows and Linux.
 | UI scaling, System appearance | ✓ | scaling ✓ (#281); follows macOS light/dark ✗ (#237) | ~ | |
 | Window controls, full screen | ✓ | ~ | ~ | misaligned on macOS (#333) |
 
-Counted 2026-10-11: 28 rows, 12 ✓, 14 ~, 2 ✗ → **68% presence**, scoring ✓ = 1, ~ = 0.5. Ready
-for real work is lower, ~45%, because threading is missing and three of the ~ rows (copy/paste,
-context menus, typing at a caret) are things a layout artist does every minute, and their failures stop work.
+The 2026-10-11 count recorded 28 rows, 12 ✓, 14 ~, 2 ✗ → **68% presence**, scoring ✓ = 1,
+~ = 0.5. The readiness estimate of ~45% reflects problems in core workflows such as Primary Text
+Frame autoflow, copy/paste, context menus, and formatting at the caret.
 
 Navigation also supports held Space as Hand and held Cmd+Space as Zoom (Ctrl+Space on
 Windows/Linux), with Alt-click zooming out. Releasing restores the previous tool and its state.
