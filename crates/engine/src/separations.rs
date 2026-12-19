@@ -92,6 +92,7 @@ pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Prin
         bleed: true,
         standard: print.standard,
         compress_images: print.compress_images,
+        tagged: false,
         ..PdfOptions::default()
     };
     let report = crate::cmd::print_pdf(doc, cache, &opts, print.flatten)?;

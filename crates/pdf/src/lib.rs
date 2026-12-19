@@ -33,9 +33,9 @@
 //!   lantern-prepress (no transparency, only DeviceCMYK, DeviceGray, Separation and DeviceN) and
 //!   written by krilla as PDF 1.4 with the PDF/X-1a identification. `lantern-design-cli validate-pdf` exposes those checks for CI.
 //!
-//! - **Accessibility:** a tagged export without a PDF/X or PDF/A standard also gets the document
-//!   language, the title display setting and the structure tab order, and names PDF/UA-1 in its
-//!   metadata when it passes [`check_pdfua`] (`lantern-design-cli validate-pdf --ua`).
+//! - **Accessibility:** PDF export is tagged by default. A tagged export without a PDF/X or PDF/A
+//!   standard also gets the document language, the title display setting and the structure tab order,
+//!   and names PDF/UA-1 in its metadata when it passes [`check_pdfua`] (`lantern-design-cli validate-pdf --ua`).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -185,7 +185,7 @@ impl Default for PdfOptions {
             title: None,
             author: None,
             created: None,
-            tagged: false,
+            tagged: true,
             outline_text: false,
             media: false,
             flatten_dpi: 300.0,

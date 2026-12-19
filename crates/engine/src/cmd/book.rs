@@ -438,7 +438,10 @@ pub fn specs() -> Vec<CommandSpec> {
                 // The chapter's own fonts, for this export (skipped font files are logged).
                 let _fonts = super::file::load_document_fonts(&mut d, path).0;
                 let cache = lantern_design_compose::Cache::new();
-                let r = lantern_design_pdf::export_pdf_with_report(&super::interchange::with_pdf_boxes(&d), &cache, &lantern_design_pdf::PdfOptions::default()).map_err(|e| EngineError::Other(e.to_string()))?;
+                // The merge places chapter pages as graphics and cannot carry their tags.
+                let opts = lantern_design_pdf::PdfOptions { tagged: false, ..Default::default() };
+                let r = lantern_design_pdf::export_pdf_with_report(&super::interchange::with_pdf_boxes(&d), &cache, &opts)
+                    .map_err(|e| EngineError::Other(e.to_string()))?;
                 // Every page's size from one opening of the chapter's PDF (not one per page).
                 let sizes: Vec<(f32, f32)> =
                     lantern_design_render::pdf_page_sizes(&r.bytes).unwrap_or_default().into_iter().map(|(w, h)| (w as f32, h as f32)).collect();

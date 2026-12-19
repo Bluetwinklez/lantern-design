@@ -65,6 +65,9 @@ pub(crate) fn options(p: &Value, page_count: usize) -> Result<PdfOptions> {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_i64().ok_or_else(|| bad(ID, "`created`: Unix seconds, an integer"))?),
     };
+    let defaults = PdfOptions::default();
+    let outline_text = p.get("outlineText").and_then(Value::as_bool).unwrap_or(false);
+    let tagged = p.get("tagged").and_then(Value::as_bool).unwrap_or(defaults.tagged && standard == Standard::None && !outline_text);
     Ok(PdfOptions {
         pages,
         spreads,
@@ -74,11 +77,11 @@ pub(crate) fn options(p: &Value, page_count: usize) -> Result<PdfOptions> {
         compress_images: p.get("compressImages").and_then(Value::as_bool).unwrap_or(false),
         title: str_param(p, "title").map(str::to_string),
         author: str_param(p, "author").map(str::to_string),
-        tagged: p.get("tagged").and_then(Value::as_bool).unwrap_or(false),
-        outline_text: p.get("outlineText").and_then(Value::as_bool).unwrap_or(false),
+        tagged,
+        outline_text,
         media: p.get("media").and_then(Value::as_bool).unwrap_or(false),
         created,
-        ..PdfOptions::default()
+        ..defaults
     })
 }
 

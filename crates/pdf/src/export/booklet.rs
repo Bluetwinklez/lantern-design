@@ -81,7 +81,8 @@ fn export_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions) ->
     if n == 0 {
         return Err(PdfError::NoPages);
     }
-    let pdf_opts = PdfOptions { title: opts.title.clone(), ..PdfOptions::default() };
+    // Imposition draws pages in sheet order without building a structure tree.
+    let pdf_opts = PdfOptions { title: opts.title.clone(), tagged: false, ..PdfOptions::default() };
     let mut warnings = Vec::new();
     let (base, cmyk_icc) = if print_color(doc, &pdf_opts) {
         let (settings, icc, warning) = crate::pdfx::print_settings_and_profile(false)?;

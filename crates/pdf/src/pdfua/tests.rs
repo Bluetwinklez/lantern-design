@@ -136,14 +136,17 @@ fn tagged_exports_are_finished_for_pdf_ua() {
     let mut d = Document::new(&NewDocument { pages: 1, ..NewDocument::default() });
     let lid = d.default_layer();
     d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 400.0, 300.0), lid, "Accessible text", ParaFormat::default()).unwrap();
-    let tagged = export_pdf(&d, &Cache::new(), &PdfOptions { tagged: true, compress: false, ..PdfOptions::default() }).unwrap();
-    let text = String::from_utf8_lossy(&tagged);
     assert!(super::document_language(&d).is_some(), "new documents have a language");
-    assert!(text.contains("/Lang("), "the catalog was updated");
-    let issues = check_pdfua(&tagged);
-    assert!(!issues.iter().any(|i| i.contains("/Lang")), "{issues:?}");
-    assert_eq!(issues.is_empty(), text.contains("pdfuaid:part>1<"), "{issues:?}");
-    let plain = export_pdf(&d, &Cache::new(), &PdfOptions { compress: false, ..PdfOptions::default() }).unwrap();
+    let defaults = PdfOptions { compress: false, ..PdfOptions::default() };
+    for opts in [defaults.clone(), PdfOptions { tagged: true, ..defaults.clone() }] {
+        let tagged = export_pdf(&d, &Cache::new(), &opts).unwrap();
+        let text = String::from_utf8_lossy(&tagged);
+        assert!(text.contains("/Lang("), "the catalog was updated");
+        let issues = check_pdfua(&tagged);
+        assert!(!issues.iter().any(|i| i.contains("/Lang")), "{issues:?}");
+        assert_eq!(issues.is_empty(), text.contains("pdfuaid:part>1<"), "{issues:?}");
+    }
+    let plain = export_pdf(&d, &Cache::new(), &PdfOptions { tagged: false, ..defaults }).unwrap();
     let plain = String::from_utf8_lossy(&plain);
     assert!(!plain.contains("/Lang(") && !plain.contains("pdfuaid"));
 }

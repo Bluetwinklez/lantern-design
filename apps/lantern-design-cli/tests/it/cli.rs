@@ -20,13 +20,37 @@ fn outline_text_flag_writes_a_pdf_without_font_resources() {
     assert!(!String::from_utf8_lossy(&bytes).contains("/Font"));
 }
 
+#[test]
+fn validate_pdf_ua_finds_accessibility_catalog_entries_in_a_default_export() {
+    let path = std::env::temp_dir().join(format!("dc-cli-ua-default-{}.pdf", std::process::id()));
+    let file = path.to_str().unwrap();
+    let language = r#"style.paragraph.edit={"name":"[Basic Paragraph]","chars":{"language":"French: Canadian"}}"#;
+    let frame = r#"frame.create={"rect":[72,72,400,200],"content":"text","text":"Bonjour"}"#;
+    let out = cli().args(["run", "--cmd", language, "--cmd", frame, "--export", file]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let out = cli().args(["validate-pdf", file, "--ua"]).output().unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["standard"], "PDF/UA-1");
+    // The validator checks the catalog's MarkInfo, StructTreeRoot, Lang and DisplayDocTitle.
+    assert!(out.status.success(), "{report}");
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["issues"], serde_json::json!([]));
+    assert!(String::from_utf8_lossy(&bytes).contains("/Lang(fr-CA)"));
+}
+
 /// `validate-pdf --ua` (or `--standard ua`) runs the PDF/UA-1 checks: an untagged export fails
 /// them and says why, and PDF/UA can't be combined with a PDF/X standard.
 #[test]
 fn validate_pdf_ua_reports_an_untagged_file() {
     let path = std::env::temp_dir().join(format!("dc-cli-ua-{}.pdf", std::process::id()));
     let frame = r#"frame.create={"rect":[72,72,400,200],"content":"text","text":"Hello"}"#;
-    let out = cli().args(["run", "--cmd", frame, "--export", path.to_str().unwrap()]).output().unwrap();
+    let out = cli()
+        .args(["run", "--cmd", frame, "--pdf-options", r#"{"tagged":false}"#, "--export", path.to_str().unwrap()])
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let file = path.to_str().unwrap();
     for args in [vec!["validate-pdf", file, "--ua"], vec!["validate-pdf", file, "--standard", "PDF/UA-1"]] {
