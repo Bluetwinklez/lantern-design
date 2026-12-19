@@ -522,7 +522,11 @@ impl DesignApp {
     ) -> Result<Value, String> {
         let r = self.run_with_open_fonts(cmd, params, font_rows);
         if let Err(e) = &r {
-            let title = if cmd == "file.place" || cmd == "place.load" { "Can't Place the File" } else { "Can't Open the File" };
+            let title = if cmd == "file.place" || cmd == "place.load" {
+                crate::i18n::tr(&self.ui.language, "Can't Place the File")
+            } else {
+                crate::i18n::tr(&self.ui.language, "Can't Open the File")
+            };
             if self.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange") {
                 self.session.reset_find_scope();
             }
@@ -547,7 +551,7 @@ impl DesignApp {
                 if self.ui.dialog.as_ref().is_none_or(|d| d.id != "findFont") {
                     self.ui.dialog = Some(dialogs::Dialog::new(
                         "alert",
-                        json!({"title": "Import Warnings", "file": file, "message": warnings.join("\n"), "lines": lines}),
+                        json!({"title": crate::i18n::tr(&self.ui.language, "Import Warnings"), "file": file, "message": warnings.join("\n"), "lines": lines}),
                     ));
                 }
             }

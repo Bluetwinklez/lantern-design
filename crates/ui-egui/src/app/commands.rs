@@ -119,10 +119,14 @@ impl DesignApp {
         {
             p.entry("spread").or_insert(json!(spread));
         }
-        let r = self.session.execute(id, &params).map_err(|e| e.to_string());
+        let r = self.session.execute(id, &params);
         self.after_engine();
+        let r = r.map_err(|error| {
+            let message = crate::i18n::engine_error(&self.ui.language, &error);
+            self.status(message.clone());
+            if self.in_control { error.to_string() } else { message }
+        });
         match &r {
-            Err(e) => self.status(e.clone()),
             // Copied text goes to the system clipboard too, whichever way Copy was chosen.
             Ok(v) if system_clipboard && matches!(id, "edit.copy" | "edit.cut") => {
                 let text = match v.get("text").and_then(Value::as_str) {
@@ -148,7 +152,7 @@ impl DesignApp {
                     ctx.request_repaint();
                 }
             }
-            Ok(_) => {}
+            _ => {}
         }
         if r.is_ok() && matches!(id, "file.open" | "file.openIdml" | "file.openBytes") {
             if self.ui.dialog.as_ref().is_some_and(|d| d.id == "findFont") {
@@ -159,7 +163,7 @@ impl DesignApp {
                 Ok(fonts) if fonts.as_array().is_some_and(|fonts| fonts.iter().any(|f| f["missing"] == true || f["styleMissing"] == true)) => {
                     self.ui.dialog = Some(dialogs::Dialog::new("findFont", json!({"_fonts": fonts, "onOpen": true})));
                 }
-                Err(e) => self.status(e.to_string()),
+                Err(e) => self.status(crate::i18n::engine_error(&self.ui.language, &e)),
                 _ => {}
             }
         }

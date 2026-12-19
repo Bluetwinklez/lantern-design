@@ -16,7 +16,7 @@ pub fn palette(app: &mut DesignApp, ctx: &egui::Context) {
                 .desired_width(f32::INFINITY),
         );
         r.request_focus();
-        let items = quick_apply_items(&app.session, &q, crate::cjk_features(app));
+        let items = localized_items(&app.session, &q, crate::cjk_features(app), &app.ui.language);
         // Only a fresh Return runs the first entry: ⌘Return pressed again or held down (repeats) is
         // the shortcut, not a choice.
         let enter = ui.input(|i| {
@@ -66,6 +66,10 @@ pub struct QuickItem {
 
 /// Quick Apply matches (styles first, as InDesign lists them), at most 14.
 pub fn quick_apply_items(session: &lantern_design_engine::Session, query: &str, cjk: bool) -> Vec<QuickItem> {
+    localized_items(session, query, cjk, "")
+}
+
+fn localized_items(session: &lantern_design_engine::Session, query: &str, cjk: bool, lang: &str) -> Vec<QuickItem> {
     let ql = query.to_lowercase();
     let hit = |label: &str, id: &str| quick_match(&ql, &[label, id]);
     let mut out = Vec::new();
@@ -91,12 +95,18 @@ pub fn quick_apply_items(session: &lantern_design_engine::Session, query: &str, 
     if ql.is_empty() {
         out.clear();
     }
-    let commands = quick_commands().filter(|(id, l, _)| hit(l, id) && (cjk || !CJK_ONLY.contains(id))).map(|(id, l, sc)| QuickItem {
-        label: l.to_string(),
-        id: id.to_string(),
-        params: json!({}),
-        shortcut: sc.map(str::to_string),
-        kind: "",
+    let commands = quick_commands().filter_map(|(id, label, shortcut)| {
+        let localized = crate::i18n::tr(lang, label);
+        if !quick_match(&ql, &[localized, label, id]) || (!cjk && CJK_ONLY.contains(&id)) {
+            return None;
+        }
+        Some(QuickItem {
+            label: localized.to_string(),
+            id: id.to_string(),
+            params: json!({}),
+            shortcut: shortcut.map(str::to_string),
+            kind: "",
+        })
     });
     out.extend(commands);
     out.truncate(14);

@@ -61,13 +61,14 @@ pub(super) fn export_png(app: &mut DesignApp, p: &Value) -> Result<Value, String
     let rich_black = app.session.prefs.rich_black_output;
     #[cfg(not(target_arch = "wasm32"))]
     if app.background_exports_enabled() {
+        use lantern_design_engine::EngineError;
         let doc = st.doc.clone();
         let fonts = st.fonts.clone();
         let cache = app.session.cache.clone();
         return app.export_in_background(None, move || {
             let _fonts = fonts;
-            let img = render_png_page(&doc, &cache, page, scale, rich_black)?;
-            lantern_design_engine::io::write_file(&path, &img.to_png())?;
+            let img = render_png_page(&doc, &cache, page, scale, rich_black).map_err(EngineError::Other)?;
+            lantern_design_engine::io::write_file(&path, &img.to_png()).map_err(EngineError::Other)?;
             Ok(json!({"path": path, "width": img.width, "height": img.height}))
         });
     }
@@ -90,11 +91,12 @@ fn render_png_page(
 #[cfg(not(target_arch = "wasm32"))]
 fn export_command(app: &mut DesignApp, cmd: &str, path: &str, mut params: Value) -> Result<Value, String> {
     app.check_file_write_idle()?;
-    let snapshot = lantern_design_engine::cmd::ExportSnapshot::capture(&mut app.session, cmd, &params).map_err(|e| e.to_string())?;
+    let snapshot = lantern_design_engine::cmd::ExportSnapshot::capture(&mut app.session, cmd, &params)
+        .map_err(|error| crate::i18n::engine_error(&app.ui.language, &error))?;
     let journal = lantern_design_engine::cmd::find_command(cmd).filter(|spec| spec.journal).map(|_| (cmd.to_string(), params.clone()));
     let cmd = cmd.to_string();
     params["path"] = json!(path);
-    app.export_in_background(journal, move || snapshot.write(&cmd, &params).map_err(|e| e.to_string()))
+    app.export_in_background(journal, move || snapshot.write(&cmd, &params))
 }
 
 /// File › Export IDML…: ask for a path, export through `file.exportIdml` and write the bytes with

@@ -82,6 +82,31 @@ pub fn tr<'a>(lang: &str, s: &'a str) -> &'a str {
     if text.trim().is_empty() { s } else { text }
 }
 
+/// Localize an engine error at the UI boundary, retaining the command and diagnostic details.
+pub(crate) fn engine_error(lang: &str, error: &lantern_design_engine::EngineError) -> String {
+    use lantern_design_engine::EngineError::*;
+
+    // Split the template before inserting either value, so both are copied verbatim.
+    let command_message = |template: &str, cmd: &str, detail: &str| {
+        template.split("{detail}").map(|part| part.replace("{cmd}", cmd)).collect::<Vec<_>>().join(detail)
+    };
+    match error {
+        UnknownCommand(cmd) => tr(lang, "unknown command `{cmd}`").replace("{cmd}", cmd),
+        Disabled(cmd, detail) => command_message(tr(lang, "command `{cmd}` is not available right now: {detail}"), cmd, detail),
+        BadParams { cmd, msg } => command_message(tr(lang, "invalid parameters for `{cmd}`: {detail}"), cmd, msg),
+        NoDocument => tr(lang, "no active document").into(),
+        Other(detail) => tr(lang, detail).into(),
+        RecentFileMissing { path } => {
+            tr(lang, "{path} can't be found: it was moved, renamed or deleted, or its disk isn't connected").replace("{path}", path)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        SaveConflict { path, .. } => tr(lang, "{path}: the file changed on disk since it was opened or saved").replace("{path}", path),
+        Internal(cmd, detail) => {
+            command_message(tr(lang, "internal error in `{cmd}` (the document was kept as it was): {detail}"), cmd, detail)
+        }
+    }
+}
+
 /// Looks up a label in lazily cached language tables, using the shared table where supported.
 /// Unknown languages and missing keys keep the source text; `tr` also handles blank entries.
 fn lookup<'a>(lang: &str, s: &'a str) -> &'a str {

@@ -466,10 +466,10 @@ fn main() -> std::process::ExitCode {
     let AppCommand { sample, files, skip, gpu_restart, .. } = command;
     // A portable.txt whose LanternDesignData folder cannot be written: the platform folders are used
     // instead (see `profile`), and the user is told, in the log and in the status bar.
-    let portable_note = profile::unwritable_portable_dir().map(|dir| {
+    let unwritable_portable_dir = profile::unwritable_portable_dir();
+    if let Some(dir) = &unwritable_portable_dir {
         log::warn!("portable mode is off: {} cannot be written; settings and recovery use the usual folders", dir.display());
-        format!("Portable mode is off: {} cannot be written, so settings are kept in the usual place.", dir.display())
-    });
+    }
     // The log file lives under the settings directory; opened after the arguments, so `--version`
     // leaves no file behind. Records logged until now are written to it first.
     if let (Some(logger), Some(dir)) = (logger, profile::config_dir()) {
@@ -619,23 +619,37 @@ fn main() -> std::process::ExitCode {
                 if let Some(line) = restarted.or_else(|| created.status_line()) {
                     app.status(line);
                 }
+                load_prefs(&mut app);
                 // Recovered documents matter more than the graphics note; both are in the log.
                 if let Some(n) = recovered.as_ref().and_then(|r| r["opened"].as_array()).map(Vec::len).filter(|n| *n > 0) {
-                    app.status(format!("Recovered {n} unsaved document{} from the last session.", if n == 1 { "" } else { "s" }));
+                    use lantern_design_ui_egui::i18n::tr;
+                    let line = if n == 1 {
+                        tr(&app.ui.language, "Recovered 1 unsaved document from the last session.").to_string()
+                    } else {
+                        tr(&app.ui.language, "Recovered {n} unsaved documents from the last session.").replace("{n}", &n.to_string())
+                    };
+                    app.status(line);
                 }
-                load_prefs(&mut app);
                 // Off unless Preferences turned it on; a Nightly never checks (the Launcher updates it).
                 if !nightly {
                     app.set_startup_update_check(lantern_design_ui_egui::updates_ui::startup_check_enabled(&app.ui));
                 }
                 // After `load_prefs`, which replaces the UI state and with it the status line.
-                if let Some(note) = portable_note {
-                    app.status(note);
+                if let Some(dir) = unwritable_portable_dir {
+                    let message = lantern_design_ui_egui::i18n::tr(
+                        &app.ui.language,
+                        "Portable mode is off: {dir} cannot be written, so settings are kept in the usual place.",
+                    )
+                    .replace("{dir}", &dir.to_string_lossy());
+                    app.status(message);
                 }
                 // Last, so the interruption is the line the user reads. Showing it is also what
                 // lets this session clear the record instead of passing it on.
                 if unclean_notice_shown {
-                    app.status("Lantern Design Nightly did not close cleanly last time. Recovered documents are listed below.");
+                    app.status(lantern_design_ui_egui::i18n::tr(
+                        &app.ui.language,
+                        "Lantern Design Nightly did not close cleanly last time. Recovered documents are listed below.",
+                    ));
                 } else if session_unavailable && nightly {
                     log::warn!("another Lantern Design Nightly holds this profile's session record");
                 }

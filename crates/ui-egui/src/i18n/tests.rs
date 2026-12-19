@@ -19,6 +19,26 @@ const LANGUAGE_TABLES: &[(&str, &[(&str, &str)])] = &[
     ("uk", uk::TABLE),
 ];
 
+#[test]
+fn engine_error_kind_maps_to_a_translated_message() {
+    use lantern_design_engine::{EngineError, Session};
+    use serde_json::json;
+
+    let error = EngineError::BadParams { cmd: "file.open".into(), msg: "path {cmd}".into() };
+    assert_eq!(engine_error("", &error), error.to_string());
+    assert_eq!(engine_error("de", &error), "Ungültige Parameter für `file.open`: path {cmd}");
+    assert_eq!(engine_error("de", &EngineError::NoDocument), "Kein aktives Dokument");
+    for &(lang, _) in LANGUAGES.iter().filter(|(lang, _)| !lang.is_empty()) {
+        assert_ne!(engine_error(lang, &EngineError::NoDocument), EngineError::NoDocument.to_string(), "{lang}");
+    }
+
+    let mut app = crate::DesignApp::new(Session::new(), crate::Services::default());
+    app.ui.language = "de".into();
+    let error = app.run("unregistered.command", json!({})).unwrap_err();
+    assert_eq!(error, "Unbekannter Befehl `unregistered.command`");
+    assert_eq!(app.ui.status, error);
+}
+
 /// Every per-language table `tr_context` looks up.
 const CONTEXT_TABLES: &[(&str, &[(&str, &str, &str)])] = &[
     ("ar", ar::CONTEXT),

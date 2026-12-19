@@ -64,7 +64,7 @@ pub(super) fn file_open_recent(s: &mut Session, p: &Value) -> Result<Value> {
         .ok_or_else(|| bad("file.openRecent", format!("no recent file {index} (the list has {})", s.prefs.recent_files.len())))?;
     #[cfg(not(target_arch = "wasm32"))]
     if !crate::io::is_file(&path) {
-        return Err(EngineError::Other(format!("{path} can't be found: it was moved, renamed or deleted, or its disk isn't connected")));
+        return Err(EngineError::RecentFileMissing { path });
     }
     file_open(s, &json!({"path": path}))
 }

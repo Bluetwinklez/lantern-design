@@ -1,6 +1,291 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 /// English → [German, French, Spanish, Japanese, Simplified Chinese].
 pub(super) const TABLE: &[(&str, [&str; 5])] = &[
+    // File operations, recovery notices and engine errors.
+    (
+        "Portable mode is off: {dir} cannot be written, so settings are kept in the usual place.",
+        [
+            "Der portable Modus ist deaktiviert: In {dir} kann nicht geschrieben werden. Die Einstellungen werden am üblichen Ort gespeichert.",
+            "Le mode portable est désactivé : impossible d’écrire dans {dir}. Les réglages sont conservés à l’emplacement habituel.",
+            "El modo portátil está desactivado: no se puede escribir en {dir}. Los ajustes se guardan en la ubicación habitual.",
+            "{dir} に書き込めないため、ポータブルモードは無効です。設定は通常の場所に保存されます。",
+            "便携模式已关闭：无法写入 {dir}，设置将保存在通常的位置。",
+        ],
+    ),
+    (
+        "Sent {count} page(s) to {printer}",
+        [
+            "An {printer} gesendete Seiten: {count}",
+            "Pages envoyées à {printer} : {count}",
+            "Páginas enviadas a {printer}: {count}",
+            "{printer} に {count} ページ送信しました",
+            "已向 {printer} 发送 {count} 页",
+        ],
+    ),
+    (
+        "the default printer",
+        ["den Standarddrucker", "l’imprimante par défaut", "la impresora predeterminada", "既定のプリンター", "默认打印机"],
+    ),
+    (
+        "unknown command `{cmd}`",
+        [
+            "Unbekannter Befehl `{cmd}`",
+            "Commande inconnue `{cmd}`",
+            "Comando desconocido `{cmd}`",
+            "不明なコマンド `{cmd}`",
+            "未知命令 `{cmd}`",
+        ],
+    ),
+    (
+        "command `{cmd}` is not available right now: {detail}",
+        [
+            "Der Befehl `{cmd}` ist derzeit nicht verfügbar: {detail}",
+            "La commande `{cmd}` est actuellement indisponible : {detail}",
+            "El comando `{cmd}` no está disponible ahora: {detail}",
+            "コマンド `{cmd}` は現在使用できません: {detail}",
+            "命令 `{cmd}` 当前不可用：{detail}",
+        ],
+    ),
+    (
+        "invalid parameters for `{cmd}`: {detail}",
+        [
+            "Ungültige Parameter für `{cmd}`: {detail}",
+            "Paramètres non valides pour `{cmd}` : {detail}",
+            "Parámetros no válidos para `{cmd}`: {detail}",
+            "コマンド `{cmd}` のパラメーターが無効です: {detail}",
+            "命令 `{cmd}` 的参数无效：{detail}",
+        ],
+    ),
+    (
+        "no active document",
+        [
+            "Kein aktives Dokument",
+            "Aucun document actif",
+            "No hay ningún documento activo",
+            "アクティブなドキュメントがありません",
+            "没有活动文档",
+        ],
+    ),
+    (
+        "{path}: the file changed on disk since it was opened or saved",
+        [
+            "{path}: Die Datei wurde seit dem Öffnen oder Speichern auf dem Datenträger geändert",
+            "{path} : le fichier a changé sur le disque depuis son ouverture ou son enregistrement",
+            "{path}: el archivo cambió en el disco desde que se abrió o guardó",
+            "{path}: 開くか保存した後でディスク上のファイルが変更されました",
+            "{path}：文件自打开或保存后已在磁盘上更改",
+        ],
+    ),
+    (
+        "internal error in `{cmd}` (the document was kept as it was): {detail}",
+        [
+            "Interner Fehler in `{cmd}` (das Dokument blieb unverändert): {detail}",
+            "Erreur interne dans `{cmd}` (le document est resté intact) : {detail}",
+            "Error interno en `{cmd}` (el documento se conservó intacto): {detail}",
+            "コマンド `{cmd}` で内部エラーが発生しました（ドキュメントはそのまま保持されました）: {detail}",
+            "命令 `{cmd}` 发生内部错误（文档保持原样）：{detail}",
+        ],
+    ),
+    (
+        "Recovered 1 unsaved document from the last session.",
+        [
+            "1 ungespeichertes Dokument aus der letzten Sitzung wiederhergestellt.",
+            "1 document non enregistré de la dernière session a été récupéré.",
+            "Se recuperó 1 documento sin guardar de la última sesión.",
+            "前回のセッションから未保存のドキュメントを1件復元しました。",
+            "已恢复上次会话中 1 个未保存的文档。",
+        ],
+    ),
+    (
+        "Recovered {n} unsaved documents from the last session.",
+        [
+            "{n} ungespeicherte Dokumente aus der letzten Sitzung wiederhergestellt.",
+            "{n} documents non enregistrés de la dernière session ont été récupérés.",
+            "Se recuperaron {n} documentos sin guardar de la última sesión.",
+            "前回のセッションから未保存のドキュメントを{n}件復元しました。",
+            "已恢复上次会话中 {n} 个未保存的文档。",
+        ],
+    ),
+    (
+        "Lantern Design Nightly did not close cleanly last time. Recovered documents are listed below.",
+        [
+            "Lantern Design Nightly wurde zuletzt nicht ordnungsgemäß beendet. Die wiederhergestellten Dokumente stehen unten.",
+            "Lantern Design Nightly ne s’est pas fermé correctement la dernière fois. Les documents récupérés figurent ci-dessous.",
+            "Lantern Design Nightly no se cerró correctamente la última vez. Los documentos recuperados se muestran a continuación.",
+            "前回 Lantern Design Nightly が正常に終了しませんでした。復元したドキュメントは下に表示されます。",
+            "Lantern Design Nightly 上次未正常关闭。恢复的文档列在下方。",
+        ],
+    ),
+    (
+        "Import Warnings",
+        [
+            "Importwarnungen",
+            "Avertissements d’importation",
+            "Advertencias de importación",
+            "読み込みの警告",
+            "导入警告",
+        ],
+    ),
+    (
+        "{path} can't be found: it was moved, renamed or deleted, or its disk isn't connected",
+        [
+            "{path} wurde nicht gefunden: Die Datei wurde verschoben, umbenannt oder gelöscht, oder ihr Datenträger ist nicht verbunden",
+            "Fichier {path} introuvable : il a été déplacé, renommé ou supprimé, ou son disque n’est pas connecté",
+            "No se encuentra {path}: se movió, cambió de nombre, se eliminó o su disco no está conectado",
+            "{path} が見つかりません。移動、名前の変更、削除、またはディスクの切断が考えられます",
+            "找不到 {path}：文件可能已移动、重命名或删除，或所在磁盘未连接",
+        ],
+    ),
+    (
+        "{path}: the file could not be read",
+        [
+            "{path}: Die Datei konnte nicht gelesen werden",
+            "{path} : impossible de lire le fichier",
+            "{path}: no se pudo leer el archivo",
+            "{path}: ファイルを読み取れませんでした",
+            "{path}：无法读取文件",
+        ],
+    ),
+    (
+        "Could not start opening the file",
+        [
+            "Das Öffnen der Datei konnte nicht gestartet werden",
+            "Impossible de commencer à ouvrir le fichier",
+            "No se pudo iniciar la apertura del archivo",
+            "ファイルを開く処理を開始できませんでした",
+            "无法开始打开文件",
+        ],
+    ),
+    (
+        "A PDF import is already in progress",
+        [
+            "Ein PDF-Import läuft bereits",
+            "Une importation PDF est déjà en cours",
+            "Ya hay una importación de PDF en curso",
+            "PDF の読み込みはすでに進行中です",
+            "已有 PDF 正在导入",
+        ],
+    ),
+    (
+        "PDF import cancelled: the originating document changed or closed",
+        [
+            "PDF-Import abgebrochen: Das ursprüngliche Dokument wurde geändert oder geschlossen",
+            "Importation PDF annulée : le document d’origine a été modifié ou fermé",
+            "Importación de PDF cancelada: el documento original cambió o se cerró",
+            "PDF の読み込みをキャンセルしました。元のドキュメントが変更されたか閉じられました",
+            "PDF 导入已取消：原文档已修改或关闭",
+        ],
+    ),
+    (
+        "PDF import cancelled: no pending file",
+        [
+            "PDF-Import abgebrochen: Keine Datei steht aus",
+            "Importation PDF annulée : aucun fichier en attente",
+            "Importación de PDF cancelada: no hay ningún archivo pendiente",
+            "PDF の読み込みをキャンセルしました。処理待ちのファイルがありません",
+            "PDF 导入已取消：没有待处理的文件",
+        ],
+    ),
+    (
+        "The PDF could not be read",
+        [
+            "Die PDF-Datei konnte nicht gelesen werden",
+            "Impossible de lire le PDF",
+            "No se pudo leer el PDF",
+            "PDF を読み取れませんでした",
+            "无法读取 PDF",
+        ],
+    ),
+    (
+        "The PDF page could not be read",
+        [
+            "Die PDF-Seite konnte nicht gelesen werden",
+            "Impossible de lire la page du PDF",
+            "No se pudo leer la página del PDF",
+            "PDF ページを読み取れませんでした",
+            "无法读取 PDF 页面",
+        ],
+    ),
+    (
+        "Could not start reading the PDF",
+        [
+            "Das Lesen der PDF-Datei konnte nicht gestartet werden",
+            "Impossible de commencer à lire le PDF",
+            "No se pudo iniciar la lectura del PDF",
+            "PDF の読み取りを開始できませんでした",
+            "无法开始读取 PDF",
+        ],
+    ),
+    (
+        "Could not start reading the PDF page",
+        [
+            "Das Lesen der PDF-Seite konnte nicht gestartet werden",
+            "Impossible de commencer à lire la page du PDF",
+            "No se pudo iniciar la lectura de la página del PDF",
+            "PDF ページの読み取りを開始できませんでした",
+            "无法开始读取 PDF 页面",
+        ],
+    ),
+    (
+        "The file could not be saved",
+        [
+            "Die Datei konnte nicht gespeichert werden",
+            "Impossible d’enregistrer le fichier",
+            "No se pudo guardar el archivo",
+            "ファイルを保存できませんでした",
+            "无法保存文件",
+        ],
+    ),
+    (
+        "Could not start saving the file",
+        [
+            "Das Speichern der Datei konnte nicht gestartet werden",
+            "Impossible de commencer à enregistrer le fichier",
+            "No se pudo iniciar el guardado del archivo",
+            "ファイルの保存を開始できませんでした",
+            "无法开始保存文件",
+        ],
+    ),
+    (
+        "The file was written, but the document changed while saving",
+        [
+            "Die Datei wurde geschrieben, aber das Dokument wurde während des Speicherns geändert",
+            "Le fichier a été écrit, mais le document a été modifié pendant l’enregistrement",
+            "Se escribió el archivo, pero el documento cambió durante el guardado",
+            "ファイルは書き込まれましたが、保存中にドキュメントが変更されました",
+            "文件已写入，但文档在保存过程中发生了更改",
+        ],
+    ),
+    (
+        "A save or export is already in progress",
+        [
+            "Ein Speicher- oder Exportvorgang läuft bereits",
+            "Un enregistrement ou une exportation est déjà en cours",
+            "Ya hay una operación de guardado o exportación en curso",
+            "保存または書き出しはすでに進行中です",
+            "已有保存或导出操作正在进行",
+        ],
+    ),
+    (
+        "The export failed",
+        [
+            "Der Export ist fehlgeschlagen",
+            "L’exportation a échoué",
+            "La exportación falló",
+            "書き出しに失敗しました",
+            "导出失败",
+        ],
+    ),
+    (
+        "Could not start the export",
+        [
+            "Der Export konnte nicht gestartet werden",
+            "Impossible de lancer l’exportation",
+            "No se pudo iniciar la exportación",
+            "書き出しを開始できませんでした",
+            "无法开始导出",
+        ],
+    ),
     (
         "“{file}” changed on disk. Do you want to replace it?",
         [

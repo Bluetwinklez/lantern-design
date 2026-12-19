@@ -53,6 +53,8 @@ pub enum EngineError {
     NoDocument,
     #[error("{0}")]
     Other(String),
+    #[error("{path} can't be found: it was moved, renamed or deleted, or its disk isn't connected")]
+    RecentFileMissing { path: String },
     #[cfg(not(target_arch = "wasm32"))]
     #[error("{path}: the file changed on disk since it was opened or saved")]
     SaveConflict { path: String, stamp: io::FileStamp },

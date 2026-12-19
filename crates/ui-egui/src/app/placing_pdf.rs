@@ -1,9 +1,11 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+use lantern_design_engine::EngineError;
 use lantern_design_engine::cmd::PreparedPdf;
 
 use super::{DesignApp, Value, dialogs, json};
+use crate::i18n::{engine_error, tr};
 
 struct Placement {
     path: String,
@@ -22,7 +24,7 @@ impl Placement {
 pub(crate) struct InspectingPdf {
     placement: Placement,
     choice: Option<(u64, String)>,
-    read: Receiver<Result<PreparedPdf, String>>,
+    read: Receiver<Result<PreparedPdf, EngineError>>,
 }
 
 pub(crate) struct NativePdf {
@@ -33,18 +35,16 @@ pub(crate) struct NativePdf {
 impl DesignApp {
     pub(super) fn inspect_pdf(&mut self, path: String, append: bool, rest: Vec<String>) -> Result<Value, String> {
         if self.inspecting_pdf.is_some() || self.prepared_pdf.is_some() {
-            return Err("A PDF import is already in progress".into());
+            return Err(tr(&self.ui.language, "A PDF import is already in progress").into());
         }
-        let st = self.session.active().ok_or("no document")?;
+        let st = self.session.active().ok_or_else(|| engine_error(&self.ui.language, &EngineError::NoDocument))?;
         let worker_path = path.clone();
-        let failed = format!("{path}: the PDF could not be read");
-        let read = super::opening::spawn_file_job("lantern-design-pdf-place", self.egui_ctx.clone(), failed, move || {
-            PreparedPdf::read(worker_path).map_err(|e| e.to_string())
-        })
-        .map_err(|e| format!("{path}: could not start reading the PDF: {e}"))?;
+        let failed = EngineError::Other("The PDF could not be read".into());
+        let read = super::opening::spawn_file_job("lantern-design-pdf-place", self.egui_ctx.clone(), failed, move || PreparedPdf::read(worker_path))
+            .map_err(|e| format!("{path}: {}: {e}", tr(&self.ui.language, "Could not start reading the PDF")))?;
         let placement = Placement { path, uid: st.uid, revision: st.revision, append, rest };
         self.inspecting_pdf = Some(InspectingPdf { placement, choice: None, read });
-        self.status(crate::i18n::tr(&self.ui.language, "Reading PDF…"));
+        self.status(tr(&self.ui.language, "Reading PDF…"));
         Ok(Value::Null)
     }
 
@@ -56,7 +56,7 @@ impl DesignApp {
         }
         let Some(job) = self.inspecting_pdf.take() else { return };
         if job.placement.target(self).is_none() {
-            self.status("PDF import cancelled: the originating document changed or closed");
+            self.status(tr(&self.ui.language, "PDF import cancelled: the originating document changed or closed"));
             return;
         }
         let result = match job.read.try_recv() {
@@ -66,10 +66,10 @@ impl DesignApp {
                 ctx.request_repaint_after(std::time::Duration::from_millis(150));
                 return;
             }
-            Err(TryRecvError::Disconnected) => Err("The PDF could not be read".into()),
+            Err(TryRecvError::Disconnected) => Err(EngineError::Other("The PDF could not be read".into())),
         };
         if self.ui.dialog.is_some() {
-            self.status(crate::i18n::tr(&self.ui.language, "Place cancelled while a dialog is open"));
+            self.status(tr(&self.ui.language, "Place cancelled while a dialog is open"));
             return;
         }
         self.status(String::new());
@@ -83,37 +83,41 @@ impl DesignApp {
                     self.status(e);
                 }
             }
-            Err(e) => {
-                self.ui.dialog =
-                    Some(dialogs::Dialog::new("alert", json!({"title": "Can't Place the File", "file": job.placement.path, "message": e})));
-                self.status(e);
+            Err(error) => {
+                let lang = &self.ui.language;
+                let message = engine_error(lang, &error);
+                let alert = json!({"title": tr(lang, "Can't Place the File"), "file": job.placement.path, "message": message});
+                self.ui.dialog = Some(dialogs::Dialog::new("alert", alert));
+                self.status(message);
             }
         }
     }
 
     pub(crate) fn confirm_inspected_pdf(&mut self, page: u64, crop: String) -> Result<Value, String> {
-        let NativePdf { placement, pdf } = self.prepared_pdf.take().ok_or("PDF import cancelled: no pending file")?;
+        let NativePdf { placement, pdf } = self.prepared_pdf.take().ok_or_else(|| tr(&self.ui.language, "PDF import cancelled: no pending file"))?;
         if placement.target(self).is_none() {
-            return Err("PDF import cancelled: the originating document changed or closed".into());
+            return Err(tr(&self.ui.language, "PDF import cancelled: the originating document changed or closed").into());
         }
         let worker_crop = crop.clone();
-        let read =
-            super::opening::spawn_file_job("lantern-design-pdf-place", self.egui_ctx.clone(), "The PDF page could not be read".into(), move || {
-                Ok(pdf.prepare(Some(page), Some(&worker_crop)))
-            })
-            .map_err(|e| format!("Could not start reading the PDF page: {e}"))?;
+        let read = super::opening::spawn_file_job(
+            "lantern-design-pdf-place",
+            self.egui_ctx.clone(),
+            EngineError::Other("The PDF page could not be read".into()),
+            move || Ok(pdf.prepare(Some(page), Some(&worker_crop))),
+        )
+        .map_err(|e| format!("{}: {e}", tr(&self.ui.language, "Could not start reading the PDF page")))?;
         self.inspecting_pdf = Some(InspectingPdf { placement, choice: Some((page, crop)), read });
-        self.status(crate::i18n::tr(&self.ui.language, "Reading PDF…"));
+        self.status(tr(&self.ui.language, "Reading PDF…"));
         Ok(Value::Null)
     }
 
     fn place_inspected_pdf(&mut self, choice: Option<(u64, String)>) -> Result<Value, String> {
-        let NativePdf { placement, pdf } = self.prepared_pdf.take().ok_or("PDF import cancelled: no pending file")?;
-        let index = placement.target(self).ok_or("PDF import cancelled: the originating document changed or closed")?;
+        let NativePdf { placement, pdf } = self.prepared_pdf.take().ok_or_else(|| tr(&self.ui.language, "PDF import cancelled: no pending file"))?;
+        let index = placement.target(self).ok_or_else(|| tr(&self.ui.language, "PDF import cancelled: the originating document changed or closed"))?;
         self.run("file.activate", json!({"index": index}))?;
         // Activating can end a text composition. Check the revision again before consuming the read.
         if placement.target(self).is_none() {
-            return Err("PDF import cancelled: the originating document changed or closed".into());
+            return Err(tr(&self.ui.language, "PDF import cancelled: the originating document changed or closed").into());
         }
         let mut params = json!({"path": placement.path});
         if placement.append || choice.is_some() {

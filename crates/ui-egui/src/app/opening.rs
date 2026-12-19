@@ -8,9 +8,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+use lantern_design_engine::EngineError;
 use lantern_design_engine::cmd::ReadDocument;
 
 use super::{DesignApp, Value, json};
+use crate::i18n::{engine_error, tr};
 
 /// A native file job gets the caller's file roots and wakes egui when it has an answer.
 pub(crate) fn spawn_file_job<T: Send + 'static, E: Send + 'static>(
@@ -42,7 +44,12 @@ pub(crate) struct Opening {
     /// The file name, for the status line and the alert.
     name: String,
     cancel: Arc<AtomicBool>,
-    read: Receiver<Result<(ReadDocument, Vec<Value>), String>>,
+    read: Receiver<Result<(ReadDocument, Vec<Value>), OpenFailure>>,
+}
+
+enum OpenFailure {
+    Engine(EngineError),
+    ReadFailed,
 }
 
 impl Drop for Opening {
@@ -64,16 +71,15 @@ impl DesignApp {
         let name = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
         let cancel = Arc::new(AtomicBool::new(false));
         let (worker_path, worker_cancel) = (path.clone(), Arc::clone(&cancel));
-        let failed = format!("{path}: the file could not be read");
-        let read = spawn_file_job("lantern-design-open", self.egui_ctx.clone(), failed, move || {
+        let read = spawn_file_job("lantern-design-open", self.egui_ctx.clone(), OpenFailure::ReadFailed, move || {
             if recent && !lantern_design_engine::io::is_file(&worker_path) {
-                return Err(format!("{worker_path} can't be found: it was moved, renamed or deleted, or its disk isn't connected"));
+                return Err(OpenFailure::Engine(EngineError::RecentFileMissing { path: worker_path }));
             }
-            let document = lantern_design_engine::cmd::read_document(&worker_path, &worker_cancel).map_err(|e| e.to_string())?;
+            let document = lantern_design_engine::cmd::read_document(&worker_path, &worker_cancel).map_err(OpenFailure::Engine)?;
             let fonts = document.font_rows();
             Ok((document, fonts))
         })
-        .map_err(|e| format!("{path}: could not start opening the file: {e}"))?;
+        .map_err(|e| format!("{path}: {}: {e}", tr(&self.ui.language, "Could not start opening the file")))?;
         self.opening.push(Opening { path, name, cancel, read });
         self.show_opening();
         Ok(Value::Null)
@@ -82,7 +88,7 @@ impl DesignApp {
     /// The status line while files are read: the first one still opening.
     fn show_opening(&mut self) {
         if let Some(name) = self.opening.first().map(|o| o.name.clone()) {
-            self.status(crate::i18n::tr(&self.ui.language, "Opening {name}…").replace("{name}", &name));
+            self.status(tr(&self.ui.language, "Opening {name}…").replace("{name}", &name));
         }
     }
 
@@ -95,7 +101,7 @@ impl DesignApp {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             // Dropping them tells their workers to stop.
             self.opening.clear();
-            self.status(crate::i18n::tr(&self.ui.language, "Opening cancelled"));
+            self.status(tr(&self.ui.language, "Opening cancelled"));
             return;
         }
         let mut done = Vec::new();
@@ -109,8 +115,7 @@ impl DesignApp {
                     break;
                 }
                 Err(TryRecvError::Disconnected) => {
-                    let lost = format!("{}: the file could not be read", o.path);
-                    done.push((o, Err(lost)));
+                    done.push((o, Err(OpenFailure::ReadFailed)));
                 }
             }
         }
@@ -123,9 +128,14 @@ impl DesignApp {
                     self.session.stage_open(read);
                     let _ = self.open_named_file_with_fonts("file.open", params, o.name.clone(), Some(fonts));
                 }
-                Err(e) => {
-                    let alert = json!({"title": "Can't Open the File", "file": o.name, "message": e});
-                    self.status(e);
+                Err(error) => {
+                    let lang = &self.ui.language;
+                    let message = match error {
+                        OpenFailure::Engine(error) => engine_error(lang, &error),
+                        OpenFailure::ReadFailed => tr(lang, "{path}: the file could not be read").replace("{path}", &o.path),
+                    };
+                    let alert = json!({"title": tr(lang, "Can't Open the File"), "file": o.name, "message": message});
+                    self.status(message);
                     self.ui.dialog = Some(crate::dialogs::Dialog::new("alert", alert));
                 }
             }
@@ -143,6 +153,32 @@ impl DesignApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_open_accepts_legacy_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({"title": "Legacy layout"})).unwrap();
+        let result = app.run("file.serialize", json!({})).unwrap();
+        let bytes = lantern_design_engine::cmd::base64_decode(result["base64"].as_str().unwrap());
+        let mut reader = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+        let ctx = egui::Context::default();
+        for (index, ext) in ["designcraft", "dcdoc"].into_iter().enumerate() {
+            let path = dir.path().join(format!("Legacy layout.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            reader.open_in_background(path.to_string_lossy().into_owned(), false).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !reader.opening.is_empty() {
+                reader.poll_opening(&ctx);
+                assert!(std::time::Instant::now() < deadline, "opening {ext} timed out");
+                if !reader.opening.is_empty() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+            assert_eq!(reader.session.documents().len(), index + 1, "opening {ext}: {}", reader.ui.status);
+            assert_eq!(reader.session.active().unwrap().doc.title, "Legacy layout");
+        }
+    }
 
     #[test]
     fn background_opens_keep_request_order_when_later_reads_finish_first() {

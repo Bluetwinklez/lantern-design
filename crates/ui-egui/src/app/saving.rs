@@ -6,6 +6,7 @@ use lantern_design_engine::io::FileStamp;
 use lantern_design_engine::{EngineError, file_access};
 
 use super::{DesignApp, FileOutput, Value, dialogs::Dialog, json};
+use crate::i18n::{engine_error, tr};
 use crate::menus::run::After;
 
 pub(crate) struct Saving {
@@ -31,7 +32,7 @@ impl DesignApp {
         }
         // Serialize writes, including Save a Copy to a path another save may be replacing.
         self.check_file_write_idle()?;
-        let doc = self.session.active().ok_or("no document")?;
+        let doc = self.session.active().ok_or_else(|| engine_error(&self.ui.language, &EngineError::NoDocument))?;
         let completion = SaveCompletion {
             uid: doc.uid,
             identity_epoch: doc.identity_epoch,
@@ -49,22 +50,23 @@ impl DesignApp {
                 Ok(_) => (completion.after)(self),
                 Err(EngineError::SaveConflict { path, stamp }) => Ok(self.confirm_save_conflict(completion, path, stamp)),
                 Err(error) => {
-                    let message = error.to_string();
+                    let message = engine_error(&self.ui.language, &error);
                     self.status(message.clone());
                     Err(message)
                 }
             };
         }
-        let request = SaveRequest::capture(&mut self.session, &completion.params, id == "file.saveACopy").map_err(|e| e.to_string())?;
+        let request = SaveRequest::capture(&mut self.session, &completion.params, id == "file.saveACopy")
+            .map_err(|error| engine_error(&self.ui.language, &error))?;
         let result = super::opening::spawn_file_job(
             "lantern-design-save",
             self.egui_ctx.clone(),
             EngineError::Other("The file could not be saved".into()),
             move || request.write(),
         )
-        .map_err(|e| format!("Could not start saving the file: {e}"))?;
+        .map_err(|e| format!("{}: {e}", tr(&self.ui.language, "Could not start saving the file")))?;
         self.saving = Some(Saving { completion, result });
-        self.status(crate::i18n::tr(&self.ui.language, "Saving…"));
+        self.status(tr(&self.ui.language, "Saving…"));
         Ok(json!({"waiting": true}))
     }
 
@@ -88,10 +90,10 @@ impl DesignApp {
             other => other,
         };
         let SaveCompletion { uid, id, params, after, .. } = completion;
-        let result = result.map_err(|e| e.to_string()).and_then(|written| {
+        let result = result.map_err(|error| engine_error(&self.ui.language, &error)).and_then(|written| {
             written
                 .finish(&mut self.session, id, params)
-                .ok_or_else(|| "The file was written, but the document changed while saving".to_string())
+                .ok_or_else(|| tr(&self.ui.language, "The file was written, but the document changed while saving").to_string())
         });
         match result {
             Ok(_) => {
@@ -310,7 +312,7 @@ pub(crate) struct Exporting {
     revision: u64,
     identity_epoch: u64,
     journal: Option<(String, Value)>,
-    result: Receiver<Result<Value, String>>,
+    result: Receiver<Result<Value, EngineError>>,
     output: Option<(FileOutput, Option<Dialog>)>,
 }
 
@@ -321,7 +323,7 @@ impl DesignApp {
 
     pub(crate) fn check_file_write_idle(&self) -> Result<(), String> {
         if self.saving.is_some() || self.exporting.is_some() {
-            return Err("A save or export is already in progress".into());
+            return Err(tr(&self.ui.language, "A save or export is already in progress").into());
         }
         Ok(())
     }
@@ -332,9 +334,9 @@ impl DesignApp {
         use lantern_design_engine::cmd::{ExportSnapshot, find_command};
 
         let id = output.id();
-        let snapshot = ExportSnapshot::capture(&mut self.session, id, &params).map_err(|e| e.to_string())?;
+        let snapshot = ExportSnapshot::capture(&mut self.session, id, &params).map_err(|error| engine_error(&self.ui.language, &error))?;
         let journal = find_command(id).filter(|spec| spec.journal).map(|_| (id.to_string(), params.clone()));
-        let waiting = self.export_in_background(journal, move || snapshot.write(id, &params).map_err(|e| e.to_string()))?;
+        let waiting = self.export_in_background(journal, move || snapshot.write(id, &params))?;
         if let Some(job) = &mut self.exporting {
             job.output = Some((output, retry.take()));
         }
@@ -353,16 +355,21 @@ impl DesignApp {
     pub(crate) fn export_in_background(
         &mut self,
         journal: Option<(String, Value)>,
-        task: impl FnOnce() -> Result<Value, String> + Send + 'static,
+        task: impl FnOnce() -> Result<Value, EngineError> + Send + 'static,
     ) -> Result<Value, String> {
         self.check_file_write_idle()?;
-        let st = self.session.active().ok_or("no document")?;
-        let result = super::opening::spawn_file_job("lantern-design-export", self.egui_ctx.clone(), "The export failed".into(), task)
-            .map_err(|e| format!("Could not start the export: {e}"))?;
+        let st = self.session.active().ok_or_else(|| engine_error(&self.ui.language, &EngineError::NoDocument))?;
+        let result = super::opening::spawn_file_job(
+            "lantern-design-export",
+            self.egui_ctx.clone(),
+            EngineError::Other("The export failed".into()),
+            task,
+        )
+        .map_err(|e| format!("{}: {e}", tr(&self.ui.language, "Could not start the export")))?;
         self.exporting = Some(Exporting {
             uid: st.uid, revision: st.revision, identity_epoch: st.identity_epoch, journal, result, output: None,
         });
-        self.status(crate::i18n::tr(&self.ui.language, "Exporting…"));
+        self.status(tr(&self.ui.language, "Exporting…"));
         if let Some(ctx) = &self.egui_ctx {
             ctx.request_repaint();
         }
@@ -373,7 +380,7 @@ impl DesignApp {
         let Some(job) = self.exporting.take() else { return };
         let result = match job.result.try_recv() {
             Ok(result) => result,
-            Err(TryRecvError::Disconnected) => Err("The export failed".into()),
+            Err(TryRecvError::Disconnected) => Err(EngineError::Other("The export failed".into())),
             Err(TryRecvError::Empty) => {
                 self.exporting = Some(job);
                 ctx.request_repaint_after(std::time::Duration::from_millis(150));
@@ -390,11 +397,12 @@ impl DesignApp {
         {
             self.session.journal.push(entry);
         }
+        let result = result.map_err(|error| engine_error(&self.ui.language, &error));
         if let Some((output, retry)) = job.output {
             let _ = self.finish_file_output(output, result, retry.filter(|_| active));
         } else {
             match result {
-                Ok(_) if current => self.status(crate::i18n::tr(&self.ui.language, "Export complete")),
+                Ok(_) if current => self.status(tr(&self.ui.language, "Export complete")),
                 Ok(_) => self.status(String::new()),
                 Err(error) => self.status(error),
             }

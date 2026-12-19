@@ -11,7 +11,7 @@ pub fn shown(app: &DesignApp, id: &str) -> bool {
     !CJK_ONLY.contains(&id) || crate::cjk_features(app)
 }
 
-/// UI commands: (id, label, shortcut, params).
+/// UI commands: (id, label key, shortcut, automation parameter help).
 pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.newDocumentDialog", "New Document…", Some("Cmd+N"), "{}"),
     ("app.openDialog", "Open…", Some("Cmd+O"), "{path?} — without a path, choose the file in a dialog"),
