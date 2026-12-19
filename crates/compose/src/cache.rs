@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use lantern_design_doc::numbering::NumberStarts;
-use lantern_design_doc::{Document, Item, Story, StoryId, Styles};
+use lantern_design_doc::{Document, Item, ItemId, ItemLoc, LayerId, Spread, SpreadRef, Story, StoryId, Styles};
 
 use crate::reuse::{Reuse, Trace};
 use crate::vars::RunningIndex;
@@ -51,11 +51,14 @@ type Key = (StoryId, ShownOn, bool);
 /// story, whether other stories wrap it, and depth. A story reached from many others (frames of
 /// many stories anchored in it, at several levels) is resolved once instead of once per path to
 /// it.
-type Resolved = HashMap<(StoryId, bool, usize), Arc<ComposedStory>>;
+struct Resolved {
+    stories: HashMap<(StoryId, bool, usize), Arc<ComposedStory>>,
+    spreads: Arc<SpreadIndex>,
+}
 
 struct Entry {
     sig: Vec<usize>,
-    _keep: (Arc<Story>, Arc<Styles>, Vec<Arc<Item>>, Vec<Arc<Story>>),
+    _keep: (Arc<Story>, Arc<Styles>, SignatureItems, Vec<Arc<Story>>),
     out: Arc<ComposedStory>,
     stamp: u64,
     /// For composing the story again after an edit ([`crate::reuse`]).
@@ -82,6 +85,9 @@ impl Entry {
 #[derive(Default)]
 pub struct Cache {
     map: Mutex<(HashMap<Key, Entry>, u64)>,
+    /// The two most recently used spread and layer snapshots. Damage tracking alternates
+    /// between the old and new document while comparing story compositions.
+    spreads: Mutex<[Option<Arc<SpreadIndex>>; 2]>,
     /// Running-header index with the document signature it was built for.
     running: Mutex<Option<(u64, Arc<RunningIndex>)>>,
     /// Cross-reference anchor pages with the document signature they were built for.
@@ -94,6 +100,92 @@ pub struct Cache {
     /// A cache this one reads without writing to: a composition or index found there for the same
     /// inputs is used, and anything composed is kept here only.
     base: Option<Arc<Cache>>,
+}
+
+#[derive(Default)]
+struct SignatureItems {
+    frames: Vec<Arc<Item>>,
+    spreads: HashMap<SpreadRef, Arc<SpreadSignature>>,
+}
+
+struct SpreadSignature {
+    words: [usize; 2],
+    // Keep the pointer identities in `words` alive even after the index has been replaced.
+    _wrap_items: Vec<Arc<Item>>,
+}
+
+struct SpreadIndex {
+    // These Arc clones force copy-on-write even for direct edits to the public spread fields.
+    doc_spreads: Vec<Arc<Spread>>,
+    parents: Vec<Arc<Spread>>,
+    layers: Vec<(LayerId, bool)>,
+    locations: HashMap<ItemId, ItemLoc>,
+    signatures: HashMap<SpreadRef, Arc<SpreadSignature>>,
+}
+
+impl SpreadIndex {
+    fn matches(&self, doc: &Document) -> bool {
+        fn same(a: &[Arc<Spread>], b: &[Arc<Spread>]) -> bool {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Arc::ptr_eq(a, b))
+        }
+        same(&self.doc_spreads, &doc.spreads)
+            && same(&self.parents, &doc.parents)
+            && self.layers.iter().copied().eq(doc.layers.iter().map(|l| (l.id, l.visible)))
+    }
+
+    fn new(doc: &Document) -> Self {
+        use std::hash::{Hash, Hasher};
+
+        let mut locations = HashMap::new();
+        let mut signatures = HashMap::new();
+        let mut path = Vec::new();
+        for spread in doc.spread_refs() {
+            let sp = doc.spread(spread).expect("spread ref from document");
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            // The page under a frame gives its grid origin, page rect and side.
+            sp.pages.len().hash(&mut hash);
+            for p in &sp.pages {
+                let m = &p.margins;
+                ([p.x, p.width, p.height, m.top, m.bottom, m.inside, m.outside].map(f64::to_bits), p.side as usize).hash(&mut hash);
+            }
+            let mut wrap_items = Vec::new();
+            for (i, item) in sp.items.iter().enumerate() {
+                path.push(i);
+                if index_item(item, spread, &mut path, &mut locations) {
+                    (Arc::as_ptr(item), doc.layer(item.layer).is_some_and(|l| !l.visible)).hash(&mut hash);
+                    wrap_items.push(item.clone());
+                }
+                path.pop();
+            }
+            signatures.insert(spread, Arc::new(SpreadSignature { words: words(hash.finish()), _wrap_items: wrap_items }));
+        }
+        Self {
+            doc_spreads: doc.spreads.clone(),
+            parents: doc.parents.clone(),
+            layers: doc.layers.iter().map(|l| (l.id, l.visible)).collect(),
+            locations,
+            signatures,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static INDEX_ITEM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Index in the same pre-order as `Document::find` and report whether the root wraps text.
+fn index_item(item: &Item, spread: SpreadRef, path: &mut Vec<usize>, locations: &mut HashMap<ItemId, ItemLoc>) -> bool {
+    #[cfg(test)]
+    INDEX_ITEM_VISITS.with(|visits| visits.set(visits.get() + 1));
+    locations.entry(item.id).or_insert_with(|| ItemLoc { spread, path: path.clone() });
+    let mut wraps = item.has_wrap();
+    for (i, child) in item.children().iter().enumerate() {
+        path.push(i);
+        wraps |= index_item(child, spread, path, locations);
+        path.pop();
+    }
+    wraps
 }
 
 /// A signature's hash, standing in for it in another story's signature.
@@ -208,25 +300,48 @@ impl Cache {
 
     /// [`Cache::get`] for any [`ShownOn`].
     pub fn get_on(&self, doc: &Document, sid: StoryId, on: ShownOn) -> Arc<ComposedStory> {
-        self.get_with(doc, sid, on, true, 0, &mut Resolved::new())
+        let mut resolved = Resolved { stories: HashMap::new(), spreads: self.spread_index(doc) };
+        self.get_with(doc, sid, on, true, 0, &mut resolved)
+    }
+
+    fn spread_index(&self, doc: &Document) -> Arc<SpreadIndex> {
+        let mut entries = self.spreads.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(i) = entries.iter().position(|entry| entry.as_ref().is_some_and(|index| index.matches(doc))) {
+            entries.swap(0, i);
+            return entries[0].as_ref().expect("matching index").clone();
+        }
+        let index = self.base.as_ref().and_then(|base| {
+            let entries = base.spreads.lock().unwrap_or_else(PoisonError::into_inner);
+            entries.iter().flatten().find(|index| index.matches(doc)).cloned()
+        });
+        let index = index.unwrap_or_else(|| Arc::new(SpreadIndex::new(doc)));
+        let previous = entries[0].replace(index.clone());
+        entries[1] = previous;
+        index
     }
 
     /// [`Cache::get_with`] for a host or a wrap neighbour (shown in its own frames), once per
     /// traversal.
     fn resolve(&self, doc: &Document, sid: StoryId, cross: bool, depth: usize, resolved: &mut Resolved) -> Arc<ComposedStory> {
-        if let Some(c) = resolved.get(&(sid, cross, depth)) {
+        if let Some(c) = resolved.stories.get(&(sid, cross, depth)) {
             return c.clone();
         }
         let c = self.get_with(doc, sid, ShownOn::Own, cross, depth, resolved);
-        resolved.insert((sid, cross, depth), c.clone());
+        resolved.stories.insert((sid, cross, depth), c.clone());
         c
     }
 
     /// Where the host story places anchored text frame `fid`, one of story `sid`'s frames; `None` for
     /// a frame on a spread.
-    pub fn placement(&self, doc: &Document, sid: StoryId, fid: lantern_design_doc::ItemId) -> Option<crate::Placement> {
-        let mut resolved = Resolved::new();
-        let placed = crate::placed::placements(doc, sid, &mut |host| self.resolve(doc, host, true, 1, &mut resolved));
+    pub fn placement(&self, doc: &Document, sid: StoryId, fid: ItemId) -> Option<crate::Placement> {
+        let index = self.spread_index(doc);
+        if index.locations.contains_key(&fid) {
+            return None;
+        }
+        let mut resolved = Resolved { stories: HashMap::new(), spreads: index.clone() };
+        let placed = crate::placed::placements_with(doc, sid, &|id| index.locations.get(&id), &mut |host| {
+            self.resolve(doc, host, true, 1, &mut resolved)
+        });
         placed.into_iter().find_map(|(id, p)| (id == fid).then_some(p))
     }
 
@@ -234,8 +349,13 @@ impl Cache {
     /// a story `depth` hosts down from the story asked for.
     fn get_with(&self, doc: &Document, sid: StoryId, on: ShownOn, cross: bool, depth: usize, resolved: &mut Resolved) -> Arc<ComposedStory> {
         let Some(story) = doc.stories.get(&sid) else { return Arc::new(ComposedStory { story: sid, ..Default::default() }) };
-        let (mut sig, mut keep_items) = signature(doc, story);
-        let neighbours = if cross { crate::wrap::neighbours(doc, sid) } else { Vec::new() };
+        let index = resolved.spreads.clone();
+        let (mut sig, mut keep_items) = signature(doc, story, &index);
+        let neighbours = if cross {
+            crate::wrap::neighbours_with(doc, sid, |id| index.locations.get(&id).map(|loc| loc.spread))
+        } else {
+            Vec::new()
+        };
         // Numbering that continues from stories on earlier pages: this story's, and its
         // neighbours' (their numbers move their text, and with it the objects that wrap this one).
         let has_notes = |st: &Story| !st.notes.is_empty() || !st.endnotes.is_empty();
@@ -247,23 +367,26 @@ impl Cache {
         // A neighbour's signature goes in as its hash, and its items only once each: stories on
         // one spread share its wrapping items, so copying every neighbour's whole signature and
         // items made each entry as large as all of theirs together.
-        let mut kept: HashSet<*const Item> = keep_items.iter().map(Arc::as_ptr).collect();
+        let mut kept: HashSet<*const Item> = keep_items.frames.iter().map(Arc::as_ptr).collect();
         for n in &neighbours {
             if let Some(ns) = doc.stories.get(n) {
-                let (s, k) = signature(doc, ns);
+                let (s, k) = signature(doc, ns, &index);
                 sig.push(usize::MAX - 1);
                 sig.push(hash_of(&s));
                 if let Some(starts) = &starts {
                     sig.push(hash_of(&numbering_signature(starts, ns)));
                 }
-                keep_items.extend(k.into_iter().filter(|it| kept.insert(Arc::as_ptr(it))));
+                keep_items.frames.extend(k.frames.into_iter().filter(|it| kept.insert(Arc::as_ptr(it))));
+                keep_items.spreads.extend(k.spreads);
                 keep_stories.push(ns.clone());
             }
         }
         // Anchored frames compose where their host story places them, so the host is composed
         // first and the placements are part of the signature.
         let placed = if depth < crate::placed::MAX_DEPTH {
-            crate::placed::placements(doc, sid, &mut |host| self.resolve(doc, host, true, depth + 1, resolved))
+            crate::placed::placements_with(doc, sid, &|id| index.locations.get(&id), &mut |host| {
+                self.resolve(doc, host, true, depth + 1, resolved)
+            })
         } else {
             Vec::new()
         };
@@ -419,7 +542,7 @@ impl Cache {
     /// entry or the one it replaced), without composing anything.
     pub fn composed_for(&self, doc: &Document, sid: StoryId) -> Option<Arc<ComposedStory>> {
         let story = doc.stories.get(&sid)?;
-        let (sig, _) = signature(doc, story);
+        let (sig, _) = signature(doc, story, &self.spread_index(doc));
         // Only the geometry/story part of the signature (variables etc. add to it).
         let matches = |s: &[usize]| s.len() >= sig.len() && s[..sig.len()] == sig[..];
         {
@@ -489,6 +612,7 @@ impl Cache {
 
     pub fn clear(&self) {
         self.map.lock().unwrap_or_else(PoisonError::into_inner).0.clear();
+        *self.spreads.lock().unwrap_or_else(PoisonError::into_inner) = [None, None];
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.xrefs.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.starts.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -560,11 +684,14 @@ impl Cache {
 /// Both halves of `v`'s bits: a 32-bit `usize` (wasm) would drop the high half, where whole
 /// numbers keep their differences.
 fn bits(v: f64) -> [usize; 2] {
-    let b = v.to_bits();
+    words(v.to_bits())
+}
+
+fn words(b: u64) -> [usize; 2] {
     [(b & 0xffff_ffff) as usize, (b >> 32) as usize]
 }
 
-fn signature(doc: &Document, story: &Arc<Story>) -> (Vec<usize>, Vec<Arc<Item>>) {
+fn signature(doc: &Document, story: &Arc<Story>, index: &SpreadIndex) -> (Vec<usize>, SignatureItems) {
     // The document's font scope: another document's fonts of the same name set it differently.
     // Sections name the pages under the frames (page-number and section markers).
     let g = &doc.settings.baseline_grid;
@@ -578,10 +705,9 @@ fn signature(doc: &Document, story: &Arc<Story>) -> (Vec<usize>, Vec<Arc<Item>>)
         outlines_hash(doc) as usize,
     ];
     sig.extend([g.start, g.increment].into_iter().flat_map(bits));
-    let mut keep = Vec::new();
-    let mut spreads = Vec::new();
+    let mut keep = SignatureItems::default();
     for f in &story.frames {
-        let Some(loc) = doc.find(*f) else {
+        let Some(loc) = index.locations.get(f) else {
             // Embedded frames live in another story (possibly in a note/cell),
             // so changing their geometry does not change this story's pointer.
             use std::hash::{Hash, Hasher};
@@ -592,32 +718,15 @@ fn signature(doc: &Document, story: &Arc<Story>) -> (Vec<usize>, Vec<Arc<Item>>)
             sig.push(hash.finish() as usize);
             continue;
         };
-        if let Some(sp) = doc.spread(loc.spread) {
-            let top = &sp.items[loc.top()];
-            sig.push(Arc::as_ptr(top) as usize);
-            keep.push(top.clone());
-            // Page position matters for page-number markers.
-            sig.push(loc.top());
-            if !spreads.contains(&loc.spread) {
-                spreads.push(loc.spread);
-                // The page under a frame (found by x) gives its grid origin, page rect and side.
-                for p in &sp.pages {
-                    let m = &p.margins;
-                    sig.extend([p.x, p.width, p.height, m.top, m.bottom, m.inside, m.outside].into_iter().flat_map(bits));
-                    sig.push(p.side as usize);
-                }
-                for it in &sp.items {
-                    let mut wraps = false;
-                    it.walk(&mut |i| wraps |= i.has_wrap());
-                    if wraps {
-                        sig.push(Arc::as_ptr(it) as usize);
-                        // Wrap objects on hidden layers don't wrap text.
-                        sig.push(usize::from(doc.layer(it.layer).is_some_and(|l| l.visible)));
-                        keep.push(it.clone());
-                    }
-                }
-                sig.push(usize::MAX);
-            }
+        let top = &doc.spread(loc.spread).expect("indexed spread").items[loc.top()];
+        sig.push(Arc::as_ptr(top) as usize);
+        keep.frames.push(top.clone());
+        sig.push(loc.top());
+        if let std::collections::hash_map::Entry::Vacant(entry) = keep.spreads.entry(loc.spread) {
+            let spread = &index.signatures[&loc.spread];
+            sig.extend(spread.words);
+            sig.push(usize::MAX);
+            entry.insert(spread.clone());
         }
     }
     (sig, keep)

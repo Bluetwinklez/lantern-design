@@ -10106,6 +10106,69 @@ fn cache_recomposes_when_a_wrap_layer_is_hidden() {
 }
 
 #[test]
+fn cache_get_does_no_spread_item_tree_walk_and_matches_uncached_composition() {
+    use crate::cache::INDEX_ITEM_VISITS;
+    use lantern_design_doc::{Content, Item, Margins, Shape};
+    use lantern_design_geom::shapes::rectangle;
+
+    let text = [LOREM; 2].join(" ");
+    let area = Rect::new(0.0, 0.0, 300.0, 500.0);
+    let (mut d, sid, fid) = doc_with(&text, area, ParaAttrs::default());
+    let lid = d.default_layer();
+    let spread = SpreadRef::Doc(0);
+    let frame = d.take_item(fid).unwrap();
+    let mut group = Item::new(ItemId(d.alloc()), lid, Shape::Rectangle, rectangle(Rect::ZERO));
+    group.content = Content::Group { items: vec![frame] };
+    d.insert_item(spread, group, None).unwrap();
+
+    let wrap_area = Rect::new(0.0, 0.0, 120.0, 60.0);
+    let wrap_id = ItemId(d.alloc());
+    let mut wrap_item = Item::new(wrap_id, lid, Shape::Rectangle, rectangle(wrap_area));
+    wrap_item.wrap.mode = WrapMode::BoundingBox;
+    let mut wrap_group = Item::new(ItemId(d.alloc()), lid, Shape::Rectangle, rectangle(wrap_area));
+    wrap_group.content = Content::Group { items: vec![Arc::new(wrap_item)] };
+    d.insert_item(spread, wrap_group, None).unwrap();
+    let (_, neighbour) = d.add_text_frame(spread, Rect::new(350.0, 0.0, 600.0, 500.0), lid, "Anchor here.", ParaFormat::default()).unwrap();
+    anchor_box(&mut d, neighbour, 0, -200.0, 150.0, false, WrapMode::BoundingBox);
+    d.add_parent("B", "Parent", 1, 0.0, Margins::uniform(0.0));
+    let (_, parent) = d.add_text_frame(SpreadRef::Parent(d.parents.len() - 1), area, lid, &text, ParaFormat::default()).unwrap();
+
+    let cache = Cache::new();
+    let matches_uncached = |d: &Document, sid| {
+        let actual = cache.get(d, sid, None);
+        let expected = compose_story(d, sid, &ComposeOptions::default());
+        assert_eq!(actual.overset_at, expected.overset_at);
+        assert_eq!(line_layout(&actual), line_layout(&expected));
+        assert!(Cache::changed_frames(&expected, &actual).is_empty());
+        actual
+    };
+    INDEX_ITEM_VISITS.set(0);
+    let before = matches_uncached(&d, sid);
+    let parent_before = matches_uncached(&d, parent);
+    assert_eq!(INDEX_ITEM_VISITS.get(), 6);
+    INDEX_ITEM_VISITS.set(0);
+    for _ in 0..4 {
+        assert!(Arc::ptr_eq(&before, &cache.get(&d, sid, None)));
+        assert!(Arc::ptr_eq(&parent_before, &cache.get(&d, parent, None)));
+    }
+    assert_eq!(INDEX_ITEM_VISITS.get(), 0);
+
+    // Reuse the same cache across a copy-on-write edit and back to the original snapshot.
+    let mut edited = d.clone();
+    edited.item_mut(wrap_id).unwrap().wrap.mode = WrapMode::None;
+    let after = matches_uncached(&edited, sid);
+    assert_ne!(line_layout(&before), line_layout(&after));
+    assert_eq!(INDEX_ITEM_VISITS.get(), 6);
+    INDEX_ITEM_VISITS.set(0);
+    for _ in 0..4 {
+        assert!(Arc::ptr_eq(&before, &cache.composed_for(&d, sid).unwrap()));
+        assert!(Arc::ptr_eq(&after, &cache.get(&edited, sid, None)));
+    }
+    assert_eq!(INDEX_ITEM_VISITS.get(), 0);
+    assert_eq!(line_layout(&before), line_layout(&matches_uncached(&d, sid)));
+}
+
+#[test]
 fn cache_recomposes_page_numbers_when_a_section_is_renumbered() {
     let text = story::PAGE_NUMBER.to_string();
     let (mut d, sid, _) = doc_with(&text, Rect::new(0.0, 0.0, 300.0, 100.0), ParaAttrs::default());

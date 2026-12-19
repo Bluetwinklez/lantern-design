@@ -19,7 +19,7 @@
 //!   is composed at most that many more times (at least [`MIN_PASSES`]), and never more than
 //!   [`MAX_PASSES`].
 
-use lantern_design_doc::{AnchorPosition, AnchoredObject, Document, Item, OBJECT_MARK, PageSide, SpreadRef, Story, StoryId};
+use lantern_design_doc::{AnchorPosition, AnchoredObject, Document, Item, ItemId, OBJECT_MARK, PageSide, SpreadRef, Story, StoryId};
 use lantern_design_geom::Affine;
 
 use crate::reuse::{Reuse, Trace};
@@ -65,12 +65,16 @@ pub fn has_wrapping_objects(story: &Story) -> bool {
 /// Stories other than `sid` with wrapping anchored objects and a frame on a spread with one of
 /// `sid`'s frames (in story id order).
 pub fn neighbours(doc: &Document, sid: StoryId) -> Vec<StoryId> {
+    neighbours_with(doc, sid, |id| doc.find(id).map(|loc| loc.spread))
+}
+
+pub(crate) fn neighbours_with(doc: &Document, sid: StoryId, spread_of: impl Fn(ItemId) -> Option<SpreadRef>) -> Vec<StoryId> {
     let mut candidates: Vec<StoryId> = doc.stories.iter().filter(|(id, st)| **id != sid && has_wrapping_objects(st)).map(|(id, _)| *id).collect();
     if candidates.is_empty() {
         return candidates;
     }
-    let spreads = story_spreads(doc, sid);
-    candidates.retain(|c| story_spreads(doc, *c).iter().any(|s| spreads.contains(s)));
+    let spreads = story_spreads(doc, sid, &spread_of);
+    candidates.retain(|c| story_spreads(doc, *c, &spread_of).iter().any(|s| spreads.contains(s)));
     candidates.sort_by_key(|c| c.0);
     candidates
 }
@@ -81,20 +85,21 @@ pub fn wrapped_by(doc: &Document, sid: StoryId) -> Vec<StoryId> {
     if !doc.story(sid).is_some_and(has_wrapping_objects) {
         return Vec::new();
     }
-    let spreads = story_spreads(doc, sid);
+    let spread_of = |id| doc.find(id).map(|loc| loc.spread);
+    let spreads = story_spreads(doc, sid, &spread_of);
     let mut out: Vec<StoryId> =
-        doc.stories.keys().filter(|id| **id != sid && story_spreads(doc, **id).iter().any(|s| spreads.contains(s))).copied().collect();
+        doc.stories.keys().filter(|id| **id != sid && story_spreads(doc, **id, &spread_of).iter().any(|s| spreads.contains(s))).copied().collect();
     out.sort_by_key(|c| c.0);
     out
 }
 
-fn story_spreads(doc: &Document, sid: StoryId) -> Vec<SpreadRef> {
+fn story_spreads(doc: &Document, sid: StoryId, spread_of: &impl Fn(ItemId) -> Option<SpreadRef>) -> Vec<SpreadRef> {
     let mut out = Vec::new();
     for f in doc.story(sid).map(|s| s.frames.as_slice()).unwrap_or_default() {
-        if let Some(loc) = doc.find(*f)
-            && !out.contains(&loc.spread)
+        if let Some(spread) = spread_of(*f)
+            && !out.contains(&spread)
         {
-            out.push(loc.spread);
+            out.push(spread);
         }
     }
     out

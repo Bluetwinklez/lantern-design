@@ -5,10 +5,11 @@
 //! own story is composed against that placement (page, page side, page rect, baseline grid), so
 //! the host story is composed first.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use lantern_design_doc::{Document, Item, ItemId, SpreadRef, StoryId};
+use lantern_design_doc::{Document, Item, ItemId, ItemLoc, SpreadRef, StoryId};
 use lantern_design_geom::Affine;
 
 use crate::{ComposedStory, FrameText};
@@ -28,16 +29,25 @@ pub struct Placement {
 /// The placements of `sid`'s anchored frames, from their host stories composed by `host`. Each
 /// host is asked for once, however many of the frames it holds.
 pub(crate) fn placements(doc: &Document, sid: StoryId, host: &mut dyn FnMut(StoryId) -> Arc<ComposedStory>) -> Vec<(ItemId, Placement)> {
+    placements_with(doc, sid, &|id| doc.find(id), host)
+}
+
+pub(crate) fn placements_with<L: Borrow<ItemLoc>>(
+    doc: &Document,
+    sid: StoryId,
+    find: &impl Fn(ItemId) -> Option<L>,
+    host: &mut dyn FnMut(StoryId) -> Arc<ComposedStory>,
+) -> Vec<(ItemId, Placement)> {
     let Some(st) = doc.story(sid) else { return Vec::new() };
     let mut anchored = None;
     let mut hosts: HashMap<StoryId, Arc<ComposedStory>> = HashMap::new();
     let mut out = Vec::new();
     for &fid in &st.frames {
-        if doc.find(fid).is_some() {
+        if find(fid).is_some() {
             continue;
         }
         let items = anchored.get_or_insert_with(|| doc.anchored_items());
-        if let Some(p) = locate(doc, items, sid, fid, &mut hosts, host, 0) {
+        if let Some(p) = locate(doc, items, sid, fid, find, &mut hosts, host, 0) {
             out.push((fid, p));
         }
     }
@@ -47,11 +57,13 @@ pub(crate) fn placements(doc: &Document, sid: StoryId, host: &mut dyn FnMut(Stor
 /// Where the host story of `fid`, an anchored frame of story `sid`, places it: in its frames'
 /// anchored objects, footnotes and table cells. A host frame that is itself anchored is placed
 /// the same way first, up to [`MAX_DEPTH`] hosts out. `items` is [`Document::anchored_items`].
-fn locate(
+#[allow(clippy::too_many_arguments)]
+fn locate<L: Borrow<ItemLoc>>(
     doc: &Document,
     items: &[(StoryId, &Item)],
     sid: StoryId,
     fid: ItemId,
+    find: &impl Fn(ItemId) -> Option<L>,
     hosts: &mut HashMap<StoryId, Arc<ComposedStory>>,
     host: &mut dyn FnMut(StoryId) -> Arc<ComposedStory>,
     depth: usize,
@@ -63,15 +75,16 @@ fn locate(
     let owner = items.iter().find_map(|(owner, it)| (it.id == fid).then_some(*owner)).filter(|o| *o != sid)?;
     let cs = hosts.entry(owner).or_insert_with(|| host(owner)).clone();
     cs.frames.iter().find_map(|ft| {
-        if let Some(loc) = doc.find(ft.frame) {
-            let frame = doc.item_at(&loc)?;
-            let xf = in_frame(ft, doc.parent_xf(&loc) * doc.text_xf(frame), fid, 0)?;
+        if let Some(loc) = find(ft.frame) {
+            let loc = loc.borrow();
+            let frame = doc.item_at(loc)?;
+            let xf = in_frame(ft, doc.parent_xf(loc) * doc.text_xf(frame), fid, 0)?;
             return Some(Placement { spread: loc.spread, xf });
         }
         // The host frame is anchored too: find `fid` in it before placing the frame.
         let local = in_frame(ft, Affine::IDENTITY, fid, 0)?;
         let frame = items.iter().find_map(|(_, it)| (it.id == ft.frame).then_some(*it))?;
-        let outer = locate(doc, items, owner, ft.frame, hosts, host, depth + 1)?;
+        let outer = locate(doc, items, owner, ft.frame, find, hosts, host, depth + 1)?;
         Some(Placement { spread: outer.spread, xf: outer.xf * doc.text_xf(frame) * local })
     })
 }
