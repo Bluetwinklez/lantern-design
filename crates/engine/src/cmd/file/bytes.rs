@@ -6,16 +6,23 @@ use lantern_file_formats::Format;
 
 /// The document as `.ldesign` bytes, or an error when it can't be written; never an empty file.
 pub fn to_bytes(d: &Document) -> Result<Vec<u8>> {
-    save_bytes(d, None)
+    save_bytes(d, None, None)
 }
 
-/// [`to_bytes`] with `preview` (PNG bytes) stored as the file's first-page picture.
-fn save_bytes(d: &Document, preview: Option<&[u8]>) -> Result<Vec<u8>> {
+/// Encode native bytes with an optional first-page picture and destination path.
+fn save_bytes(d: &Document, preview: Option<&[u8]>, path: Option<&str>) -> Result<Vec<u8>> {
     #[cfg(test)]
     if FAIL_TO_BYTES.with(std::cell::Cell::get) {
         return Err(EngineError::Other("could not write the document: injected failure".into()));
     }
-    lantern_design_format::save_with_preview(d, preview).map_err(|e| EngineError::Other(format!("could not write the document: {e}")))
+    let bytes = match path {
+        Some(path) => {
+            let mut out = std::io::Cursor::new(Vec::new());
+            lantern_design_format::write_for_path(&mut out, d, preview, std::path::Path::new(path)).map(|()| out.into_inner())
+        }
+        None => lantern_design_format::save_with_preview(d, preview),
+    };
+    bytes.map_err(|e| EngineError::Other(format!("could not write the document: {e}")))
 }
 
 /// Whether an extension is a native document extension, including the legacy aliases.
@@ -79,13 +86,7 @@ pub const LOSSY_IDML_SAVE: &str = "saving as IDML would lose content";
 /// The longer side of the first-page picture saved in the file, in pixels.
 pub(super) const PREVIEW_PX: f64 = 320.0;
 
-/// [`to_bytes`] with a picture of the first page, which the start screen shows next to the file
-/// in its recent files. A page that can't be drawn just leaves the picture out.
-pub(super) fn to_bytes_with_preview(d: &Document, cache: &crate::Cache) -> Result<Vec<u8>> {
-    let png = preview_png(d, cache);
-    save_bytes(d, png.as_deref())
-}
-
+/// A picture of the first page for the recent files list, when the page can be drawn.
 fn preview_png(d: &Document, cache: &crate::Cache) -> Option<Vec<u8>> {
     let preview = d.page_loc(0).and_then(|(si, pi)| {
         let b = d.spreads.get(si)?.pages.get(pi)?.bounds();
@@ -109,7 +110,8 @@ pub(super) fn stream_to_path(
         if FAIL_TO_BYTES.with(std::cell::Cell::get) {
             return Err(std::io::Error::other("could not write the document: injected failure"));
         }
-        lantern_design_format::write(file, d, png.as_deref()).map_err(|e| std::io::Error::other(format!("could not write the document: {e}")))
+        lantern_design_format::write_for_path(file, d, png.as_deref(), std::path::Path::new(path))
+            .map_err(|e| std::io::Error::other(format!("could not write the document: {e}")))
     })
 }
 
@@ -134,7 +136,10 @@ pub fn bytes_for_path(d: &Document, path: &str, cache: &crate::Cache, allow_loss
                 .map_err(|error| EngineError::Other(format!("could not write the document: {error}")))?;
             Ok((bytes, warnings))
         }
-        crate::SaveFormat::LanternDesign => Ok((to_bytes_with_preview(d, cache)?, Vec::new())),
+        crate::SaveFormat::LanternDesign => {
+            let png = preview_png(d, cache);
+            Ok((save_bytes(d, png.as_deref(), Some(path))?, Vec::new()))
+        }
     }
 }
 
@@ -186,10 +191,13 @@ pub fn base64_decode(s: &str) -> Vec<u8> {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod extension_tests {
+    use std::io::{Cursor, Read, Write};
+
     use serde_json::json;
 
-    use super::{is_document, with_document_extension};
+    use super::{Document, is_document, with_document_extension};
     use crate::Session;
+    use crate::cmd::SaveRequest;
 
     #[test]
     fn the_document_extension_is_added_when_missing_or_different() {
@@ -202,16 +210,7 @@ mod extension_tests {
         assert_eq!(with_document_extension("/a/.."), "/a/..");
     }
 
-    #[test]
-    fn legacy_document_opens_and_saves_with_lantern_markers() {
-        use std::io::{Cursor, Read, Write};
-
-        let dir = tempfile::tempdir().unwrap();
-        let legacy = dir.path().join("Brochure.designcraft");
-        let lantern = dir.path().join("Brochure.ldesign");
-        let mut session = Session::new();
-        session.execute("file.new", &json!({"pages": 3})).unwrap();
-
+    fn legacy_document_bytes(doc: &Document) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         zip.start_file("mimetype", stored).unwrap();
@@ -219,8 +218,19 @@ mod extension_tests {
         zip.start_file("meta.json", stored).unwrap();
         zip.write_all(br#"{"format":"designcraft","version":2}"#).unwrap();
         zip.start_file("document.json", stored).unwrap();
-        serde_json::to_writer(&mut zip, session.doc().unwrap().doc.as_ref()).unwrap();
-        let legacy_bytes = zip.finish().unwrap().into_inner();
+        serde_json::to_writer(&mut zip, doc).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn legacy_document_opens_and_saves_with_lantern_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("Brochure.designcraft");
+        let lantern = dir.path().join("Brochure.ldesign");
+        let mut session = Session::new();
+        session.execute("file.new", &json!({"pages": 3})).unwrap();
+
+        let legacy_bytes = legacy_document_bytes(&session.doc().unwrap().doc);
         std::fs::write(&legacy, &legacy_bytes).unwrap();
         assert!(is_document(&legacy_bytes[..128]));
 
@@ -249,6 +259,44 @@ mod extension_tests {
         assert_eq!(reopened.execute("file.save", &json!({})).unwrap()["path"], json!(legacy));
         assert!(lantern_design_format::starts_lantern_design(&std::fs::read(&legacy).unwrap()));
         assert_eq!(std::fs::read(&lantern).unwrap(), bytes);
+    }
+
+    #[test]
+    fn legacy_file_saved_in_place_keeps_its_marker_and_opens() {
+        let mut original = Session::new();
+        original.execute("file.new", &json!({})).unwrap();
+        let legacy_bytes = legacy_document_bytes(&original.doc().unwrap().doc);
+
+        for ext in ["designcraft", "dcdoc", "DesignCraft", "DCDOC"] {
+            for stream in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join(format!("Brochure.{ext}"));
+                std::fs::write(&path, &legacy_bytes).unwrap();
+
+                let mut session = Session::new();
+                session.execute("file.open", &json!({"path": path})).unwrap();
+                session.execute("frame.create", &json!({"rect": [10, 10, 80, 80]})).unwrap();
+
+                let params = json!({});
+                let saved = if stream {
+                    let request = SaveRequest::capture(&mut session, &params, false).unwrap();
+                    request.write().unwrap().finish(&mut session, "file.save", params).unwrap()
+                } else {
+                    session.execute("file.save", &params).unwrap()
+                };
+                assert_eq!(saved["path"], json!(path));
+                let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+                let mut mime = String::new();
+                zip.by_index(0).unwrap().read_to_string(&mut mime).unwrap();
+                assert_eq!(mime, "application/vnd.designcraft+zip", "{ext}, stream={stream}");
+                let meta: serde_json::Value = serde_json::from_reader(zip.by_name("meta.json").unwrap()).unwrap();
+                assert_eq!(meta["format"], "designcraft", "{ext}, stream={stream}");
+
+                let mut reopened = Session::new();
+                reopened.execute("file.open", &json!({"path": path})).unwrap();
+                assert_eq!(reopened.doc().unwrap().doc.spreads[0].items.len(), 1, "{ext}, stream={stream}");
+            }
+        }
     }
 
     #[test]

@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::hash::BuildHasher;
+use std::path::Path;
 use std::sync::Arc;
 
 use lantern_design_doc::package_limits::{MAX_FILE_BYTES, MAX_UNCOMPRESSED_BYTES, check_package};
@@ -30,6 +31,12 @@ const BUNDLE: lantern_document_bundle::Spec<'static> = lantern_document_bundle::
     legacy_assets_field: Some("assetData"),
 };
 
+const LEGACY_BUNDLE: lantern_document_bundle::Spec<'static> = lantern_document_bundle::Spec {
+    mimetype: "application/vnd.designcraft+zip",
+    format_name: "designcraft",
+    ..BUNDLE
+};
+
 /// Whether the ZIP starts with either native format's stored mimetype entry.
 pub fn starts_lantern_design(bytes: &[u8]) -> bool {
     lantern_document_bundle::starts_with_mimetype(bytes, BUNDLE) || lantern_lantern_design_format::starts_lantern_design(bytes)
@@ -53,6 +60,24 @@ pub fn save_with_preview(doc: &Document, preview: Option<&[u8]>) -> Result<Vec<u
 /// [`save_with_preview`] into `out`, so a writer that stops on cancellation stops the write at
 /// its next chunk. Linked assets are stored as their record and proxy only.
 pub fn write<W: std::io::Write + std::io::Seek>(out: &mut W, doc: &Document, preview: Option<&[u8]>) -> Result<(), FormatError> {
+    write_bundle(out, doc, preview, BUNDLE)
+}
+
+/// Write a native document using the legacy package markers for legacy destination extensions.
+pub fn write_for_path<W: std::io::Write + std::io::Seek>(out: &mut W, doc: &Document, preview: Option<&[u8]>, path: &Path) -> Result<(), FormatError> {
+    let bundle = match path.extension().and_then(|ext| ext.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("designcraft") || ext.eq_ignore_ascii_case("dcdoc") => LEGACY_BUNDLE,
+        _ => BUNDLE,
+    };
+    write_bundle(out, doc, preview, bundle)
+}
+
+fn write_bundle<W: std::io::Write + std::io::Seek>(
+    out: &mut W,
+    doc: &Document,
+    preview: Option<&[u8]>,
+    bundle: lantern_document_bundle::Spec<'static>,
+) -> Result<(), FormatError> {
     if let Some(id) = doc.non_finite_item() {
         return Err(FormatError::Unsaveable(format!("object {} has a position or size that is not a finite number", id.0)));
     }
@@ -76,7 +101,7 @@ pub fn write<W: std::io::Write + std::io::Seek>(out: &mut W, doc: &Document, pre
     }
     let assets = owned_assets.iter().map(|(id, mime, data)| lantern_lantern_design_format::Asset { id, mime, data }).collect::<Vec<_>>();
     let proxies = owned_proxies.iter().map(|(id, mime, data)| lantern_lantern_design_format::Asset { id, mime, data }).collect::<Vec<_>>();
-    // Use the shared codec's schema version and the shared ZIP writer with Lantern's markers.
+    // Infer the schema version from the content for either set of markers.
     let value = serde_json::to_value(&compact).map_err(|error| FormatError::Io(error.to_string()))?;
     let version = lantern_lantern_design_format::required_version(&value, &assets);
     let json = serde_json::to_vec_pretty(&value).map_err(|error| FormatError::Io(error.to_string()))?;
@@ -91,7 +116,7 @@ pub fn write<W: std::io::Write + std::io::Seek>(out: &mut W, doc: &Document, pre
         return Err(FormatError::Unsaveable("the document exceeds the package's uncompressed size limit".into()));
     }
     let start = out.stream_position().map_err(|error| FormatError::Io(error.to_string()))?;
-    lantern_document_bundle::write_to(out, &json, version, concat!("Lantern Design ", env!("CARGO_PKG_VERSION")), preview, &assets, &proxies, BUNDLE)?;
+    lantern_document_bundle::write_to(out, &json, version, concat!("Lantern Design ", env!("CARGO_PKG_VERSION")), preview, &assets, &proxies, bundle)?;
     let end = out.stream_position().map_err(|error| FormatError::Io(error.to_string()))?;
     if end.saturating_sub(start) > MAX_FILE_BYTES {
         return Err(FormatError::Unsaveable(format!("encoded file is longer than {MAX_FILE_BYTES} bytes")));
