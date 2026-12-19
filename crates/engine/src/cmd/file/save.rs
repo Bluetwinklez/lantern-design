@@ -35,6 +35,10 @@ pub struct SaveRequest {
     path: String,
     #[cfg(not(target_arch = "wasm32"))]
     rewritten: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    file_stamp: Option<crate::io::FileStamp>,
+    #[cfg(not(target_arch = "wasm32"))]
+    overwrite_stamp: Option<crate::io::FileStamp>,
     cache: Arc<crate::Cache>,
     copy: bool,
     embed: bool,
@@ -68,6 +72,10 @@ impl SaveRequest {
             from: st.path.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             rewritten: requested.is_some_and(|requested| requested != path.as_str()),
+            #[cfg(not(target_arch = "wasm32"))]
+            file_stamp: st.file_stamp,
+            #[cfg(not(target_arch = "wasm32"))]
+            overwrite_stamp: p.get("overwriteStamp").and_then(|stamp| serde_json::from_value(stamp.clone()).ok()),
             path,
             cache: s.cache.clone(),
             copy,
@@ -99,6 +107,25 @@ impl SaveRequest {
             crate::file_access::check_write(&self.path).map_err(EngineError::Other)?;
         }
         let destination = std::path::Path::new(&self.path);
+        #[cfg(not(target_arch = "wasm32"))]
+        let check_destination = {
+            crate::file_access::check_write(destination).map_err(EngineError::Other)?;
+            let path = self.path.as_str();
+            let compare = self.overwrite_stamp.is_some()
+                || (!self.rewritten && self.from.as_deref().is_some_and(|from| crate::io::same_save_path(from, path)));
+            let expected = self.overwrite_stamp.or(self.file_stamp);
+            move || {
+                if compare
+                    && let Some(stamp) = crate::io::destination_stamp(destination)?
+                    && Some(stamp) != expected
+                {
+                    return Err(EngineError::SaveConflict { path: path.to_string(), stamp });
+                }
+                Ok(())
+            }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        check_destination()?;
         let from = self.from.as_deref().map(std::path::Path::new);
         let linked = crate::cmd::native_links::for_destination(&self.doc, from, destination);
         let links_changed = linked.is_some();
@@ -116,21 +143,21 @@ impl SaveRequest {
         let buffered = || -> Result<(u64, Vec<String>)> {
             let (bytes, written) = bytes_for_path(&saved, &self.path, &self.cache, self.allow_loss)?;
             #[cfg(not(target_arch = "wasm32"))]
-            if self.rewritten {
-                crate::io::write_file_with(&self.path, true, |file| std::io::Write::write_all(file, &bytes)).map_err(EngineError::Other)?;
-            } else {
-                crate::io::write_file(&self.path, &bytes).map_err(EngineError::Other)?;
-            }
+            crate::io::write_file_with(destination, self.rewritten, check_destination, |file| std::io::Write::write_all(file, &bytes))?;
+            #[cfg(target_arch = "wasm32")]
+            crate::io::write_file(&self.path, &bytes).map_err(EngineError::Other)?;
             Ok((bytes.len() as u64, written))
         };
         #[cfg(not(target_arch = "wasm32"))]
         let (bytes, written) = if stream && crate::SaveFormat::of_path(&self.path) == crate::SaveFormat::LanternDesign {
-            (super::bytes::stream_to_path(&saved, &self.path, &self.cache, self.rewritten)?, Vec::new())
+            (super::bytes::stream_to_path(&saved, &self.path, &self.cache, self.rewritten, check_destination)?, Vec::new())
         } else {
             buffered()?
         };
         #[cfg(target_arch = "wasm32")]
         let (bytes, written) = buffered()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let file_stamp = crate::io::destination_stamp(destination).ok().flatten();
         warnings.extend(written);
         let doc = (!self.copy).then(|| crate::cmd::native_links::after_save(&saved, destination).map_or(saved, Arc::new));
         let value = json!({"path": self.path, "bytes": bytes, "warnings": warnings});
@@ -141,6 +168,8 @@ impl SaveRequest {
             original: self.doc,
             from: self.from,
             path: self.path,
+            #[cfg(not(target_arch = "wasm32"))]
+            file_stamp,
             doc,
             value,
         })
@@ -155,6 +184,8 @@ pub struct WrittenSave {
     original: Arc<super::Document>,
     from: Option<String>,
     path: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    file_stamp: Option<crate::io::FileStamp>,
     doc: Option<Arc<super::Document>>,
     value: Value,
 }
@@ -168,6 +199,11 @@ impl WrittenSave {
         let matches_snapshot = st.revision == self.revision && Arc::ptr_eq(&st.doc, &self.original);
         let changes_path = self.from.as_deref() != Some(self.path.as_str());
         if !matches_snapshot && (self.doc.is_none() || !changes_path) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if !changes_path && self.doc.is_some() {
+                // The snapshot reached disk even though the live edits are still unsaved.
+                st.file_stamp = self.file_stamp;
+            }
             return None;
         }
         if let Some(doc) = self.doc {
@@ -182,6 +218,10 @@ impl WrittenSave {
                 st.saved_revision = self.revision;
             }
             st.path = Some(self.path.clone());
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                st.file_stamp = self.file_stamp;
+            }
             st.saved_doc = doc;
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -328,7 +368,7 @@ pub(super) fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {
     let path = s.doc()?.path.clone().ok_or_else(|| bad("file.revert", "the document has never been saved"))?;
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let bytes = crate::io::read_file(&path).map_err(EngineError::Other)?;
+        let (bytes, stamp) = crate::io::read_document_file(&path)?;
         let mut d = if super::bytes::detect_format(&path, &bytes) == Some(lantern_file_formats::Format::Idml) {
             crate::cmd::interchange::import_idml_confined(&bytes, Some(std::path::Path::new(&path))).map_err(|e| EngineError::Other(e.to_string()))?
         } else {
@@ -342,6 +382,7 @@ pub(super) fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {
         let recovery_dir = s.recovery_dir.clone();
         let index = s.active_index().ok_or(EngineError::NoDocument)?;
         let mut fresh = DocState::new(d, Some(path.clone()));
+        fresh.file_stamp = Some(stamp);
         fresh.fonts = fonts;
         fresh.uid = uid;
         crate::cmd::native_links::start(&mut fresh, links);

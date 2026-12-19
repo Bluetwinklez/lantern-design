@@ -1,6 +1,16 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 /// English → [German, French, Spanish, Japanese, Simplified Chinese].
 pub(super) const TABLE: &[(&str, [&str; 5])] = &[
+    (
+        "“{file}” changed on disk. Do you want to replace it?",
+        [
+            "„{file}“ wurde auf dem Datenträger geändert. Möchten Sie die Datei ersetzen?",
+            "Le fichier « {file} » a été modifié sur le disque. Voulez-vous le remplacer ?",
+            "El archivo «{file}» ha cambiado en el disco. ¿Quieres reemplazarlo?",
+            "「{file}」はディスク上で変更されました。置き換えますか？",
+            "磁盘上的“{file}”已更改。是否替换该文件？",
+        ],
+    ),
     ("outside package", ["außerhalb des Pakets", "hors du paquet", "fuera del paquete", "パッケージ外", "位于包外"]),
     (
         "Import PDF Settings…",

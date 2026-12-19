@@ -4,6 +4,7 @@
 //! product's localization was used). Phrases shared with the MIT OR Apache-2.0 Czech catalogs of
 //! the Lantern siblings (Lantern Vector, Lantern Photo) are kept identical; see ASSETS.md for sources.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("“{file}” changed on disk. Do you want to replace it?", "Soubor „{file}“ byl na disku změněn. Chcete ho nahradit?"),
     ("outside package", "mimo balíček"),
     ("Import PDF Settings…", "Importovat nastavení PDF…"),
     ("Export PDF Settings…", "Exportovat nastavení PDF…"),

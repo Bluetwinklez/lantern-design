@@ -3,6 +3,7 @@
 //! Common phrases are adapted from the MIT OR Apache-2.0 Lantern sibling catalogs
 //! (Lantern Vector, Lantern Photo, Lantern Word and Lantern Deck); see ASSETS.md for pinned sources.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("“{file}” changed on disk. Do you want to replace it?", "Файл «{file}» змінено на диску. Бажаєте замінити його?"),
     ("outside package", "поза пакетом"),
     ("Import PDF Settings…", "Імпортувати параметри PDF…"),
     ("Export PDF Settings…", "Експортувати параметри PDF…"),

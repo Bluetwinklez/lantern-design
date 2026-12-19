@@ -3,6 +3,7 @@
 //! Swedish software vocabulary; no other catalog and no proprietary localisation was used.
 //! AI-drafted with Claude Code; spot-checked by a native Swedish speaker, not every string reviewed.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("“{file}” changed on disk. Do you want to replace it?", "Filen ”{file}” har ändrats på disken. Vill du ersätta den?"),
     ("outside package", "utanför paketet"),
     ("Import PDF Settings…", "Importera PDF-inställningar…"),
     ("Export PDF Settings…", "Exportera PDF-inställningar…"),

@@ -51,6 +51,9 @@ pub enum EngineError {
     NoDocument,
     #[error("{0}")]
     Other(String),
+    #[cfg(not(target_arch = "wasm32"))]
+    #[error("{path}: the file changed on disk since it was opened or saved")]
+    SaveConflict { path: String, stamp: io::FileStamp },
     /// A command panicked; the guard kept the document (a bug: please report it).
     #[error("internal error in `{0}` (the document was kept as it was): {1}")]
     Internal(String, String),
@@ -94,6 +97,7 @@ pub struct DocState {
     pub selection: Selection,
     pub history: History,
     pub path: Option<String>,
+    pub(crate) file_stamp: Option<io::FileStamp>,
     /// Names the document state for caches keyed `(uid, revision)` (see
     /// [`DocState::bump_revision`]).
     pub revision: u64,
@@ -164,6 +168,7 @@ impl DocState {
             selection: Selection::default(),
             history: History { limit: 1000, ..Default::default() },
             path,
+            file_stamp: None,
             revision,
             saved_revision: revision,
             active_layer,

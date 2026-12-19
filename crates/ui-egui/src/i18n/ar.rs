@@ -1,6 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! Original Arabic interface translations, stored in logical Unicode order.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("“{file}” changed on disk. Do you want to replace it?", "تغيّر الملف «{file}» على القرص. هل تريد استبداله؟"),
     ("outside package", "خارج الحزمة"),
     ("Import PDF Settings…", "استيراد إعدادات PDF…"),
     ("Export PDF Settings…", "تصدير إعدادات PDF…"),

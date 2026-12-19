@@ -4,6 +4,7 @@
 //! Further terminology and in-context UI review is welcome.
 //! Uncatalogued keys fall back to English.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("“{file}” changed on disk. Do you want to replace it?", "A(z) „{file}” fájl megváltozott a lemezen. Lecseréli?"),
     ("outside package", "a csomagon kívül"),
     ("Import PDF Settings…", "PDF-beállítások importálása…"),
     ("Export PDF Settings…", "PDF-beállítások exportálása…"),

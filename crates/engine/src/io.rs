@@ -121,7 +121,7 @@ fn open_read(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 /// The whole of the regular file at `path`, at most [`MAX_FILE_BYTES`] (the path checked already).
-fn read_whole(path: &Path) -> std::io::Result<Vec<u8>> {
+fn read_whole(path: &Path) -> std::io::Result<(Vec<u8>, FileStamp)> {
     use std::io::Read;
     if !std::fs::metadata(path)?.is_file() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
@@ -139,7 +139,25 @@ fn read_whole(path: &Path) -> std::io::Result<Vec<u8>> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("longer than {MAX_FILE_BYTES} bytes")));
     }
-    Ok(bytes)
+    Ok((bytes, FileStamp::from_metadata(&meta)))
+}
+
+/// The length and last modification time of the file that supplied a document's bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct FileStamp {
+    len: u64,
+    // Sign, seconds and nanoseconds from the epoch, including for pre-epoch timestamps.
+    modified: Option<(bool, u64, u32)>,
+}
+
+impl FileStamp {
+    fn from_metadata(meta: &Metadata) -> Self {
+        let modified = meta.modified().ok().map(|time| match time.duration_since(std::time::UNIX_EPOCH) {
+            Ok(d) => (false, d.as_secs(), d.subsec_nanos()),
+            Err(e) => (true, e.duration().as_secs(), e.duration().subsec_nanos()),
+        });
+        Self { len: meta.len(), modified }
+    }
 }
 
 /// The bytes of the file at `path`, inside the automation read root when there is one.
@@ -151,10 +169,38 @@ pub fn read_file(path: impl AsRef<Path>) -> Result<Vec<u8>, String> {
 /// [`read_file`] with the file system's own error, for callers that tell "missing" from other
 /// failures. A refused path is a `PermissionDenied` error carrying the roots' message.
 pub fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
-    let path = path.as_ref();
+    read_stamped(path.as_ref()).map(|(bytes, _)| bytes)
+}
+
+fn read_stamped(path: &Path) -> std::io::Result<(Vec<u8>, FileStamp)> {
     touch(path);
     crate::file_access::check_read(path).map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e))?;
     read_whole(path)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_document_file(path: &str) -> crate::Result<(Vec<u8>, FileStamp)> {
+    read_stamped(Path::new(path)).map_err(|e| crate::EngineError::Other(format!("{path}: {e}")))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn same_save_path(from: &str, to: &str) -> bool {
+    from == to
+        || (crate::file_access::check_write(from).is_ok()
+            && std::fs::canonicalize(from).is_ok_and(|from| std::fs::canonicalize(to).is_ok_and(|to| from == to)))
+}
+
+/// The stamp of a write destination after its write-root check. A missing destination can be
+/// created. Other metadata errors stop the save.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn destination_stamp(path: &Path) -> crate::Result<Option<FileStamp>> {
+    crate::file_access::check_write(path).map_err(crate::EngineError::Other)?;
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(Some(FileStamp::from_metadata(&meta))),
+        Ok(_) => Err(crate::EngineError::Other(format!("{}: not a regular file", path.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(crate::EngineError::Other(format!("{}: {e}", path.display()))),
+    }
 }
 
 /// [`read`] that stops past `cap` bytes: at most `cap + 1` bytes are read, so a device or a file
@@ -215,21 +261,27 @@ pub fn write_file(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), String> {
 pub(crate) fn write_file_with(
     path: impl AsRef<Path>,
     rewritten: bool,
+    check_destination: impl FnOnce() -> crate::Result<()>,
     fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> Result<u64, String> {
+) -> crate::Result<u64> {
     let path = path.as_ref();
     touch(path);
-    crate::file_access::check_write(path)?;
+    crate::file_access::check_write(path).map_err(crate::EngineError::Other)?;
     let mut bytes = 0;
+    let mut conflict = None;
     let stage = |file: &mut std::fs::File| {
         fill(file)?;
         bytes = file.metadata()?.len();
         if bytes > MAX_FILE_BYTES {
             return Err(std::io::Error::other(format!("could not write the document: encoded file is longer than {MAX_FILE_BYTES} bytes")));
         }
+        if let Err(e) = check_destination() {
+            conflict = Some(e);
+            return Err(std::io::Error::other("the save destination changed"));
+        }
         Ok(())
     };
-    if rewritten {
+    let written = if rewritten {
         (|| -> std::io::Result<()> {
             let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
             let mut builder = tempfile::Builder::new();
@@ -248,8 +300,11 @@ pub(crate) fn write_file_with(
         })()
     } else {
         crate::atomic::write_atomic_with(path, stage)
+    };
+    if let Some(e) = conflict {
+        return Err(e);
     }
-    .map_err(|e| format!("{}: {e}", path.display()))?;
+    written.map_err(|e| crate::EngineError::Other(format!("{}: {e}", path.display())))?;
     Ok(bytes)
 }
 

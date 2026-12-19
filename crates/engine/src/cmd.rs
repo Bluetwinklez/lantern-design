@@ -424,6 +424,7 @@ impl ExportSnapshot {
             selection: st.selection.clone(),
             history: crate::History::default(),
             path: st.path.clone(),
+            file_stamp: st.file_stamp,
             revision: st.revision,
             saved_revision: st.saved_revision,
             saved_doc: st.saved_doc.clone(),

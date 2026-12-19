@@ -76,6 +76,8 @@ enum Step {
     Save { ext: Option<String>, then: Then },
     /// The replace-file question about `path`: Yes runs `then` with it.
     Replace { path: String, then: Then },
+    /// A save stopped because the backing file changed. Yes retries that save.
+    SaveConflict { path: String, then: Then },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -308,6 +310,7 @@ impl DesignApp {
                     }
                 }
                 (Step::Replace { path, then }, Answer::Message(MessageResult::Yes)) => self.saved_to(Held { doc, dialog, then, path }),
+                (Step::SaveConflict { path, then }, Answer::Message(MessageResult::Yes)) => self.continue_in(Held { doc, dialog, then, path }),
                 // Cancel, or No to replacing the file: nothing happens.
                 _ => {}
             }
@@ -330,6 +333,25 @@ impl DesignApp {
         self.asked.push(key.clone());
         let path = path.to_string_lossy().to_string();
         self.file_dialogs.ask_message(message, Asked { key, dialog, step: Step::Replace { path, then } });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn ask_save_conflict(&mut self, uid: u64, path: String, then: Then) {
+        let lang = &self.ui.language;
+        let message = lantern_dialogs::Message {
+            level: lantern_dialogs::MessageLevel::Warning,
+            title: crate::i18n::tr(lang, "Warning").to_string(),
+            description: crate::i18n::tr(lang, "“{file}” changed on disk. Do you want to replace it?").replace("{file}", &path),
+            buttons: lantern_dialogs::MessageButtons::YesNo,
+        };
+        let key = AskKey { request: lantern_dialogs::Request::Message(message.clone()), doc: Some(uid), origin: std::panic::Location::caller() };
+        if self.asked.contains(&key) {
+            self.file_dialogs.raise();
+            return;
+        }
+        let dialog = self.ui.dialog.as_ref().map(|d| d.id.clone());
+        self.asked.push(key.clone());
+        self.file_dialogs.ask_message(message, Asked { key, dialog, step: Step::SaveConflict { path, then } });
     }
 
     /// A save path chosen: its folder is where the next save dialog starts.

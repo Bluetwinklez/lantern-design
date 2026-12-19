@@ -13,12 +13,12 @@ use lantern_design_engine::cmd::ReadDocument;
 use super::{DesignApp, Value, json};
 
 /// A native file job gets the caller's file roots and wakes egui when it has an answer.
-pub(crate) fn spawn_file_job<T: Send + 'static>(
+pub(crate) fn spawn_file_job<T: Send + 'static, E: Send + 'static>(
     name: &str,
     wake: Option<egui::Context>,
-    panic_message: String,
-    job: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> std::io::Result<Receiver<Result<T, String>>> {
+    panic_error: E,
+    job: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> std::io::Result<Receiver<Result<T, E>>> {
     let (send, receive) = std::sync::mpsc::channel();
     let roots = lantern_design_engine::file_access::current();
     std::thread::Builder::new().name(name.into()).spawn(move || {
@@ -27,7 +27,7 @@ pub(crate) fn spawn_file_job<T: Send + 'static>(
             Some(roots) => confine(Some(roots), job),
             None => unconfined(job),
         }))
-        .unwrap_or(Err(panic_message));
+        .unwrap_or(Err(panic_error));
         let _ = send.send(result);
         if let Some(ctx) = wake {
             ctx.request_repaint();

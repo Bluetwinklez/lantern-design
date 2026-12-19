@@ -552,16 +552,15 @@ pub(crate) fn open_idml(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let Some(path) = str_param(p, "path") else { return Err(bad("file.openIdml", "missing `path` or `base64`")) };
     #[cfg(not(target_arch = "wasm32"))]
-    let b = crate::io::read_file(path).map_err(EngineError::Other)?;
+    let (bytes, stamp) = crate::io::read_document_file(path)?;
     #[cfg(target_arch = "wasm32")]
-    let b: Vec<u8> = Vec::new();
-    open_idml_file(s, b, path)
-}
-
-/// Open the IDML or InDesign file at `path`, whose content is `bytes`: titled by its file name,
-/// with the fonts in the `Document Fonts` folder beside it.
-pub(crate) fn open_idml_file(s: &mut Session, bytes: Vec<u8>, path: &str) -> Result<Value> {
-    Ok(prepare_idml_file(bytes, path)?.install(s, Some(path)))
+    let bytes = Vec::new();
+    let mut prepared = prepare_idml_file(bytes, path)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        prepared.state.file_stamp = Some(stamp);
+    }
+    Ok(prepared.install(s, Some(path)))
 }
 
 pub(crate) fn prepare_idml_file(bytes: Vec<u8>, path: &str) -> Result<PreparedInterchange> {
@@ -634,6 +633,9 @@ impl PreparedInterchange {
             _ => None,
         };
         self.state.path = path;
+        if self.state.path.is_none() {
+            self.state.file_stamp = None;
+        }
         let i = s.add_prepared_document(*self.state);
         json!({"index": i, "documentFonts": self.faces, "warnings": self.warnings, "warningItems": self.warning_items})
     }

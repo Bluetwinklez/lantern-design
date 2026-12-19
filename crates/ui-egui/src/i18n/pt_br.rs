@@ -2,6 +2,7 @@
 //! Original Brazilian Portuguese interface translations, written from the English source
 //! using ordinary Brazilian Portuguese computing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("“{file}” changed on disk. Do you want to replace it?", "O arquivo “{file}” foi alterado no disco. Deseja substituí-lo?"),
     ("outside package", "fora do pacote"),
     ("Import PDF Settings…", "Importar configurações de PDF…"),
     ("Export PDF Settings…", "Exportar configurações de PDF…"),

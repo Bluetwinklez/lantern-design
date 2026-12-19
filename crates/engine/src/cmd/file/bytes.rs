@@ -101,16 +101,21 @@ fn preview_png(d: &Document, cache: &crate::Cache) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn stream_to_path(d: &Document, path: &str, cache: &crate::Cache, rewritten: bool) -> Result<u64> {
+pub(super) fn stream_to_path(
+    d: &Document,
+    path: &str,
+    cache: &crate::Cache,
+    rewritten: bool,
+    check_destination: impl FnOnce() -> Result<()>,
+) -> Result<u64> {
     let png = preview_png(d, cache);
-    crate::io::write_file_with(path, rewritten, |file| {
+    crate::io::write_file_with(path, rewritten, check_destination, |file| {
         #[cfg(test)]
         if FAIL_TO_BYTES.with(std::cell::Cell::get) {
             return Err(std::io::Error::other("could not write the document: injected failure"));
         }
         lantern_design_format::write(file, d, png.as_deref()).map_err(|e| std::io::Error::other(format!("could not write the document: {e}")))
     })
-    .map_err(EngineError::Other)
 }
 
 /// The bytes a save to `path` writes: an IDML package (images embedded) for a `.idml` name, else

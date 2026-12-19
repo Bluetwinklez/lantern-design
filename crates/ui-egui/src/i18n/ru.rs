@@ -4,6 +4,7 @@
 //! The translations are our own; counted nouns are genitive plurals because the caption puts the
 //! category before the number ("страниц: 5"), see `count_label`.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("“{file}” changed on disk. Do you want to replace it?", "Файл «{file}» изменился на диске. Заменить его?"),
     ("outside package", "вне пакета"),
     ("Import PDF Settings…", "Импортировать настройки PDF…"),
     ("Export PDF Settings…", "Экспортировать настройки PDF…"),

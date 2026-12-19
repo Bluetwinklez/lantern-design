@@ -2,6 +2,7 @@
 //! Original Italian interface translations, written from the English source
 //! using ordinary Italian desktop-publishing vocabulary.
 pub(super) const TABLE: &[(&str, &str)] = &[
+    ("“{file}” changed on disk. Do you want to replace it?", "Il file «{file}» è stato modificato sul disco. Vuoi sostituirlo?"),
     ("outside package", "fuori dal pacchetto"),
     ("Import PDF Settings…", "Importa impostazioni PDF…"),
     ("Export PDF Settings…", "Esporta impostazioni PDF…"),

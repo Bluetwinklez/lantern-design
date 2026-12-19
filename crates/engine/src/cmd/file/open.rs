@@ -131,7 +131,7 @@ pub fn read_document(path: &str, cancel: &std::sync::atomic::AtomicBool) -> Resu
     if let Some(e) = cancelled() {
         return Err(e);
     }
-    let bytes = crate::io::read_file(path).map_err(EngineError::Other)?;
+    let (bytes, stamp) = crate::io::read_document_file(path)?;
     if let Some(e) = cancelled() {
         return Err(e);
     }
@@ -142,7 +142,8 @@ pub fn read_document(path: &str, cancel: &std::sync::atomic::AtomicBool) -> Resu
         matches!(super::bytes::detect_format("", &bytes), Some(lantern_file_formats::Format::LanternDesign | lantern_file_formats::Format::LanternDesignJson));
     let legacy = (format == Some(lantern_file_formats::Format::Indd) && !native).then(|| load_bytes(&bytes).ok()).flatten();
     if format == Some(lantern_file_formats::Format::Idml) || (!native && format == Some(lantern_file_formats::Format::Indd) && legacy.is_none()) {
-        let prepared = crate::cmd::interchange::prepare_idml_file(bytes, path)?;
+        let mut prepared = crate::cmd::interchange::prepare_idml_file(bytes, path)?;
+        prepared.state.file_stamp = Some(stamp);
         if let Some(e) = cancelled() {
             return Err(e);
         }
@@ -170,6 +171,7 @@ pub fn read_document(path: &str, cancel: &std::sync::atomic::AtomicBool) -> Resu
         return Err(e);
     }
     let mut state = DocState::new(d, Some(path.to_string()));
+    state.file_stamp = Some(stamp);
     state.fonts = fonts;
     state.prepare_anchored_items();
     let checks = crate::cmd::native_links::start(&mut state, links);

@@ -5,7 +5,8 @@
 //! there as unsaved documents that remember where they were saved.
 //!
 //! A recovery entry is `<uid>.designcraft` (the document) plus `<uid>.json` (`{"path", "title",
-//! "saved"}`: the original file, the title, and when it was written).
+//! "saved", "fileStamp"}`: the original file, the title, when it was written, and the original
+//! file's stamp at the last open or save).
 //!
 //! Document uids start at 1 in every process, so each running app keeps its entries in a folder
 //! of its own in the recovery folder (`run_dir`) and holds the lock in it for as long as it runs.
@@ -712,6 +713,7 @@ struct Snapshot {
     /// The document as it was when the write started (data-merge previews save the unfilled one).
     doc: std::sync::Arc<lantern_design_doc::Document>,
     path: Option<String>,
+    file_stamp: Option<crate::io::FileStamp>,
     title: String,
     /// Whether this run may replace an entry already in the folder.
     own: bool,
@@ -763,6 +765,7 @@ impl Snapshot {
             uid: d.uid,
             doc,
             path: d.path.clone(),
+            file_stamp: d.file_stamp,
             title: d.title(),
             // An entry this run did not write is never replaced, even one made since it checked.
             own: access.owns(d.uid),
@@ -852,7 +855,7 @@ fn write_snapshot(entry: &Snapshot, cancelled: impl Fn() -> bool) -> Written {
         Err(e) if landed.get() => return Written { published: true, error: Some(e) },
         Err(e) => return Written { published: false, error: Some(e) },
     }
-    let metadata = json!({"path": entry.path, "title": entry.title, "saved": lantern_design_doc::vars::now()});
+    let metadata = json!({"path": entry.path, "title": entry.title, "saved": lantern_design_doc::vars::now(), "fileStamp": entry.file_stamp});
     // A cancel after the primary landed removes it; the metadata must not be left without it.
     let bytes = metadata.to_string();
     let error = publish_recovery_written(
@@ -1801,6 +1804,11 @@ fn open_with_publisher(s: &mut Session, dir: &Path, mut publish: impl FnMut(&Pat
         // Linked files are found as the document's own open finds them; nothing becomes a link.
         let links = crate::cmd::native_links::resolve(&mut d, path.as_deref().map(Path::new), false);
         let mut st = DocState::new(d, path);
+        if st.path.is_some() {
+            // Old checkpoints have no baseline. Never take a fresh stamp of a file that may
+            // already have changed since the checkpointed document was opened.
+            st.file_stamp = meta.get("fileStamp").and_then(|stamp| serde_json::from_value(stamp.clone()).ok());
+        }
         crate::cmd::native_links::start(&mut st, links);
         reserve_uid(&mut st, &mut occupied)?;
         st.recovery_entries.push((dir.to_path_buf(), uid));
@@ -1824,7 +1832,7 @@ fn open_with_publisher(s: &mut Session, dir: &Path, mut publish: impl FnMut(&Pat
                 Ok(()) => {
                     target.record(state.uid);
                     state.recovery_entries.push((destination.clone(), state.uid));
-                    let meta = json!({"path": state.path, "title": state.title(), "saved": lantern_design_doc::vars::now()});
+                    let meta = json!({"path": state.path, "title": state.title(), "saved": lantern_design_doc::vars::now(), "fileStamp": state.file_stamp});
                     match publish(&metadata, meta.to_string().as_bytes()) {
                         Ok(()) => {
                             discard(dir, uid, owner);
