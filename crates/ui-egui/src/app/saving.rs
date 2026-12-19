@@ -48,7 +48,10 @@ impl DesignApp {
             self.after_engine();
             return match result {
                 Ok(result) if id == "file.saveACopy" => Ok(result),
-                Ok(_) => (completion.after)(self),
+                Ok(result) => {
+                    self.offer_legacy_recent_removal(id, completion.source, &result);
+                    (completion.after)(self)
+                }
                 Err(EngineError::SaveConflict { path, stamp }) => Ok(self.confirm_save_conflict(completion, path, stamp)),
                 Err(error) => {
                     let message = engine_error(&self.ui.language, &error);
@@ -103,14 +106,15 @@ impl DesignApp {
             }
             other => other,
         };
-        let SaveCompletion { uid, id, params, after, .. } = completion;
+        let SaveCompletion { uid, id, params, after, source, .. } = completion;
         let result = result.map_err(|error| engine_error(&self.ui.language, &error)).and_then(|written| {
             written
                 .finish(&mut self.session, id, params)
                 .ok_or_else(|| tr(&self.ui.language, "The file was written, but the document changed while saving").to_string())
         });
         match result {
-            Ok(_) => {
+            Ok(result) => {
+                self.offer_legacy_recent_removal(id, source, &result);
                 self.status(String::new());
                 self.after_engine();
                 if let Err(e) = after(self) {
@@ -123,6 +127,29 @@ impl DesignApp {
                 }
                 self.status(e);
             }
+        }
+    }
+
+    fn offer_legacy_recent_removal(&mut self, id: &str, source: Option<String>, result: &Value) {
+        let extension = |path: &str| {
+            std::path::Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(lantern_design_engine::SaveFormat::LanternDesign.extension()))
+        };
+        if id == "file.saveAs"
+            && result["path"].as_str().is_some_and(extension)
+            && let Some(source) = source
+            && !extension(&source)
+            && std::path::Path::new(&source).extension().and_then(|ext| ext.to_str()).is_some_and(lantern_design_engine::cmd::is_native_extension)
+            && self.session.prefs.recent_files.contains(&source)
+        {
+            self.legacy_recent_to_remove = Some(source);
+        }
+    }
+
+    pub(crate) fn remove_legacy_recent(&mut self) {
+        if let Some(path) = self.legacy_recent_to_remove.take() {
+            self.session.prefs.recent_files.retain(|recent| recent != &path);
         }
     }
 
@@ -153,6 +180,25 @@ mod tests {
     use lantern_design_engine::Session;
 
     use super::*;
+
+    #[test]
+    fn save_as_offers_to_remove_only_the_original_legacy_recent_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("Layout.designcraft");
+        let current = dir.path().join("Layout.ldesign");
+        let mut app = DesignApp::new(Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let serialized = app.run("file.serialize", json!({})).unwrap();
+        std::fs::write(&legacy, lantern_design_engine::cmd::base64_decode(serialized["base64"].as_str().unwrap())).unwrap();
+        app.run("file.open", json!({"path": legacy})).unwrap();
+        app.run("app.saveDialog", json!({"path": current})).unwrap();
+        assert_eq!(app.legacy_recent_to_remove.as_deref(), legacy.to_str());
+        assert!(app.session.prefs.recent_files.iter().any(|path| Some(path.as_str()) == legacy.to_str()));
+
+        app.remove_legacy_recent();
+        assert_eq!(app.session.prefs.recent_files.iter().map(String::as_str).collect::<Vec<_>>(), [current.to_str().unwrap()]);
+        assert!(legacy.is_file());
+    }
 
     fn finish_save_worker(app: &mut DesignApp) {
         let ctx = egui::Context::default();

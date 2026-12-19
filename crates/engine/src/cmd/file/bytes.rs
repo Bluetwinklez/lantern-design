@@ -159,7 +159,10 @@ pub fn from_bytes(b: &[u8]) -> Result<Document> {
 /// Read `.ldesign` bytes and repair what a hand-edited file can get wrong without failing the
 /// open, with a warning for each repair.
 pub(super) fn load_bytes(b: &[u8]) -> Result<(Document, Vec<String>)> {
-    let mut d = lantern_design_format::load(b).map_err(|e| EngineError::Other(e.to_string()))?;
+    let mut d = lantern_design_format::load(b).map_err(|error| match error {
+        lantern_design_format::LoadError::Format(error) => EngineError::Other(error.to_string()),
+        lantern_design_format::LoadError::DamagedDocument(reason) => EngineError::DamagedDocument { reason: reason.to_string() },
+    })?;
     let warnings = d.fix_parent_bases();
     Ok((d, warnings))
 }

@@ -54,6 +54,8 @@ pub enum EngineError {
     NoDocument,
     #[error("{0}")]
     Other(String),
+    #[error("Damaged document: {reason}")]
+    DamagedDocument { reason: String },
     #[error("{path} can't be found: it was moved, renamed or deleted, or its disk isn't connected")]
     RecentFileMissing { path: String },
     #[cfg(not(target_arch = "wasm32"))]

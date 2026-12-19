@@ -40,6 +40,10 @@ pub fn shortcuts(app: &mut DesignApp, ctx: &egui::Context) {
     }
     let typing = app.session.wants_text();
     let keys = ctx.input_mut(|i| take_keys(app, i, typing));
+    #[cfg(not(target_arch = "wasm32"))]
+    if keys.escape && keys.hits.is_empty() && keys.presentation.is_empty() && !typing {
+        app.cancel_first_opening(ctx);
+    }
     run_keys(app, ctx, keys, typing);
 }
 

@@ -2,7 +2,7 @@
 //! Opening documents and crash recovery without stopping the UI. A file is read and parsed on a worker
 //! thread ([`lantern_design_engine::cmd::read_document`]), and `file.open` opens what it read on a
 //! later frame. A large file with embedded images takes seconds to read; the status line says
-//! which file is opening, and Esc stops waiting for it.
+//! which files are opening and lets the user cancel them individually.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -128,6 +128,7 @@ impl DesignApp {
 
     fn recovery_open_error(&mut self, error: &str) {
         log::warn!("could not open recovery data: {error}");
+        self.recovery_error = Some(error.to_owned());
         self.status_error("Recover Documents", error);
     }
 
@@ -163,16 +164,49 @@ impl DesignApp {
         }
     }
 
-    /// Open the files whose reads are done, in the order they were asked for, and stop waiting
-    /// for all of them on Esc. Repaints at a low rate while reads run, so the status line stays.
+    /// Show pending files and let the user cancel a particular read from its button.
+    pub(crate) fn opening_controls(&mut self, ui: &mut egui::Ui) {
+        let Some(first) = self.opening.first() else { return };
+        let lang = &self.ui.language;
+        let label = tr(lang, "Opening {name}…").replace("{name}", &first.name);
+        let mut cancelled = None;
+        crate::menus::menu_button(ui, label, |ui| {
+            for (index, opening) in self.opening.iter().enumerate() {
+                let label = tr(lang, "Cancel opening {name}").replace("{name}", &opening.name);
+                if ui.button(label).on_hover_text(&opening.path).clicked() {
+                    cancelled = Some(index);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(index) = cancelled {
+            self.cancel_opening(index);
+        }
+    }
+
+    fn cancel_opening(&mut self, index: usize) {
+        // Dropping this read tells its worker to stop.
+        self.opening.remove(index);
+        self.status(tr(&self.ui.language, "Opening cancelled"));
+    }
+
+    pub(crate) fn cancel_first_opening(&mut self, ctx: &egui::Context) {
+        // The start screen has no canvas tool or selection competing for Escape.
+        if !self.opening.is_empty()
+            && self.session.active().is_none()
+            && self.quitting.is_none()
+            && !crate::panel_docking::modal_open(self)
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.memory(|m| m.focused().is_none())
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.cancel_opening(0);
+        }
+    }
+
+    /// Open the files whose reads are done, in the order they were asked for.
     pub(crate) fn poll_opening(&mut self, ctx: &egui::Context) {
         if self.opening.is_empty() {
-            return;
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            // Dropping them tells their workers to stop.
-            self.opening.clear();
-            self.status(tr(&self.ui.language, "Opening cancelled"));
             return;
         }
         let mut done = Vec::new();
@@ -224,6 +258,37 @@ impl DesignApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escape_during_a_document_open_leaves_other_files_queued() {
+        let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let mut workers = Vec::new();
+        for name in ["First", "Second"] {
+            let (send, read) = std::sync::mpsc::channel();
+            let cancel = Arc::new(AtomicBool::new(false));
+            app.opening.push(Opening { path: name.into(), name: name.into(), cancel: cancel.clone(), read });
+            workers.push((send, cancel));
+        }
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui(egui::RawInput { events: vec![escape], ..Default::default() }, |ui| {
+            app.poll_opening(ui.ctx());
+            app.cancel_first_opening(ui.ctx());
+            assert!(ui.input(|i| i.key_pressed(egui::Key::Escape)));
+        });
+        assert_eq!(app.opening.len(), 2);
+        app.cancel_opening(1);
+        assert_eq!(app.opening[0].name, "First");
+        assert!(!workers[0].1.load(Ordering::Relaxed));
+        assert!(workers[1].1.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn startup_recovery_keeps_the_live_tab_and_transfers_checkpoint_ownership() {

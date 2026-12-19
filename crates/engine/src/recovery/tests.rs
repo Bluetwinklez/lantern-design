@@ -16,6 +16,27 @@ fn dirty_session() -> Session {
 }
 
 #[test]
+fn recovery_list_reports_a_checkpoint_left_by_a_failed_move() {
+    let root = tempfile::tempdir().unwrap();
+    let own = run_dir(root.path()).unwrap();
+    let old = root.path().join("run-ended");
+    secure_recovery_dir(&old).unwrap();
+    drop(new_lock(&old).unwrap());
+    let session = dirty_session();
+    assert_eq!(save(&session, &old).unwrap(), 1);
+    let uid = session.doc().unwrap().uid;
+    move_entries(&old, &root.path().join("missing-destination"));
+    assert!(files(&old, uid).0.is_file());
+
+    let mut reader = Session::new();
+    reader.recovery_dir = Some(own);
+    let entries = reader.execute("file.recovery.list", &json!({})).unwrap();
+    assert_eq!(entries.as_array().unwrap().len(), 1);
+    assert_eq!(entries[0]["uid"], json!(uid));
+    assert_eq!(entries[0]["dir"], json!(old));
+}
+
+#[test]
 fn recovers_unsaved_documents() {
     let dir = std::env::temp_dir().join(format!("dc-recovery-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

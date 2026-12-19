@@ -62,9 +62,9 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(json!({"editorialNotes": lost.editorial_notes, "endnotes": lost.endnotes}))
         }),
         cmd!(noundo "file.revert", "Revert", ["File"], None, "{} — back to the last saved version (not undoable)", can_revert, file_revert),
-        cmd!(query "file.recovery.list", "Recovery Data", [], None, "{dir?} → [{uid, path, title, saved}] unsaved documents left by a crash (default: the session's recovery folder)", always, |s, p| {
+        cmd!(query "file.recovery.list", "Recovery Data", [], None, "{dir?} → [{uid, path, title, saved, dir?}] unsaved documents left by a crash (default: the session's recovery folder). An entry left in another folder includes its source dir.", always, |s, p| {
             let dir = recovery_dir(s, p, FolderAccess::Read)?;
-            Ok(Value::Array(crate::recovery::list(&dir).into_iter().map(|(uid, mut m)| { m["uid"] = json!(uid); m }).collect()))
+            Ok(Value::Array(crate::recovery::list_for_command(&dir, p["dir"].is_string())))
         }),
         cmd!(noundo "file.recovery.save", "Save Recovery Data", [], None,
             "{dir?, background?} — write every unsaved document to the recovery folder (the app does this on a timer; `background` queues the writes and returns at once) → {saved} or {queued}",

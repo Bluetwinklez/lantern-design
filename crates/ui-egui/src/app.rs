@@ -124,6 +124,12 @@ impl DesignApp {
             last_time: now,
             last_recovery: now,
             recovery_writing: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            recovery_error: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            recovery_batch: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            legacy_recent_to_remove: None,
             egui_ctx: None,
             in_control: false,
             object_clip_text: None,

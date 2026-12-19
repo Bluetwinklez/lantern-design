@@ -65,6 +65,21 @@ fn save_uncompacted(d: &Document) -> Vec<u8> {
 }
 
 #[test]
+fn invalid_native_document_reports_damage_with_the_validation_reason() {
+    use lantern_design_doc::{ItemId, Story, StoryId};
+
+    let mut doc = Document::new(&NewDocument::default());
+    let id = StoryId(doc.alloc());
+    let mut story = Story::new(id);
+    story.frames.push(ItemId(doc.alloc()));
+    doc.stories.insert(id, Arc::new(story));
+    let reason = doc.check().unwrap_err().to_string();
+    let error = load(&save_uncompacted(&doc)).unwrap_err();
+    assert!(matches!(&error, LoadError::DamagedDocument(_)), "{error}");
+    assert_eq!(error.to_string(), format!("Damaged document: {reason}"));
+}
+
+#[test]
 fn explicit_all_on_pdf_layers_require_a_capable_reader_only_when_needed() {
     let mut d = Document::new(&NewDocument::default());
     let aid = AssetId(d.alloc());
@@ -565,7 +580,7 @@ fn rejects_garbage_and_newer_versions() {
             z.write_all(json!({"version": version}).to_string().as_bytes()).unwrap();
             z.finish().unwrap();
         }
-        assert!(matches!(load(&buf.into_inner()), Err(FormatError::TooNew(v)) if v == version));
+        assert!(matches!(load(&buf.into_inner()), Err(LoadError::Format(FormatError::TooNew(v))) if v == version));
     }
 }
 

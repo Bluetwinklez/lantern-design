@@ -150,11 +150,35 @@ fn required_version(doc: &Document) -> u32 {
     lantern_lantern_design_format::required_version(&value, &assets)
 }
 
+#[derive(Debug)]
+pub enum LoadError {
+    Format(FormatError),
+    DamagedDocument(lantern_design_doc::DocError),
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Format(error) => write!(f, "{error}"),
+            Self::DamagedDocument(reason) => write!(f, "Damaged document: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Format(error) => Some(error),
+            Self::DamagedDocument(reason) => Some(reason),
+        }
+    }
+}
+
 /// Read `.ldesign` bytes (ZIP, or legacy single JSON).
-pub fn load(bytes: &[u8]) -> Result<Document, FormatError> {
-    check_package(bytes).map_err(|error| FormatError::NotOurs(error.into()))?;
+pub fn load(bytes: &[u8]) -> Result<Document, LoadError> {
+    check_package(bytes).map_err(|error| LoadError::Format(FormatError::NotOurs(error.into())))?;
     // Both ZIP markers use the same layout. The shared reader reads its entries by name.
-    let loaded = lantern_lantern_design_format::load::<Document>(bytes)?;
+    let loaded = lantern_lantern_design_format::load::<Document>(bytes).map_err(LoadError::Format)?;
     let mut doc = loaded.document;
     let fingerprint = std::collections::hash_map::RandomState::new();
     let mut dedup: HashMap<u64, Vec<AssetData>> = HashMap::new();
@@ -191,6 +215,6 @@ pub fn load(bytes: &[u8]) -> Result<Document, FormatError> {
     doc.merge_duplicate_assets();
     doc.mark_differing_margins_local();
     doc.renumber_duplicate_items();
-    doc.check().map_err(|error| FormatError::NotOurs(error.to_string()))?;
+    doc.check().map_err(LoadError::DamagedDocument)?;
     Ok(doc)
 }

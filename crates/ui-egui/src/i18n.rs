@@ -96,6 +96,7 @@ pub(crate) fn engine_error(lang: &str, error: &lantern_design_engine::EngineErro
         BadParams { cmd, msg } => command_message(tr(lang, "invalid parameters for `{cmd}`: {detail}"), cmd, msg),
         NoDocument => tr(lang, "no active document").into(),
         Other(detail) => tr(lang, detail).into(),
+        DamagedDocument { reason } => tr(lang, "Damaged document: {reason}").replace("{reason}", reason),
         RecentFileMissing { path } => {
             tr(lang, "{path} can't be found: it was moved, renamed or deleted, or its disk isn't connected").replace("{path}", path)
         }

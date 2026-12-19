@@ -172,6 +172,24 @@ pub fn status_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.horizontal_centered(|ui| {
                 let small = egui::FontId::proportional(10.5);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    use crate::i18n::tr;
+                    let lang = &app.ui.language;
+                    if let Some(error) = &app.recovery_error {
+                        ui.label(egui::RichText::new(tr(lang, "Recovery needs attention")).font(small.clone()).color(t.text_strong))
+                            .on_hover_text(error);
+                    } else if app.session.recovery_dir.is_none() && app.startup_recovery.is_none() {
+                        ui.label(egui::RichText::new(tr(lang, "Crash recovery unavailable")).font(small.clone()).color(t.text_strong));
+                    }
+                    if let Some(path) = app.legacy_recent_to_remove.as_ref().filter(|path| app.session.prefs.recent_files.contains(path)) {
+                        let label = tr(lang, "Remove {name} from Recent").replace("{name}", &crate::menus::recent_label(path));
+                        if ui.small_button(label).on_hover_text(path).clicked() {
+                            app.remove_legacy_recent();
+                        }
+                    }
+                    app.opening_controls(ui);
+                }
                 let show_status = |ui: &mut egui::Ui, app: &DesignApp| {
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(label) = app.export_progress().or_else(|| app.startup_recovery.as_ref().map(|_| "Recovering documents…")) {

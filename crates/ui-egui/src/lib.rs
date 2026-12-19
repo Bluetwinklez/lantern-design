@@ -281,6 +281,13 @@ pub struct DesignApp {
     /// Recovery data is being written in the background: poll for it, and keep repainting.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) recovery_writing: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    recovery_error: Option<String>,
+    /// Outcome seen so far while draining one batch. A reported failure wins over later successes.
+    #[cfg(not(target_arch = "wasm32"))]
+    recovery_batch: Option<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    legacy_recent_to_remove: Option<String>,
     /// The egui context (set by the first UI pass): copied text goes to the system clipboard through it.
     egui_ctx: Option<egui::Context>,
     /// A control-channel request is being handled: commands it runs never read or write the

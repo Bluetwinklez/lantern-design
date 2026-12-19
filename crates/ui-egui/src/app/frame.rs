@@ -110,10 +110,16 @@ impl DesignApp {
                 self.last_recovery = now;
                 if self.session.documents().iter().any(|d| d.is_dirty()) {
                     match self.session.execute("file.recovery.save", &json!({"background": true})) {
-                        Ok(v) if v["queued"].as_u64().unwrap_or(0) > 0 => self.recovery_writing = true,
+                        Ok(v) if v["queued"].as_u64().unwrap_or(0) > 0 => {
+                            self.recovery_writing = true;
+                        }
                         Ok(_) => {}
-                        Err(e) => self
-                            .status(crate::i18n::tr(&self.ui.language, "Couldn't write recovery data: {error}").replace("{error}", &e.to_string())),
+                        Err(e) => {
+                            self.recovery_error = Some(e.to_string());
+                            if self.recovery_writing {
+                                self.recovery_batch = Some(false);
+                            }
+                        }
                     }
                 }
             }
@@ -137,11 +143,20 @@ impl DesignApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn poll_recovery(&mut self) {
         let Ok(v) = self.session.execute("file.recovery.progress", &json!({})) else { return };
+        self.apply_recovery_progress(&v);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_recovery_progress(&mut self, v: &super::Value) {
         self.recovery_writing = v["busy"].as_bool().unwrap_or(false);
-        let errors: Vec<String> = v["errors"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(str::to_string)).collect();
-        for e in errors {
-            let message = crate::i18n::tr(&self.ui.language, "Couldn't write recovery data: {error}").replace("{error}", &e);
-            self.status(message);
+        if let Some(error) = v["errors"].as_array().into_iter().flatten().filter_map(super::Value::as_str).next_back() {
+            self.recovery_error = Some(error.to_owned());
+            self.recovery_batch = Some(false);
+        } else if v["written"].as_u64().unwrap_or(0) > 0 && self.recovery_batch.is_none() {
+            self.recovery_batch = Some(true);
+        }
+        if !self.recovery_writing && self.recovery_batch.take() == Some(true) {
+            self.recovery_error = None;
         }
     }
 
@@ -200,5 +215,24 @@ impl DesignApp {
             }
             canvas::show(self, ui);
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovery_failure_survives_status_updates_and_partial_success() {
+        let mut app = DesignApp::new(lantern_design_engine::Session::new(), crate::Services::default());
+        app.apply_recovery_progress(&json!({"busy": true, "errors": ["disk full"]}));
+        app.status("Document opened");
+        app.apply_recovery_progress(&json!({"busy": false, "written": 1, "errors": []}));
+        assert_eq!(app.recovery_error.as_deref(), Some("disk full"));
+
+        app.apply_recovery_progress(&json!({"busy": true, "written": 1, "errors": []}));
+        assert_eq!(app.recovery_error.as_deref(), Some("disk full"));
+        app.apply_recovery_progress(&json!({"busy": false, "written": 0, "errors": []}));
+        assert!(app.recovery_error.is_none());
     }
 }

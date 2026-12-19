@@ -378,7 +378,16 @@ fn take_over(own: &Path) {
         run.root.clone()
     };
     move_entries(&root, own);
-    let Ok(rd) = std::fs::read_dir(&root) else { return };
+    visit_ended_runs(&root, own, |dir| {
+        move_entries(dir, own);
+        remove_emptied(dir);
+    });
+}
+
+/// Visit prior runs while holding their locks, leaving live runs alone.
+#[cfg(not(target_arch = "wasm32"))]
+fn visit_ended_runs(root: &Path, own: &Path, mut visit: impl FnMut(&Path)) {
+    let Ok(rd) = std::fs::read_dir(root) else { return };
     for e in rd.flatten() {
         let dir = e.path();
         if dir == own || !e.file_name().to_string_lossy().starts_with("run-") || validate_recovery_dir(&dir).is_err() {
@@ -403,8 +412,7 @@ fn take_over(own: &Path) {
             log::warn!("recovery data in {} is left there: {e}", dir.display());
             continue;
         }
-        move_entries(&dir, own);
-        remove_emptied(&dir);
+        visit(&dir);
     }
 }
 
@@ -442,8 +450,12 @@ fn move_entries(from: &Path, own: &Path) {
         // Under a uid no document of this run has or gets.
         let (own_doc, own_meta) = files(own, crate::NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         // The document first: its metadata is optional.
-        if std::fs::rename(&doc, &own_doc).is_ok() {
-            let _ = std::fs::rename(&meta, &own_meta);
+        if let Err(error) = std::fs::rename(&doc, &own_doc) {
+            log::warn!("recovery checkpoint {} could not be moved to {}: {error}", doc.display(), own_doc.display());
+        } else if let Err(error) = std::fs::rename(&meta, &own_meta)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("recovery metadata {} could not be moved to {}: {error}", meta.display(), own_meta.display());
         }
     }
 }
@@ -1746,6 +1758,36 @@ pub fn list(dir: &Path) -> Vec<(u64, Value)> {
     }
     out.sort_by_key(|e| e.0);
     out
+}
+
+/// Include checkpoints left in the recovery root or in ended runs. Their uids are local to
+/// those folders, so report the source directory for opening them explicitly.
+pub(crate) fn list_for_command(dir: &Path, named: bool) -> Vec<Value> {
+    let row = |uid, mut meta: Value| {
+        meta["uid"] = json!(uid);
+        meta
+    };
+    let mut rows: Vec<_> = list(dir).into_iter().map(|(uid, meta)| row(uid, meta)).collect();
+    #[cfg(target_arch = "wasm32")]
+    let _ = (named, &mut rows);
+    #[cfg(not(target_arch = "wasm32"))]
+    if relock(dir, false).is_ok_and(|own| own)
+        && let Some(root) = dir.parent()
+        && (!named || crate::file_access::check_read(root).is_ok())
+    {
+        let mut include = |source: &Path| {
+            if !named || crate::file_access::check_read(source).is_ok() {
+                rows.extend(list(source).into_iter().map(|(uid, meta)| {
+                    let mut entry = row(uid, meta);
+                    entry["dir"] = json!(source.to_string_lossy());
+                    entry
+                }));
+            }
+        };
+        include(root);
+        visit_ended_runs(root, dir, include);
+    }
+    rows
 }
 
 /// Reopen recovery entries as unsaved documents. Publish each recovered document under its new
