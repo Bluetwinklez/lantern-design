@@ -310,7 +310,7 @@ pub fn text_attrs(app: &mut DesignApp) -> Option<Value> {
 /// Count the preflight errors last found for the active document: `None` until its first check
 /// ends, and 0 with no document open.
 pub fn preflight_errors(app: &mut DesignApp, ctx: &egui::Context) -> Option<usize> {
-    match crate::preflight_worker::issues(app, ctx) {
+    match crate::preflight_worker::issues(app, ctx, false) {
         Some(issues) => Some(issues.iter().filter(|i| i.severity == "error").count()),
         None => app.session.active().is_none().then_some(0),
     }

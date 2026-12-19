@@ -74,20 +74,20 @@ fn each_document_state_is_checked_once() {
 fn a_new_save_path_or_font_reload_is_checked_again() {
     let (mut app, _) = overset_app();
     let ctx = egui::Context::default();
-    assert!(super::issues(&mut app, &ctx).is_some());
-    assert!(super::issues(&mut app, &ctx).is_some());
+    assert!(super::issues(&mut app, &ctx, false).is_some());
+    assert!(super::issues(&mut app, &ctx, false).is_some());
     assert_eq!(app.preflight.inline_checks, 1);
     let dir = tempfile::tempdir().unwrap();
     app.run("file.saveAs", json!({"path": dir.path().join("a.ldesign").to_string_lossy()})).unwrap();
-    assert!(super::issues(&mut app, &ctx).is_some());
+    assert!(super::issues(&mut app, &ctx, false).is_some());
     assert_eq!(app.preflight.inline_checks, 2, "saved under a path");
     app.session.cache = Arc::new(lantern_design_compose::Cache::new());
-    assert!(super::issues(&mut app, &ctx).is_some());
+    assert!(super::issues(&mut app, &ctx, false).is_some());
     assert_eq!(app.preflight.inline_checks, 3, "new compositions");
     if let Some(st) = app.session.active_mut() {
         st.bump_revision();
     }
-    assert!(super::issues(&mut app, &ctx).is_some());
+    assert!(super::issues(&mut app, &ctx, false).is_some());
     assert_eq!(app.preflight.inline_checks, 4, "a new revision");
     assert_eq!(found(&app), Some((1, true)));
 }
@@ -103,7 +103,7 @@ fn a_busy_worker_keeps_one_waiting_job() {
     for k in 0..20 {
         let dx = if k % 2 == 0 { 1.0 } else { -1.0 };
         app.run("transform.move", json!({"ids": [id], "dx": dx, "dy": 0.0})).unwrap();
-        assert!(super::issues(&mut app, &ctx).is_none(), "nothing found yet");
+        assert!(super::issues(&mut app, &ctx, false).is_none(), "nothing found yet");
     }
     assert_eq!(app.preflight.inline_checks, 0);
     let now = current(&app);
@@ -121,22 +121,50 @@ fn a_busy_worker_keeps_one_waiting_job() {
 fn an_unchanged_document_is_checked_again_after_the_refresh_interval() {
     let (mut app, _) = overset_app();
     let ctx = egui::Context::default();
+    ctx.run_ui(egui::RawInput { focused: true, ..Default::default() }, |_| {}).textures_delta.clear();
     let (jobs, done) = stalled_worker(&mut app);
-    assert!(super::issues_at(&mut app, &ctx, 10.0).is_none());
+    assert!(super::issues_at(&mut app, &ctx, 10.0, true).is_none());
     let job = jobs.try_recv().expect("the state is queued");
     done.send(super::Found { of: job.of, issues: Arc::new(vec![]), took: std::time::Duration::ZERO, asked_at: 0.0 }).unwrap();
-    assert!(super::issues_at(&mut app, &ctx, 11.0).is_some(), "the worker's result");
+    assert!(super::issues_at(&mut app, &ctx, 11.0, true).is_some(), "the worker's result");
     let refresh = super::REFRESH_MIN.as_secs_f64();
-    assert!(super::issues_at(&mut app, &ctx, 11.0 + refresh - 0.5).is_some());
+    assert!(super::issues_at(&mut app, &ctx, 11.0 + refresh - 0.5, true).is_some());
     assert!(jobs.try_recv().is_err(), "not checked again yet");
-    assert!(super::issues_at(&mut app, &ctx, 11.0 + refresh).is_some(), "the last issues stay shown");
+    assert!(super::issues_at(&mut app, &ctx, 11.0 + refresh, true).is_some(), "the last issues stay shown");
     assert!(jobs.try_recv().expect("checked again").of.same(&current(&app)));
-    assert!(super::issues_at(&mut app, &ctx, 11.0 + refresh + 0.5).is_some());
+    assert!(super::issues_at(&mut app, &ctx, 11.0 + refresh + 0.5, true).is_some());
     assert!(jobs.try_recv().is_err(), "asked once");
     // A check that outlasts the refresh interval isn't asked for again while it runs.
-    assert!(super::issues_at(&mut app, &ctx, 11.0 + 3.0 * refresh).is_some());
+    assert!(super::issues_at(&mut app, &ctx, 11.0 + 3.0 * refresh, true).is_some());
     assert!(jobs.try_recv().is_err(), "the check of this state is still running");
     assert_eq!(app.preflight.inline_checks, 0);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn unchanged_document_schedules_no_recheck_when_preflight_is_hidden_or_unfocused() {
+    let (mut app, id) = overset_app();
+    let ctx = egui::Context::default();
+    let (jobs, done) = stalled_worker(&mut app);
+    assert!(super::issues_at(&mut app, &ctx, 10.0, false).is_none());
+    let job = jobs.try_recv().expect("initial check");
+    done.send(super::Found { of: job.of, issues: Arc::new(vec![]), took: std::time::Duration::ZERO, asked_at: 0.0 }).unwrap();
+    assert!(super::issues_at(&mut app, &ctx, 11.0, false).is_some());
+
+    let overdue = 12.0 + super::REFRESH_MIN.as_secs_f64();
+    for (focused, panel_visible) in [(true, false), (false, true)] {
+        for _ in 0..3 {
+            ctx.run_ui(egui::RawInput { focused, ..Default::default() }, |_| {}).textures_delta.clear();
+        }
+        assert!(!ctx.has_requested_repaint());
+        assert!(super::issues_at(&mut app, &ctx, overdue, panel_visible).is_some());
+        assert!(!ctx.has_requested_repaint());
+        assert!(jobs.try_recv().is_err());
+    }
+
+    app.run("transform.move", json!({"ids": [id], "dx": 1.0, "dy": 0.0})).unwrap();
+    assert!(super::issues_at(&mut app, &ctx, overdue, false).is_some());
+    assert!(jobs.try_recv().expect("edit triggers a check").of.same(&current(&app)));
 }
 
 /// Issues shown before they are due to be checked again ask for a frame at that time, so the check
@@ -147,14 +175,14 @@ fn shown_issues_ask_for_a_frame_when_they_are_due_again() {
     let (mut app, _) = overset_app();
     let ctx = egui::Context::default();
     let (jobs, done) = stalled_worker(&mut app);
-    assert!(super::issues_at(&mut app, &ctx, 10.0).is_none());
+    assert!(super::issues_at(&mut app, &ctx, 10.0, true).is_none());
     let job = jobs.try_recv().expect("the state is queued");
     done.send(super::Found { of: job.of, issues: Arc::new(vec![]), took: std::time::Duration::ZERO, asked_at: 0.0 }).unwrap();
     for _ in 0..3 {
-        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        ctx.run_ui(egui::RawInput { focused: true, ..Default::default() }, |_| {}).textures_delta.clear();
     }
     assert!(!ctx.has_requested_repaint());
-    assert!(super::issues_at(&mut app, &ctx, 11.0).is_some());
+    assert!(super::issues_at(&mut app, &ctx, 11.0, true).is_some());
     assert!(ctx.has_requested_repaint());
 }
 
@@ -167,15 +195,15 @@ fn a_worker_that_ends_is_tried_again_later() {
     let ctx = egui::Context::default();
     let (_jobs, done) = stalled_worker(&mut app);
     drop(done);
-    assert_eq!(super::issues(&mut app, &ctx).map(|i| i.iter().filter(|i| i.severity == "error").count()), Some(1));
+    assert_eq!(super::issues(&mut app, &ctx, true).map(|i| i.iter().filter(|i| i.severity == "error").count()), Some(1));
     assert_eq!(app.preflight.inline_checks, 1, "checked on the interface thread");
     assert!(app.preflight.worker.channels.is_none() && !app.preflight.worker.retry_due());
     // The shown issues ask for a frame when a new worker may be tried.
     for _ in 0..3 {
-        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        ctx.run_ui(egui::RawInput { focused: true, ..Default::default() }, |_| {}).textures_delta.clear();
     }
     assert!(!ctx.has_requested_repaint());
-    assert!(super::issues(&mut app, &ctx).is_some());
+    assert!(super::issues(&mut app, &ctx, true).is_some());
     assert!(ctx.has_requested_repaint());
     assert_eq!(app.preflight.inline_checks, 1);
     let worker = &mut app.preflight.worker;
@@ -203,13 +231,13 @@ fn a_blocked_check_of_another_document_is_superseded() {
         ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
     }
     assert!(!ctx.has_requested_repaint());
-    assert!(super::issues(&mut app, &ctx).is_none());
+    assert!(super::issues(&mut app, &ctx, false).is_none());
     assert!(ctx.has_requested_repaint(), "a frame comes back to see whether it is blocked");
     assert!(jobs.try_recv().is_ok_and(|job| job.of.same(&current(&app))), "queued behind the other document's check");
     assert_eq!(in_flight(&app), vec![false, true]);
     // A later frame, once that check has been running too long, moves the job to a fresh worker.
     app.preflight.worker.in_flight.front_mut().unwrap().1 = long_ago;
-    assert!(super::issues(&mut app, &ctx).is_none());
+    assert!(super::issues(&mut app, &ctx, false).is_none());
     assert!(jobs.try_recv().is_err(), "the blocked worker gets nothing more");
     assert_eq!(in_flight(&app), vec![true], "the fresh worker has the active document");
     // The same document's own earlier state waits for its worker instead.
@@ -218,7 +246,7 @@ fn a_blocked_check_of_another_document_is_superseded() {
     earlier.revision += 1;
     app.preflight.worker.in_flight = [(earlier, long_ago)].into();
     app.preflight.worker.asked = Checked::default();
-    assert!(super::issues(&mut app, &ctx).is_none());
+    assert!(super::issues(&mut app, &ctx, false).is_none());
     assert!(jobs.try_recv().is_ok(), "queued on the same worker");
 }
 
@@ -259,12 +287,12 @@ fn closing_the_last_document_drops_the_waiting_job() {
     let (_jobs, _done) = stalled_worker(&mut app);
     for dx in [1.0, -1.0] {
         app.run("transform.move", json!({"ids": [id], "dx": dx, "dy": 0.0})).unwrap();
-        assert!(super::issues(&mut app, &ctx).is_none());
+        assert!(super::issues(&mut app, &ctx, false).is_none());
     }
     assert!(app.preflight.worker.waiting.is_some());
     app.run("file.close", json!({})).unwrap();
     assert!(app.session.active().is_none());
-    assert!(super::issues(&mut app, &ctx).is_none());
+    assert!(super::issues(&mut app, &ctx, false).is_none());
     assert!(app.preflight.worker.waiting.is_none(), "the waiting job is dropped");
     assert!(app.preflight.found.is_empty());
 }
@@ -276,7 +304,7 @@ fn closing_the_last_document_drops_the_waiting_job() {
 fn another_documents_result_keeps_the_active_documents_issues() {
     let (mut app, _) = overset_app();
     let ctx = egui::Context::default();
-    let errors = |app: &mut crate::DesignApp| super::issues(app, &ctx).map(|i| i.iter().filter(|i| i.severity == "error").count());
+    let errors = |app: &mut crate::DesignApp| super::issues(app, &ctx, false).map(|i| i.iter().filter(|i| i.severity == "error").count());
     assert_eq!(errors(&mut app), Some(1));
     let (_jobs, done) = stalled_worker(&mut app);
     for k in 1..=super::MAX_DOCUMENTS as u64 + 2 {
@@ -310,7 +338,7 @@ fn the_worker_checks_and_the_interface_thread_does_not() {
     while found(&h.state().app) != Some((1, true)) {
         wait_for_worker(&mut h.state_mut().app);
     }
-    let issues = super::issues(&mut h.state_mut().app, &ctx).unwrap();
+    let issues = super::issues(&mut h.state_mut().app, &ctx, false).unwrap();
     assert_eq!(issues.iter().filter(|i| i.severity == "error").count(), 1);
     assert_eq!(h.state().app.preflight.inline_checks, 0, "the worker's answer is kept, not checked again");
 }

@@ -231,7 +231,7 @@ pub(super) fn link_statuses(app: &mut DesignApp, ctx: &egui::Context, doc: &Docu
             cache: std::sync::Arc::clone(&app.session.cache),
             document: st.path.as_ref().map(std::path::PathBuf::from),
         };
-        let refresh = app.links_worker.rows(ctx, snapshot);
+        let refresh = app.links_worker.rows_with_refresh(ctx, snapshot, false);
         if !refresh.verified.is_empty() {
             lantern_design_engine::cmd::remember_link_files(&mut app.session, &doc, &refresh.verified);
         }

@@ -20,10 +20,10 @@ use lantern_design_engine::cmd::LinkListChecks;
 use serde_json::Value;
 
 // A document edit is checked at once. External changes (a file restored or edited elsewhere) are
-// polled: an unchanged link costs one metadata call, but on a slow share with hundreds of links a
+// polled while the Links panel is visible and focused. On a slow share with hundreds of links a
 // check can itself take seconds, so the next one waits at least as long as the last took and the
 // worker is idle at least half the time.
-const REFRESH_MIN: Duration = Duration::from_secs(2);
+const REFRESH_MIN: Duration = Duration::from_secs(30);
 const REFRESH_MAX: Duration = Duration::from_secs(5 * 60);
 // A check for another document than the one shown is told to stop. One still running this long
 // after is blocked in a file system call: the document shown gets a fresh worker instead of
@@ -269,6 +269,12 @@ pub(crate) struct State {
 
 impl State {
     pub(crate) fn rows(&mut self, ctx: &egui::Context, snapshot: Snapshot) -> Rows {
+        self.rows_with_refresh(ctx, snapshot, true)
+    }
+
+    /// The canvas uses the same checks, but only the visible panel asks for periodic refreshes.
+    pub(crate) fn rows_with_refresh(&mut self, ctx: &egui::Context, snapshot: Snapshot, panel_visible: bool) -> Rows {
+        let refresh = panel_visible && ctx.input(|i| i.focused && i.viewport().minimized != Some(true));
         let key = snapshot.key;
         let mut verified = Vec::new();
         match self.worker.as_ref().map(Worker::poll) {
@@ -317,17 +323,18 @@ impl State {
                 self.in_flight = None;
             }
         }
-        if self.retry_at.is_some_and(|at| Instant::now() >= at) {
+        let due = self.checked.get(&key.uid).is_none_or(|checked| checked.key != key || (refresh && Instant::now() >= checked.due));
+        let needs_worker = due || (refresh && self.retry_at.is_some());
+        if needs_worker && self.retry_at.is_some_and(|at| Instant::now() >= at) {
             self.retry_at = None;
         }
-        if self.worker.is_none() && self.retry_at.is_none() {
+        if needs_worker && self.worker.is_none() && self.retry_at.is_none() {
             self.worker = self.spawn(ctx);
             if self.worker.is_none() {
                 self.retry_at = Some(Instant::now() + RETRY_AFTER);
             }
         }
 
-        let due = self.checked.get(&key.uid).is_none_or(|checked| checked.key != key || Instant::now() >= checked.due);
         if due && self.in_flight.is_none() && self.retry_at.is_none() {
             self.next_token = self.next_token.wrapping_add(1);
             let (token, stop) = (self.next_token, Arc::new(AtomicBool::new(false)));
@@ -342,8 +349,10 @@ impl State {
         let values = self.shown(&snapshot);
         if let Some(at) = self.retry_at {
             // Nothing else wakes the panel for the next try.
-            ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
-        } else if self.in_flight.is_none()
+            if due || refresh {
+                ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
+            }
+        } else if refresh && self.in_flight.is_none()
             && let Some(checked) = self.checked.get(&key.uid).filter(|checked| checked.key == key)
         {
             ctx.request_repaint_after(checked.due.saturating_duration_since(Instant::now()));
@@ -591,7 +600,7 @@ mod tests {
         let (_jobs, results) = by_hand(&mut state);
         state.rows(&ctx, snapshot(key(1, 1)));
         // The panel may be hidden while a check ends: what counts is when it ended, there.
-        let (finished, took) = (Instant::now(), Duration::from_secs(4));
+        let (finished, took) = (Instant::now(), Duration::from_secs(40));
         results.send(Done { took, finished, ..done(1, key(1, 1), vec![row(1, "ok")]) }).unwrap();
 
         let rows = state.rows(&ctx, snapshot(key(1, 1)));
@@ -602,15 +611,16 @@ mod tests {
     }
 
     #[test]
-    fn external_changes_are_polled_within_seconds_and_slow_checks_space_out() {
-        assert_eq!(refresh_after(Duration::from_millis(30)), REFRESH_MIN, "a quick check is repeated after two seconds");
-        assert_eq!(refresh_after(Duration::from_secs(4)), Duration::from_secs(4), "a slow share is idle as long as it was busy");
+    fn external_changes_are_polled_at_most_every_thirty_seconds_and_slow_checks_space_out() {
+        assert_eq!(refresh_after(Duration::from_millis(30)), Duration::from_secs(30), "a quick check is repeated after thirty seconds");
+        assert_eq!(refresh_after(Duration::from_secs(40)), Duration::from_secs(40), "a slow share is idle as long as it was busy");
         assert_eq!(refresh_after(Duration::from_secs(3600)), REFRESH_MAX);
     }
 
     #[test]
     fn the_files_are_asked_again_when_a_check_is_due() {
         let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput { focused: true, ..Default::default() }, |_| {}).textures_delta.clear();
         let (mut state, _) = state(|_| vec![row(1, "checking")], |_, _| Some(vec![row(1, "ok")]));
         assert_eq!(statuses(&settle(&mut state, &ctx, key(1, 1))), ["ok"]);
         state.rows(&ctx, snapshot(key(1, 1)));
@@ -620,6 +630,33 @@ mod tests {
         state.rows(&ctx, snapshot(key(1, 1)));
 
         assert!(state.checking(), "an external change shows within the interval");
+    }
+
+    #[test]
+    fn unchanged_document_schedules_no_recheck_when_links_are_hidden_or_unfocused() {
+        let ctx = egui::Context::default();
+        let (mut state, _) = state(|_| vec![row(1, "checking")], |_, _| None);
+        let (jobs, results) = by_hand(&mut state);
+        let original = key(1, 1);
+        state.rows_with_refresh(&ctx, snapshot(original), false);
+        let job = jobs.try_recv().expect("initial check");
+        results.send(done(job.token, original, vec![row(1, "ok")])).unwrap();
+        assert_eq!(statuses(&state.rows_with_refresh(&ctx, snapshot(original), false)), ["ok"]);
+        state.checked.get_mut(&1).unwrap().due = Instant::now();
+
+        for (focused, panel_visible) in [(true, false), (false, true)] {
+            for _ in 0..3 {
+                ctx.run_ui(egui::RawInput { focused, ..Default::default() }, |_| {}).textures_delta.clear();
+            }
+            assert!(!ctx.has_requested_repaint());
+            assert_eq!(statuses(&state.rows_with_refresh(&ctx, snapshot(original), panel_visible)), ["ok"]);
+            assert!(!ctx.has_requested_repaint());
+            assert!(jobs.try_recv().is_err());
+        }
+
+        let edited = key(1, 2);
+        state.rows_with_refresh(&ctx, snapshot(edited), false);
+        assert_eq!(jobs.try_recv().expect("edit triggers a check").snapshot.key, edited);
     }
 
     #[test]

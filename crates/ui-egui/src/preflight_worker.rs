@@ -5,8 +5,9 @@
 //! document it takes much longer than a frame. On native builds it runs on a worker thread, which
 //! checks the newest state of the document it was given; the issues last found for the document
 //! stay shown until the check of its current state ends. The worker checks an unchanged document
-//! again from time to time, for linked files changed outside the app. The web build and tests
-//! check on the interface thread, once per state of the document.
+//! again while the Preflight panel is visible in a focused window, for linked files changed
+//! outside the app. The web build and tests check on the interface thread, once per state of the
+//! document.
 
 use std::sync::{Arc, Weak};
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,7 +29,7 @@ const MAX_DOCUMENTS: usize = 8;
 // An unchanged document is checked again after as long as its last check took, at least this
 // long and at most `REFRESH_MAX`, so the worker is idle at least half the time.
 #[cfg(not(target_arch = "wasm32"))]
-const REFRESH_MIN: Duration = Duration::from_secs(2);
+const REFRESH_MIN: Duration = Duration::from_secs(30);
 #[cfg(not(target_arch = "wasm32"))]
 const REFRESH_MAX: Duration = Duration::from_secs(5 * 60);
 // A check of another document still running this long after it was queued is blocked (a linked
@@ -118,12 +119,12 @@ impl State {
 
 /// The issues of the active document: those last found, which may be of an earlier state of it
 /// while the worker checks the current one. `None` until the first check of the document ends.
-pub(crate) fn issues(app: &mut DesignApp, ctx: &egui::Context) -> Option<Arc<Vec<Issue>>> {
+pub(crate) fn issues(app: &mut DesignApp, ctx: &egui::Context, panel_visible: bool) -> Option<Arc<Vec<Issue>>> {
     let now = ctx.input(|i| i.time);
-    issues_at(app, ctx, now)
+    issues_at(app, ctx, now, panel_visible)
 }
 
-fn issues_at(app: &mut DesignApp, ctx: &egui::Context, now: f64) -> Option<Arc<Vec<Issue>>> {
+fn issues_at(app: &mut DesignApp, ctx: &egui::Context, now: f64, panel_visible: bool) -> Option<Arc<Vec<Issue>>> {
     let Some((of, doc)) = Checked::new(app) else {
         // A job waiting for the worker would keep a closed document alive.
         #[cfg(not(target_arch = "wasm32"))]
@@ -149,6 +150,10 @@ fn issues_at(app: &mut DesignApp, ctx: &egui::Context, now: f64) -> Option<Arc<V
     }
     if let Some(found) = state.found.last_mut().filter(|f| f.of.same(&of)) {
         let issues = Arc::clone(&found.issues);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !panel_visible || !ctx.input(|i| i.focused && i.viewport().minimized != Some(true)) {
+            return Some(issues);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(wait) = state.worker.retry_wait() {
             if wait.is_zero() {
@@ -178,7 +183,7 @@ fn issues_at(app: &mut DesignApp, ctx: &egui::Context, now: f64) -> Option<Arc<V
     if state.worker.ask(ctx, of.clone(), Arc::clone(&doc), &cache, false) {
         return state.found.iter().find(|f| f.of.uid == of.uid).map(|f| Arc::clone(&f.issues));
     }
-    let _ = (ctx, now);
+    let _ = (ctx, now, panel_visible);
     let issues = Arc::new(check_live(&doc, &cache, of.path.as_deref(), &mut LinkListChecks::default()));
     #[cfg(test)]
     {

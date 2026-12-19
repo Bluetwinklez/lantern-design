@@ -451,7 +451,7 @@ pub fn info_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
 
 pub fn preflight_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
-    let found = crate::preflight_worker::issues(app, ui.ctx());
+    let found = crate::preflight_worker::issues(app, ui.ctx(), true);
     // The active document's first check hasn't ended.
     let checking = found.is_none() && app.session.active().is_some();
     let issues = found.unwrap_or_default();
