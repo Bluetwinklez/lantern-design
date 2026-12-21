@@ -44,6 +44,7 @@ pub struct SaveRequest {
     embed: bool,
     allow_loss: bool,
     /// Preferences › File Handling › Keep a Backup Copy When Saving.
+    #[cfg(not(target_arch = "wasm32"))]
     backup: bool,
 }
 
@@ -83,6 +84,7 @@ impl SaveRequest {
             copy,
             embed,
             allow_loss: p.get("allowLoss").and_then(Value::as_bool).unwrap_or(false),
+            #[cfg(not(target_arch = "wasm32"))]
             backup: s.prefs.backup_on_save,
         })
     }
