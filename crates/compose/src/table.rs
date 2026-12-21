@@ -1212,7 +1212,11 @@ mod height_tests {
     }
 
     fn check_split_row(parts: usize, side_by_side: bool) {
-        let line_count = 3 * (parts - 1) + 1;
+        // A repeated header is optional: the rest of a row that fits a column without it is
+        // placed without it. Every column but the last takes 3 lines; the last takes enough
+        // that the rows still to place do not fit a column without the repeated band.
+        let last_lines = parts - 1;
+        let line_count = 3 * (parts - 1) + last_lines;
         let text = (0..line_count).map(|n| format!("Line {n}")).collect::<Vec<_>>().join("\n");
         let mut body = text_cell(&text, 8.5);
         body.text.format_chars(0..body.text.len(), |f| f.over.leading = Some(lantern_design_doc::Leading::Points(18.0)));
@@ -1255,12 +1259,6 @@ mod height_tests {
 
         let cs = crate::compose_story(&doc, sid, &ComposeOptions::default());
         assert!(!cs.is_overset());
-        println!("DEBUG room={room} height={height} line baselines/ascents={:?}", expected.iter().map(|l| (l.baseline, l.ascent, l.descent)).collect::<Vec<_>>());
-        for (fi, frame) in cs.frames.iter().enumerate() {
-            for t in &frame.tables {
-                println!("DEBUG frame {fi} col {} rows {:?} cells {:?}", t.column, t.rows, t.cells.iter().map(|c| (c.row, c.col, c.repeated, c.text.frames.first().map_or(0, |f| f.lines.len()))).collect::<Vec<_>>());
-            }
-        }
         let fragments: Vec<_> = cell_fragments(&cs, 77, 1, 0).collect();
         assert_eq!(fragments.len(), parts);
         let mut shown = Vec::new();
@@ -1275,7 +1273,7 @@ mod height_tests {
             assert_eq!(fragment.cell(1, 1).unwrap().text.line_count(), usize::from(i == 0));
             assert!(!cell.overset && !cell.text.is_overset());
             let lines = &cell.text.frames[0].lines;
-            assert_eq!(lines.len(), if i + 1 == parts { 1 } else { 3 });
+            assert_eq!(lines.len(), if i + 1 == parts { last_lines } else { 3 });
             for line in lines {
                 assert!(cell.origin.y + line.baseline + line.descent <= cell.rect.y1 + 0.01);
                 shown.push(line.range.clone());
