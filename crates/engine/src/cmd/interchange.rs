@@ -421,7 +421,7 @@ fn is_graphic(bytes: &[u8]) -> bool {
 }
 
 /// Normalize relative link paths consistently across platforms before asking the filesystem.
-fn package_relative(link: &str) -> Result<String, ()> {
+fn package_relative(link: &str) -> std::result::Result<String, ()> {
     if link.len() > MAX_LINK_PATH_BYTES || link.starts_with(['/', '\\']) || link.contains([':', '\0']) {
         return Err(());
     }
@@ -441,7 +441,7 @@ fn package_relative(link: &str) -> Result<String, ()> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn idml_link_candidates(link: &str, package: Option<&std::path::Path>) -> Result<Vec<std::path::PathBuf>, ()> {
+fn idml_link_candidates(link: &str, package: Option<&std::path::Path>) -> std::result::Result<Vec<std::path::PathBuf>, ()> {
     let relative = package_relative(link)?;
     let Some(package) = package else { return Ok(Vec::new()) };
     let package = std::path::absolute(package).map_err(|_| ())?;
