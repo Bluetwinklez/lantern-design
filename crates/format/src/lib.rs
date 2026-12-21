@@ -116,7 +116,7 @@ fn write_bundle<W: std::io::Write + std::io::Seek>(
         return Err(FormatError::Unsaveable("the document exceeds the package's uncompressed size limit".into()));
     }
     let start = out.stream_position().map_err(|error| FormatError::Io(error.to_string()))?;
-    lantern_document_bundle::write_to(out, &json, version, concat!("Lantern Design ", env!("CARGO_PKG_VERSION")), preview, &assets, &proxies, bundle)?;
+    lantern_document_bundle::write_to(&mut *out, &json, version, concat!("Lantern Design ", env!("CARGO_PKG_VERSION")), preview, &assets, &proxies, bundle)?;
     let end = out.stream_position().map_err(|error| FormatError::Io(error.to_string()))?;
     if end.saturating_sub(start) > MAX_FILE_BYTES {
         return Err(FormatError::Unsaveable(format!("encoded file is longer than {MAX_FILE_BYTES} bytes")));
