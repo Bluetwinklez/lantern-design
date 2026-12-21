@@ -52,7 +52,7 @@ impl PrefsSync {
     /// counts as stored until [`PrefsSync::stored`] says the write succeeded, so a write that
     /// fails (or storage that isn't available) is tried again at the next check.
     pub(crate) fn changed(&self, prefs: &Prefs) -> Option<String> {
-        let json = serde_json::to_string(prefs).ok()?;
+        let json = prefs.to_store_json().ok()?;
         (self.last.as_deref() != Some(json.as_str())).then_some(json)
     }
 
@@ -76,19 +76,19 @@ mod tests {
         assert!(old.link_text_files);
         assert_eq!(old.save_format, SaveFormat::LanternDesign, "a field an older copy lacks takes its default");
         let prefs = Prefs { save_format: SaveFormat::Idml, ..Prefs::default() };
-        let json = serde_json::to_string(&prefs).unwrap();
+        let json = prefs.to_store_json().unwrap();
         assert_eq!(decode(Some(&json)).unwrap().save_format, SaveFormat::Idml);
     }
 
     #[test]
     fn preferences_are_written_only_when_they_change() {
         let prefs = Prefs::default();
-        let stored = serde_json::to_string(&prefs).unwrap();
+        let stored = prefs.to_store_json().unwrap();
         let mut sync = PrefsSync::new(Some(stored));
         assert_eq!(sync.changed(&prefs), None, "unchanged since startup: nothing to write");
         let idml = Prefs { save_format: SaveFormat::Idml, ..Prefs::default() };
         let json = sync.changed(&idml).unwrap();
-        assert!(json.contains(r#""saveFormat":"idml""#), "{json}");
+        assert!(json.contains(r#""saveFormat": "idml""#), "{json}");
         // The write failed (or storage was unavailable): still pending at the next check.
         assert_eq!(sync.changed(&idml).as_deref(), Some(json.as_str()), "retried until stored");
         sync.stored(json);

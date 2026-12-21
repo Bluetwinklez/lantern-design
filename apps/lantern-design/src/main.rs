@@ -234,8 +234,8 @@ fn save_prefs(app: &DesignApp) {
         {
             let _ = std::fs::write(&p, bytes);
         }
-        if let Ok(bytes) = serde_json::to_vec_pretty(&app.session.prefs) {
-            let _ = std::fs::write(p.with_file_name("prefs.json"), bytes);
+        if let Ok(text) = app.session.prefs.to_store_json() {
+            let _ = std::fs::write(p.with_file_name("prefs.json"), text);
         }
     }
 }

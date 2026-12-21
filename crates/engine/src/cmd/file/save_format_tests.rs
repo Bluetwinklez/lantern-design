@@ -156,3 +156,17 @@ fn an_idml_save_that_would_lose_content_is_refused_unless_allowed() {
     assert!(copy.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Older builds share `prefs.json` and read the Lantern Design format as `designcraft`: the store
+/// keeps that marker, and this build reads either.
+#[test]
+fn the_shared_preference_store_keeps_the_old_save_format_marker() {
+    let prefs = crate::Prefs::default();
+    let text = prefs.to_store_json().unwrap();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["saveFormat"], "designcraft");
+    assert_eq!(serde_json::from_str::<crate::Prefs>(&text).unwrap().save_format, crate::SaveFormat::LanternDesign);
+    let idml = crate::Prefs { save_format: crate::SaveFormat::Idml, ..crate::Prefs::default() };
+    let value: serde_json::Value = serde_json::from_str(&idml.to_store_json().unwrap()).unwrap();
+    assert_eq!(value["saveFormat"], "idml");
+}

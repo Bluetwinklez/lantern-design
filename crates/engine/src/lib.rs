@@ -360,6 +360,19 @@ impl Prefs {
         self.trim_recent_files();
     }
 
+    /// The preferences as the shared store (`prefs.json`, browser storage) keeps them. Older builds
+    /// share that store and read the Lantern Design format as `designcraft`, so it keeps that
+    /// marker there; this build reads both.
+    pub fn to_store_json(&self) -> Result<String, serde_json::Error> {
+        let mut value = serde_json::to_value(self)?;
+        if self.save_format == SaveFormat::LanternDesign
+            && let Some(v) = value.get_mut("saveFormat")
+        {
+            *v = serde_json::Value::from("designcraft");
+        }
+        serde_json::to_string_pretty(&value)
+    }
+
     /// Drop the entries beyond `recent_files_max` (capped at `MAX_RECENT_FILES`).
     pub fn trim_recent_files(&mut self) {
         self.recent_files_max = self.recent_files_max.min(MAX_RECENT_FILES);

@@ -63,6 +63,12 @@ pub fn write<W: std::io::Write + std::io::Seek>(out: &mut W, doc: &Document, pre
     write_bundle(out, doc, preview, BUNDLE)
 }
 
+/// [`write`] with the legacy package markers, for stores that older builds share (recovery
+/// entries are named `.designcraft` and an older build must still read them).
+pub fn write_legacy<W: std::io::Write + std::io::Seek>(out: &mut W, doc: &Document, preview: Option<&[u8]>) -> Result<(), FormatError> {
+    write_bundle(out, doc, preview, LEGACY_BUNDLE)
+}
+
 /// Write a native document using the legacy package markers for legacy destination extensions.
 pub fn write_for_path<W: std::io::Write + std::io::Seek>(out: &mut W, doc: &Document, preview: Option<&[u8]>, path: &Path) -> Result<(), FormatError> {
     let bundle = match path.extension().and_then(|ext| ext.to_str()) {

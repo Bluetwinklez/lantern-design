@@ -1012,3 +1012,16 @@ fn an_over_deep_document_is_refused_before_writing() {
     }
     assert!(out.get_ref().is_empty(), "nothing is written before the refusal");
 }
+
+#[test]
+fn write_legacy_uses_the_old_marker_and_still_loads() {
+    let doc = Document::new(&NewDocument::default());
+    let mut out = Cursor::new(Vec::new());
+    write_legacy(&mut out, &doc, None).unwrap();
+    let bytes = out.into_inner();
+    assert!(lantern_document_bundle::starts_with_mimetype(&bytes, LEGACY_BUNDLE));
+    assert!(!lantern_document_bundle::starts_with_mimetype(&bytes, BUNDLE));
+    assert!(load(&bytes).is_ok());
+    let current = save(&doc).unwrap();
+    assert!(lantern_document_bundle::starts_with_mimetype(&current, BUNDLE));
+}
