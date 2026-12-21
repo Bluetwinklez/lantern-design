@@ -785,7 +785,7 @@ fn no_unnamed_button_in_character_toggles_or_condition_rows() {
     conditions.run_steps(3);
     let _ = conditions.get_by_role_and_label(Role::Button, "Show / hide text with this condition: Proof");
     let _ = conditions.get_by_role_and_label(Role::CheckBox, "Proof");
-    assert!(conditions.get_all_by_role(Role::Button).all(|node| node.label().is_some_and(|label| !label.trim().is_empty())));
+    assert!(conditions.get_all_by_role(Role::Button).all(|node| node.accesskit_node().label().is_some_and(|label| !label.trim().is_empty())));
 }
 
 #[test]
