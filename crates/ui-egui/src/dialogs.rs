@@ -254,7 +254,7 @@ fn separator_field(lang: &str, ui: &mut egui::Ui, d: &mut Dialog, key: &str, cap
     let mut shown = name(&cur).unwrap_or_else(|| cur.clone());
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        if ui.add(egui::TextEdit::singleline(&mut shown).id_salt(("sep", key)).desired_width(150.0)).changed() {
+        if ui.add(egui::TextEdit::singleline(&mut shown).id_salt(("sep", key)).desired_width(150.0)).accessible_name(format!("{}:", crate::i18n::tr(lang, caption))).changed() {
             let v = SEPARATORS.iter().find(|s| crate::i18n::tr(lang, s.1) == shown).map_or(shown.clone(), |s| s.0.to_string());
             d.fields.insert(key.into(), json!(v));
         }
@@ -7110,7 +7110,9 @@ fn nested_style_row(lang: &str, ui: &mut egui::Ui, ns: &mut Value, i: usize, cna
                     changed = true;
                 }
             }
-        });
+        })
+        .response
+        .accessible_name(crate::i18n::tr(lang, "Nested Styles"));
     let through = ns["through"].as_bool().unwrap_or(true);
     lantern_ui::ComboBox::from_id_salt(("ns_thr", i))
         .selected_text(crate::rtl::widget(ui, crate::i18n::tr(lang, if through { "through" } else { "up to" })))
@@ -7122,10 +7124,12 @@ fn nested_style_row(lang: &str, ui: &mut egui::Ui, ns: &mut Value, i: usize, cna
                     changed = true;
                 }
             }
-        });
+        })
+        .response
+        .accessible_name(crate::i18n::tr(lang, "Nested Styles"));
     let mut n = ns["count"].as_u64().unwrap_or(1) as u32;
     let mut count_value = |ui: &mut egui::Ui, ns: &mut Value, changed: &mut bool| {
-        if ui.add(egui::DragValue::new(&mut n).range(1..=999)).changed() {
+        if ui.add(egui::DragValue::new(&mut n).range(1..=999)).accessible_name(crate::i18n::tr(lang, "Nested Styles")).changed() {
             ns["count"] = json!(n);
             *changed = true;
         }
@@ -7147,7 +7151,9 @@ fn nested_style_row(lang: &str, ui: &mut egui::Ui, ns: &mut Value, i: usize, cna
                     changed = true;
                 }
             }
-        });
+        })
+        .response
+        .accessible_name(crate::i18n::tr(lang, "Nested Styles"));
     if crate::i18n::category_first(lang) {
         count_value(ui, ns, &mut changed);
     }
@@ -7209,13 +7215,15 @@ fn nested_line_style_row(lang: &str, ui: &mut egui::Ui, l: &mut Value, i: usize,
                     changed = true;
                 }
             }
-        });
+        })
+        .response
+        .accessible_name(crate::i18n::tr(lang, "Nested Line Styles"));
     crate::rtl::label(
         ui,
         if crate::i18n::category_first(lang) { format!("{}:", crate::i18n::tr(lang, "lines")) } else { crate::i18n::tr(lang, "for").to_owned() },
     );
     let mut n = l["lines"].as_u64().unwrap_or(1) as u32;
-    if ui.add(egui::DragValue::new(&mut n).range(1..=999)).changed() {
+    if ui.add(egui::DragValue::new(&mut n).range(1..=999)).accessible_name(crate::i18n::tr(lang, "Nested Line Styles")).changed() {
         l["lines"] = json!(n);
         changed = true;
     }
@@ -7253,12 +7261,15 @@ fn grep_styles(lang: &str, ui: &mut egui::Ui, d: &mut Dialog, pv: &Value, cnames
                             changed = true;
                         }
                     }
-                });
+                })
+                .response
+                .accessible_name(crate::i18n::tr(lang, "Apply Style:"));
             crate::rtl::label(ui, crate::i18n::tr(lang, "To Text:"));
             let mut pat = g["pattern"].as_str().unwrap_or("").to_string();
             let bad = grep_error(&pat).is_some();
             let r =
-                ui.add(egui::TextEdit::singleline(&mut pat).desired_width(150.0).text_color_opt(bad.then_some(egui::Color32::from_rgb(240, 90, 90))));
+                ui.add(egui::TextEdit::singleline(&mut pat).desired_width(150.0).text_color_opt(bad.then_some(egui::Color32::from_rgb(240, 90, 90))))
+                    .accessible_name(crate::i18n::tr(lang, "To Text:"));
             if r.changed() {
                 g["pattern"] = json!(pat);
                 changed = true;

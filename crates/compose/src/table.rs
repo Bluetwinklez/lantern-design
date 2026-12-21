@@ -1255,6 +1255,12 @@ mod height_tests {
 
         let cs = crate::compose_story(&doc, sid, &ComposeOptions::default());
         assert!(!cs.is_overset());
+        println!("DEBUG room={room} height={height} line baselines/ascents={:?}", expected.iter().map(|l| (l.baseline, l.ascent, l.descent)).collect::<Vec<_>>());
+        for (fi, frame) in cs.frames.iter().enumerate() {
+            for t in &frame.tables {
+                println!("DEBUG frame {fi} col {} rows {:?} cells {:?}", t.column, t.rows, t.cells.iter().map(|c| (c.row, c.col, c.repeated, c.text.frames.first().map_or(0, |f| f.lines.len()))).collect::<Vec<_>>());
+            }
+        }
         let fragments: Vec<_> = cell_fragments(&cs, 77, 1, 0).collect();
         assert_eq!(fragments.len(), parts);
         let mut shown = Vec::new();
