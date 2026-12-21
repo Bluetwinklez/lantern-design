@@ -278,11 +278,12 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         };
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(egui::RawInput { events: vec![escape], ..Default::default() }, |ui| {
+        let mut output = ctx.run_ui(egui::RawInput { events: vec![escape], ..Default::default() }, |ui| {
             app.poll_opening(ui.ctx());
             app.cancel_first_opening(ui.ctx());
             assert!(ui.input(|i| i.key_pressed(egui::Key::Escape)));
         });
+        output.textures_delta.clear();
         assert_eq!(app.opening.len(), 2);
         app.cancel_opening(1);
         assert_eq!(app.opening[0].name, "First");

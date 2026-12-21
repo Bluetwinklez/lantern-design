@@ -798,33 +798,37 @@ pub fn opens_as_document(name: &str) -> bool {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn native_drop_classifies_extensionless_files_and_opens_legacy_files_in_order() {
-    use std::time::{Duration, Instant};
+mod native_drop_tests {
+    use super::*;
 
-    let dir = tempfile::tempdir().unwrap();
-    let services = Services { open_in_background: true, ..Default::default() };
-    let mut app = DesignApp::new(Session::new(), services);
-    app.run("file.new", json!({})).unwrap();
-    let result = app.run("file.serialize", json!({})).unwrap();
-    let bytes = lantern_design_engine::cmd::base64_decode(result["base64"].as_str().unwrap());
-    let paths = ["Brochure", "Brochure.designcraft", "Brochure.dcdoc"].map(|name| {
-        let path = dir.path().join(name);
-        std::fs::write(&path, &bytes).unwrap();
-        path.to_string_lossy().into_owned()
-    });
-    app.open_dropped_batch(paths.iter().cloned().map(|path| (path, None)).collect());
-    assert!(app.opening.is_empty(), "the batch waits for the sniff result");
-    let ctx = egui::Context::default();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !app.drop_inspections.is_empty() || !app.opening.is_empty() {
-        app.poll_drop_inspections();
-        app.poll_opening(&ctx);
-        assert!(Instant::now() < deadline, "drop workers did not finish");
-        std::thread::sleep(Duration::from_millis(1));
+    #[test]
+    fn native_drop_classifies_extensionless_files_and_opens_legacy_files_in_order() {
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let services = Services { open_in_background: true, ..Default::default() };
+        let mut app = DesignApp::new(Session::new(), services);
+        app.run("file.new", json!({})).unwrap();
+        let result = app.run("file.serialize", json!({})).unwrap();
+        let bytes = lantern_design_engine::cmd::base64_decode(result["base64"].as_str().unwrap());
+        let paths = ["Brochure", "Brochure.designcraft", "Brochure.dcdoc"].map(|name| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            path.to_string_lossy().into_owned()
+        });
+        app.open_dropped_batch(paths.iter().cloned().map(|path| (path, None)).collect());
+        assert!(app.opening.is_empty(), "the batch waits for the sniff result");
+        let ctx = egui::Context::default();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app.drop_inspections.is_empty() || !app.opening.is_empty() {
+            app.poll_drop_inspections();
+            app.poll_opening(&ctx);
+            assert!(Instant::now() < deadline, "drop workers did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let opened: Vec<_> = app.session.documents().iter().filter_map(|doc| doc.path.as_deref()).collect();
+        assert_eq!(opened, paths.iter().map(String::as_str).collect::<Vec<_>>());
     }
-    let opened: Vec<_> = app.session.documents().iter().filter_map(|doc| doc.path.as_deref()).collect();
-    assert_eq!(opened, paths.iter().map(String::as_str).collect::<Vec<_>>());
 }
 
 #[cfg(test)]

@@ -95,7 +95,8 @@ fn searching() -> egui_kittest::Harness<'static, test_window::Window> {
 
 /// A match in the search's list, whose accessible label ends in its shortcut.
 fn row<'h>(h: &'h egui_kittest::Harness<'static, test_window::Window>, label: &'static str) -> Option<egui_kittest::Node<'h>> {
-    h.query_by(move |n| n.label().is_some_and(|l| l == label || l.starts_with(&format!("{label} "))))
+    // The canvas names a grouped object by its kind, which is the same word: only list rows count.
+    h.query_by(move |n| n.role() != egui::accesskit::Role::Group && n.label().is_some_and(|l| l == label || l.starts_with(&format!("{label} "))))
 }
 
 fn items(h: &egui_kittest::Harness<'static, test_window::Window>) -> (usize, usize) {

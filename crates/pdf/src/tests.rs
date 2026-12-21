@@ -1017,7 +1017,8 @@ fn extreme_page_selection_is_a_page_error_without_overflow() {
 fn empty_and_populated_export_metadata_preserve_key_presence() {
     let mut d = Document::new(&NewDocument::default());
     d.title.clear();
-    let s = uncompressed(&d, PdfOptions::default());
+    // A tagged export (the default) names the document for PDF/UA; the key-presence rule is for plain exports.
+    let s = uncompressed(&d, PdfOptions { tagged: false, ..PdfOptions::default() });
     for key in ["/Title", "/Author", "<dc:title>", "<dc:creator>"] {
         assert!(!s.contains(key), "unexpected empty metadata {key}");
     }

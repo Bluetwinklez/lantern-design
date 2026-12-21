@@ -830,7 +830,7 @@ mod synthetic_variable_catalog_regression {
             );
         h.run_steps(3);
         let _ = h.get_by_label("Clear");
-        let _ = h.get_by_label("Favorites: Bricolage Grotesque");
+        let _ = h.get_by_label(&format!("Favorites: {family}"));
         h.get_by_label("SemiBold").click();
         h.run_steps(3);
         let pick = h.state().1.as_ref().expect("the real Family menu selected a style");

@@ -461,7 +461,7 @@ pub(crate) fn place_table(
         let can_cut = body_placed == 0 && at_col_top && reserve == 0.0;
         let has_next_column = cur.col + 1 < cols[cur.fi].len() || cur.fi + 1 < frames.len();
         let body_fits_without_header = group_fits(y);
-        let header_only = !fits
+        let header_only_base = !fits
             && can_cut
             && original_header
             && !header_spans_body
@@ -487,6 +487,13 @@ pub(crate) fn place_table(
                 None
             }
         };
+        // A row that can start here and continue in the next column is cut at a line boundary
+        // instead of leaving the header alone.
+        let can_split_here = !fits
+            && has_next_column
+            && splittable
+            && (split_with(footer_space).is_some() || (footer_space > 0.0 && split_with(0.0).is_some()));
+        let header_only = header_only_base && !can_split_here;
         let mut emit_repeat_footer = repeat_footer;
         let split = if !fits && !header_only && has_next_column && splittable {
             split_with(footer_space).or_else(|| {

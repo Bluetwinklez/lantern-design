@@ -21,6 +21,10 @@ use std::path::{Path, PathBuf};
 /// listed here, and not a test file or test module, must not.
 const ALLOWED: &[(&str, &str)] = &[
     ("engine/src/io.rs", "the checked gateway: every read and write a command makes"),
+    (
+        "engine/src/control_token.rs",
+        "the per-user credential file of the opt-in control port: a fixed folder in the user profile that no command parameter or document field names",
+    ),
     ("engine/src/file_access.rs", "the root check itself (resolves links with the file system)"),
     ("engine/src/atomic.rs", "how a write reaches the disk; commands call it only through io::write_file and io::replace_with"),
     (

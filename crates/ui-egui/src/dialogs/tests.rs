@@ -5,7 +5,7 @@ use super::*;
 fn separator_and_style_rule_buttons_have_accessible_names() {
     use egui_kittest::{Harness, kittest::Queryable};
 
-    let mut h = Harness::builder().with_size(egui::vec2(1000.0, 500.0)).build_ui_state(
+    let mut h = Harness::builder().with_context_setup(|ctx| crate::theme::install_fonts(ctx, "")).with_size(egui::vec2(1000.0, 500.0)).build_ui_state(
         |ui, d: &mut Dialog| {
             separator_field("", ui, d, "columnSeparator", "Column Separator");
             separator_field("", ui, d, "rowSeparator", "Row Separator");
