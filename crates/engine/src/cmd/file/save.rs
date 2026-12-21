@@ -196,15 +196,14 @@ impl SaveRequest {
 /// not exist yet has nothing to keep; the copy is written atomically.
 #[cfg(not(target_arch = "wasm32"))]
 fn backup_existing(path: &std::path::Path) -> std::io::Result<()> {
-    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+    if !crate::io::is_file(path) {
         return Ok(());
     }
     let mut name = path.file_name().map(std::ffi::OsString::from).unwrap_or_default();
     name.push(".bak");
     let backup = path.with_file_name(name);
-    crate::file_access::check_write(&backup).map_err(std::io::Error::other)?;
-    let bytes = std::fs::read(path)?;
-    crate::atomic::write_atomic(&backup, &bytes)
+    let bytes = crate::io::read(path)?;
+    crate::io::write_file(&backup, &bytes).map_err(std::io::Error::other)
 }
 
 /// A successful atomic write of a document snapshot.
