@@ -366,7 +366,7 @@ impl Prefs {
     /// The preferences as the shared store (`prefs.json`, browser storage) keeps them. Older builds
     /// share that store and read the Lantern Design format as `designcraft`, so it keeps that
     /// marker there; this build reads both.
-    pub fn to_store_json(&self) -> Result<String, serde_json::Error> {
+    pub fn to_store_json(&self) -> std::result::Result<String, serde_json::Error> {
         let mut value = serde_json::to_value(self)?;
         if self.save_format == SaveFormat::LanternDesign
             && let Some(v) = value.get_mut("saveFormat")

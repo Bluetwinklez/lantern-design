@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use lantern_design_doc::package_limits::{MAX_FILE_BYTES, MAX_UNCOMPRESSED_BYTES, check_package};
 use lantern_design_doc::{AssetData, AssetId, Document, LinkedSource, Storage};
+#[cfg(test)]
 use serde_json::Value;
 #[cfg(test)]
 use std::collections::HashSet;
