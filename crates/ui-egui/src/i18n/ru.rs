@@ -2166,6 +2166,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Characters Before Break:", "Символов до переноса:"),
     ("Characters:", "Символы:"),
     ("Check for Updates When Lantern Design Starts", "Проверять обновления при запуске Lantern Design"),
+    ("Keep a Backup Copy (.bak) When Saving", "Сохранять резервную копию (.bak) при записи"),
     ("Check for Updates…", "Проверить обновления…"),
     ("Checking {n} linked images…", "Проверка связанных изображений: {n}…"),
     ("Chinese: Simplified", "Китайский: упрощённый"),

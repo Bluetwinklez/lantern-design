@@ -4933,6 +4933,16 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
         ],
     ),
     (
+        "Keep a Backup Copy (.bak) When Saving",
+        [
+            "Beim Speichern eine Sicherungskopie (.bak) behalten",
+            "Conserver une copie de secours (.bak) à l'enregistrement",
+            "Conservar una copia de seguridad (.bak) al guardar",
+            "保存時にバックアップコピー（.bak）を残す",
+            "保存时保留备份副本（.bak）",
+        ],
+    ),
+    (
         "Show Font Names in English",
         [
             "Schriftnamen auf Englisch anzeigen",

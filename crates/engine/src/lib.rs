@@ -289,6 +289,9 @@ pub struct Prefs {
     /// Preferences › File Handling › Save documents as: the format Save suggests for a new
     /// document, and, as IDML, an opened `.idml` file is saved back to itself.
     pub save_format: SaveFormat,
+    /// Preferences › File Handling › Keep a Backup Copy When Saving: Save first copies the file it
+    /// replaces to `<name>.bak` beside it. Off by default.
+    pub backup_on_save: bool,
     /// Preferences › Units & Increments set with no document open: what new documents start
     /// with, as InDesign's application defaults. A document keeps its own once made.
     pub default_units: DefaultUnits,
@@ -462,6 +465,7 @@ impl Default for Prefs {
             recent_files: Vec::new(),
             recent_files_max: 20,
             save_format: SaveFormat::LanternDesign,
+            backup_on_save: false,
             default_units: DefaultUnits::default(),
         }
     }

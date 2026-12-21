@@ -43,6 +43,8 @@ pub struct SaveRequest {
     copy: bool,
     embed: bool,
     allow_loss: bool,
+    /// Preferences › File Handling › Keep a Backup Copy When Saving.
+    backup: bool,
 }
 
 impl SaveRequest {
@@ -81,6 +83,7 @@ impl SaveRequest {
             copy,
             embed,
             allow_loss: p.get("allowLoss").and_then(Value::as_bool).unwrap_or(false),
+            backup: s.prefs.backup_on_save,
         })
     }
 
@@ -126,6 +129,15 @@ impl SaveRequest {
         };
         #[cfg(not(target_arch = "wasm32"))]
         check_destination()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut warnings_early = Vec::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.backup && !self.copy {
+            // A failed backup does not stop the save; it is reported with the save's warnings.
+            if let Err(error) = backup_existing(destination) {
+                warnings_early.push(format!("could not keep a backup copy of {}: {error}", self.path));
+            }
+        }
         let from = self.from.as_deref().map(std::path::Path::new);
         let linked = crate::cmd::native_links::for_destination(&self.doc, from, destination);
         let links_changed = linked.is_some();
@@ -140,6 +152,8 @@ impl SaveRequest {
         let changed = self.copy || links_changed || proxies_made || saved.data_merge != self.doc.data_merge;
         let saved = if changed { Arc::new(saved) } else { self.doc.clone() };
         let mut warnings = crate::cmd::native_links::web_save_warnings(&saved);
+        #[cfg(not(target_arch = "wasm32"))]
+        warnings.extend(warnings_early);
         let buffered = || -> Result<(u64, Vec<String>)> {
             let (bytes, written) = bytes_for_path(&saved, &self.path, &self.cache, self.allow_loss)?;
             #[cfg(not(target_arch = "wasm32"))]
@@ -174,6 +188,21 @@ impl SaveRequest {
             value,
         })
     }
+}
+
+/// The `.bak` copy of a file about to be replaced: `<name>.<ext>.bak` beside it. A file that does
+/// not exist yet has nothing to keep; the copy is written atomically.
+#[cfg(not(target_arch = "wasm32"))]
+fn backup_existing(path: &std::path::Path) -> std::io::Result<()> {
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        return Ok(());
+    }
+    let mut name = path.file_name().map(std::ffi::OsString::from).unwrap_or_default();
+    name.push(".bak");
+    let backup = path.with_file_name(name);
+    crate::file_access::check_write(&backup).map_err(std::io::Error::other)?;
+    let bytes = std::fs::read(path)?;
+    crate::atomic::write_atomic(&backup, &bytes)
 }
 
 /// A successful atomic write of a document snapshot.
@@ -527,5 +556,43 @@ mod save_tests {
         assert_eq!(std::fs::read(&path).unwrap(), before, "the saved file is untouched");
         assert!(s.doc().unwrap().is_dirty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod backup_tests {
+    use super::*;
+
+    /// Save twice with the preference `on` or off; returns the bytes after the first and second save.
+    fn two_saves(on: bool, dir: &std::path::Path) -> (Vec<u8>, Vec<u8>) {
+        let path = dir.join("doc.ldesign");
+        let mut s = Session::new();
+        s.execute("prefs.set", &json!({"backupOnSave": on})).unwrap();
+        s.execute("file.new", &json!({})).unwrap();
+        s.execute("file.save", &json!({"path": path.to_string_lossy()})).unwrap();
+        let first = std::fs::read(&path).unwrap();
+        assert!(!dir.join("doc.ldesign.bak").exists(), "a new file has nothing to keep");
+        s.execute("frame.create", &json!({"rect": [36, 36, 300, 200], "content": "text", "text": "Second", "caret": false})).unwrap();
+        s.execute("file.save", &json!({})).unwrap();
+        (first, std::fs::read(&path).unwrap())
+    }
+
+    #[test]
+    fn backup_on_save_is_off_by_default() {
+        assert!(!Session::new().prefs.backup_on_save);
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = two_saves(false, dir.path());
+        assert_ne!(first, second);
+        assert!(!dir.path().join("doc.ldesign.bak").exists(), "no backup unless asked for");
+    }
+
+    #[test]
+    fn backup_on_save_keeps_the_replaced_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = two_saves(true, dir.path());
+        let backup = dir.path().join("doc.ldesign.bak");
+        assert_eq!(std::fs::read(&backup).unwrap(), first, "the backup is the file the save replaced");
+        assert_ne!(first, second);
+        assert!(dir.path().join("doc.ldesign").exists());
     }
 }
