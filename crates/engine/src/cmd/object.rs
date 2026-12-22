@@ -1986,12 +1986,15 @@ fn transform_set(s: &mut Session, p: &Value) -> Result<Value> {
         let mut to = Rect::new(anchor.x - fx * w, anchor.y - fy * h, anchor.x - fx * w + w, anchor.y - fy * h + h);
         // x/y are the reference point's position measured from the rulers' zero point.
         let origin = ids.first().and_then(|i| d.find(*i)).and_then(|l| d.ruler_origin(l.spread, from.center().x)).unwrap_or(Point::ORIGIN);
+        // The x/y part of the change, so a placed graphic can follow its frame when this is also a resize.
+        let mut shift = Vec2::ZERO;
         if let Some(x) = p.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()) {
-            to = to + Vec2::new(x + origin.x - anchor.x, 0.0);
+            shift.x = x + origin.x - anchor.x;
         }
         if let Some(y) = p.get("y").and_then(Value::as_f64).filter(|v| v.is_finite()) {
-            to = to + Vec2::new(0.0, y + origin.y - anchor.y);
+            shift.y = y + origin.y - anchor.y;
         }
+        to = to + shift;
         let to = Rect::new(to.x0 + pad.0, to.y0 + pad.1, (to.x1 - pad.2).max(to.x0 + pad.0 + 0.01), (to.y1 - pad.3).max(to.y0 + pad.1 + 0.01));
         let m = Affine::translate((to.x0, to.y0))
             * Affine::scale_non_uniform(to.width() / geom.width().max(1e-9), to.height() / geom.height().max(1e-9))
@@ -2011,6 +2014,14 @@ fn transform_set(s: &mut Session, p: &Value) -> Result<Value> {
                         && [c[0] - 1.0, c[1], c[2], c[3] - 1.0].iter().all(|v| v.abs() < 1e-9)
                     {
                         g.xf = inner * g.xf;
+                    } else if let Content::Graphic(g) = &mut it.content
+                        && (shift.x != 0.0 || shift.y != 0.0)
+                    {
+                        // Moved and resized together: the frame's geometry is rebuilt in place, so the
+                        // graphic takes the move (in the frame's own space) and keeps its size.
+                        let c = it.xf.inverse().as_coeffs();
+                        let local = Vec2::new(c[0] * shift.x + c[2] * shift.y, c[1] * shift.x + c[3] * shift.y);
+                        g.xf = Affine::translate(local) * g.xf;
                     }
                 }
             }
@@ -6902,6 +6913,31 @@ mod content_transform_tests {
         assert!(g2.width() > 0.0 && near(g2.y0, 100.0) && near(g2.y1, 300.0), "{g2:?}");
         s.execute("edit.undo", &json!({})).unwrap();
         assert!(near(bounds(&s).1.x1, 420.0));
+    }
+
+    #[test]
+    fn moving_and_resizing_a_placed_image_together_keeps_the_image_in_its_frame() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let f = s.execute("frame.create", &json!({"rect": [100, 100, 200, 200], "content": "graphic"})).unwrap()["id"].as_u64().unwrap();
+        let png = lantern_design_render::Rendered { width: 200, height: 100, pixels: vec![200u8; 200 * 100 * 4] }.to_png();
+        s.execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(&png), "name": "a.png", "frame": f})).unwrap();
+        let bounds = |s: &Session| {
+            let it = s.doc().unwrap().doc.item(lantern_design_doc::ItemId(f)).unwrap().clone();
+            let g = it.graphic().unwrap().clone();
+            (it.bounds(), (it.xf * g.xf).transform_rect_bbox(lantern_design_geom::Rect::new(0.0, 0.0, g.size.0, g.size.1)))
+        };
+        let (frame0, img0) = bounds(&s);
+        s.execute("transform.set", &json!({"ids": [f], "x": 330, "y": 70, "width": 220, "height": 150})).unwrap();
+        let (frame1, img1) = bounds(&s);
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        assert!(near(frame1.width(), 220.0) && near(frame1.height(), 150.0), "{frame1:?}");
+        // The image moved with the frame (same offset from its top-left) and kept its size; so it still overlaps the frame.
+        assert!(near(img1.x0 - frame1.x0, img0.x0 - frame0.x0) && near(img1.y0 - frame1.y0, img0.y0 - frame0.y0), "{img1:?} in {frame1:?}");
+        assert!(near(img1.width(), img0.width()) && near(img1.height(), img0.height()));
+        assert!(img1.x0 < frame1.x1 && img1.x1 > frame1.x0 && img1.y0 < frame1.y1 && img1.y1 > frame1.y0, "image left its frame: {img1:?} vs {frame1:?}");
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(bounds(&s).1, img0);
     }
 
     #[test]
