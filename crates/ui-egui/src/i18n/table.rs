@@ -197,6 +197,106 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
         ],
     ),
     (
+        "the document has never been saved",
+        [
+            "das Dokument wurde noch nie gespeichert",
+            "le document n’a jamais été enregistré",
+            "el documento nunca se ha guardado",
+            "ドキュメントはまだ一度も保存されていません",
+            "文档从未保存过",
+        ],
+    ),
+    (
+        "no changes since the last save",
+        [
+            "keine Änderungen seit dem letzten Speichern",
+            "aucune modification depuis le dernier enregistrement",
+            "no hay cambios desde el último guardado",
+            "前回の保存以降に変更はありません",
+            "自上次保存以来没有更改",
+        ],
+    ),
+    (
+        "no document open",
+        [
+            "kein Dokument geöffnet",
+            "aucun document ouvert",
+            "no hay ningún documento abierto",
+            "開いているドキュメントがありません",
+            "没有打开的文档",
+        ],
+    ),
+    (
+        "clipboard is empty",
+        [
+            "die Zwischenablage ist leer",
+            "le presse-papiers est vide",
+            "el portapapeles está vacío",
+            "クリップボードは空です",
+            "剪贴板为空",
+        ],
+    ),
+    (
+        "no recent files",
+        [
+            "keine zuletzt geöffneten Dateien",
+            "aucun fichier récent",
+            "no hay archivos recientes",
+            "最近使用したファイルはありません",
+            "没有最近的文件",
+        ],
+    ),
+    (
+        "select at least two objects",
+        [
+            "mindestens zwei Objekte auswählen",
+            "sélectionnez au moins deux objets",
+            "seleccione al menos dos objetos",
+            "2つ以上のオブジェクトを選択してください",
+            "请至少选择两个对象",
+        ],
+    ),
+    (
+        "the selected objects are locked",
+        [
+            "die ausgewählten Objekte sind gesperrt",
+            "les objets sélectionnés sont verrouillés",
+            "los objetos seleccionados están bloqueados",
+            "選択したオブジェクトはロックされています",
+            "所选对象已锁定",
+        ],
+    ),
+    (
+        "select text or a text frame",
+        [
+            "Text oder einen Textrahmen auswählen",
+            "sélectionnez du texte ou un bloc de texte",
+            "seleccione texto o un marco de texto",
+            "テキストまたはテキストフレームを選択してください",
+            "请选择文本或文本框",
+        ],
+    ),
+    (
+        "no text insertion point",
+        [
+            "keine Einfügemarke im Text",
+            "aucun point d’insertion de texte",
+            "no hay punto de inserción de texto",
+            "テキスト挿入点がありません",
+            "没有文本插入点",
+        ],
+    ),
+    (
+        "place the insertion point in a table",
+        [
+            "Einfügemarke in eine Tabelle setzen",
+            "placez le point d’insertion dans un tableau",
+            "coloque el punto de inserción en una tabla",
+            "テキスト挿入点を表内に置いてください",
+            "请将插入点置于表格中",
+        ],
+    ),
+    (
         "{path}: this isn't a Lantern Design or IDML file",
         [
             "{path}: Das ist keine Lantern-Design- oder IDML-Datei",

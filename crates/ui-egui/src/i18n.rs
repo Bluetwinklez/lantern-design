@@ -92,7 +92,8 @@ pub(crate) fn engine_error(lang: &str, error: &lantern_design_engine::EngineErro
     };
     match error {
         UnknownCommand(cmd) => tr(lang, "unknown command `{cmd}`").replace("{cmd}", cmd),
-        Disabled(cmd, detail) => command_message(tr(lang, "command `{cmd}` is not available right now: {detail}"), cmd, detail),
+        // The reason is an English phrase from the engine: through the catalog, or it stays English in a translated sentence.
+        Disabled(cmd, detail) => command_message(tr(lang, "command `{cmd}` is not available right now: {detail}"), cmd, tr(lang, detail)),
         // A file that isn't a document: plain words (the control protocol keeps the detail).
         BadParams { cmd, msg } if cmd == "file.open" && msg.ends_with(": not a Lantern Design or IDML file") => {
             let path = msg.strip_suffix(": not a Lantern Design or IDML file").unwrap_or(msg);

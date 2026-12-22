@@ -48,6 +48,14 @@ fn opening_a_file_that_is_no_document_says_so_in_plain_words() {
     assert!(de.starts_with("C:\\x\\a.txt: ") && !de.contains("invalid parameters") && !de.contains("file.open"), "{de}");
 }
 
+#[test]
+fn a_disabled_command_reason_is_translated_with_the_sentence() {
+    use lantern_design_engine::EngineError;
+    let error = EngineError::Disabled("file.revert".into(), "no changes since the last save".into());
+    assert_eq!(engine_error("", &error), "command `file.revert` is not available right now: no changes since the last save");
+    assert_eq!(engine_error("de", &error), "Der Befehl `file.revert` ist derzeit nicht verfügbar: keine Änderungen seit dem letzten Speichern");
+}
+
 /// Every per-language table `tr_context` looks up.
 const CONTEXT_TABLES: &[(&str, &[(&str, &str, &str)])] = &[
     ("ar", ar::CONTEXT),
