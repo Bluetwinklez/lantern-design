@@ -25,8 +25,28 @@ pub fn publish(port: u16) -> io::Result<String> {
     let file = stage.path().join("token");
     create_private(&file)?;
     let token = read_file(&file)?;
-    fs::rename(&file, dest)?;
+    fs::rename(&file, &dest)?;
+    PUBLISHED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(dest);
     Ok(token)
+}
+
+/// The token files this process published, so a normal quit can take them away.
+static PUBLISHED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Remove the token files this process published (the control port is closed when it quits, so
+/// they would only be left behind). Anything else in the folder is not touched.
+pub fn remove_published() {
+    let files = std::mem::take(&mut *PUBLISHED.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    for file in files {
+        remove_token_file(&file);
+    }
+}
+
+fn remove_token_file(file: &Path) {
+    // A token file only: never a folder or a link someone put there.
+    if fs::symlink_metadata(file).is_ok_and(|m| m.is_file()) {
+        let _ = fs::remove_file(file);
+    }
 }
 
 /// Load the credential for a local control port.
@@ -93,4 +113,21 @@ try { $file.Write($token, 0, $token.Length) } finally { $file.Dispose() }
 #[cfg(not(any(unix, windows)))]
 fn create_private(_path: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_quit_removes_the_token_file_and_only_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("7979.token");
+        std::fs::write(&file, "x").unwrap();
+        super::remove_token_file(&file);
+        assert!(!file.exists());
+        let sub = dir.path().join("8000.token");
+        std::fs::create_dir(&sub).unwrap();
+        super::remove_token_file(&sub);
+        assert!(sub.is_dir());
+        super::remove_token_file(&dir.path().join("none.token"));
+    }
 }

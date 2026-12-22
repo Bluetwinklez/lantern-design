@@ -688,6 +688,8 @@ fn main() -> std::process::ExitCode {
     // Normally `on_exit` already finished it; a graphics failure or a start without a window
     // reaches this path instead, and the second call does nothing.
     nightly_session::finish_once(&exit_session, unclean_notice_shown);
+    // The control port closes with the process: its token file goes too.
+    lantern_design_engine::control_token::remove_published();
     match gpu::finish(run, &startup) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
