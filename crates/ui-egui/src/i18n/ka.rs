@@ -45,6 +45,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Lantern Design Nightly did not close cleanly last time. Recovered documents are listed below.", "Lantern Design Nightly წინაზე გაუმართავად დაიხურა. აღდგენილი დოკუმენტები ქვემოთ არის ჩამოთვლილი."),
     ("{path} can't be found: it was moved, renamed or deleted, or its disk isn't connected", "{path} ვერ მოიძებნა: ფაილი გადატანილია, გადარქმეულია ან წაშლილია, ან მისი დისკი არ არის მიერთებული"),
     ("{path}: the file could not be read", "{path}: ფაილის წაკითხვა ვერ მოხერხდა"),
+    ("{path}: this isn't a Lantern Design or IDML file", "{path}: ეს არ არის Lantern Design ან IDML ფაილი"),
     ("Could not start opening the file", "ფაილის გახსნა ვერ დაიწყო"),
     ("A PDF import is already in progress", "PDF-ის იმპორტი უკვე მიმდინარეობს"),
     ("PDF import cancelled: the originating document changed or closed", "PDF-ის იმპორტი გაუქმდა: საწყისი დოკუმენტი შეიცვალა ან დაიხურა"),

@@ -39,6 +39,15 @@ fn engine_error_kind_maps_to_a_translated_message() {
     assert_eq!(app.ui.status, error);
 }
 
+#[test]
+fn opening_a_file_that_is_no_document_says_so_in_plain_words() {
+    use lantern_design_engine::EngineError;
+    let error = EngineError::BadParams { cmd: "file.open".into(), msg: "C:\\x\\a.txt: not a Lantern Design or IDML file".into() };
+    assert_eq!(engine_error("", &error), "C:\\x\\a.txt: this isn't a Lantern Design or IDML file");
+    let de = engine_error("de", &error);
+    assert!(de.starts_with("C:\\x\\a.txt: ") && !de.contains("invalid parameters") && !de.contains("file.open"), "{de}");
+}
+
 /// Every per-language table `tr_context` looks up.
 const CONTEXT_TABLES: &[(&str, &[(&str, &str, &str)])] = &[
     ("ar", ar::CONTEXT),

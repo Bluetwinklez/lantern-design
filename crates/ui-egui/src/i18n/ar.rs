@@ -46,6 +46,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Import Warnings", "تحذيرات الاستيراد"),
     ("{path} can't be found: it was moved, renamed or deleted, or its disk isn't connected", "تعذّر العثور على {path}: ربما نُقل الملف أو تغيّر اسمه أو حُذف أو فُصل القرص الذي يحتويه"),
     ("{path}: the file could not be read", "{path}: تعذّرت قراءة الملف"),
+    ("{path}: this isn't a Lantern Design or IDML file", "{path}: ليس ملف Lantern Design أو IDML"),
     ("Could not start opening the file", "تعذّر بدء فتح الملف"),
     ("A PDF import is already in progress", "يجري بالفعل استيراد ملف PDF"),
     ("PDF import cancelled: the originating document changed or closed", "أُلغي استيراد PDF: تغيّر المستند الأصلي أو أُغلق"),

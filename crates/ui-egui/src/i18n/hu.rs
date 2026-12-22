@@ -48,6 +48,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Lantern Design Nightly did not close cleanly last time. Recovered documents are listed below.", "A Lantern Design Nightly legutóbb nem szabályosan zárult be. A helyreállított dokumentumok alább láthatók."),
     ("{path} can't be found: it was moved, renamed or deleted, or its disk isn't connected", "A(z) {path} nem található: áthelyezték, átnevezték vagy törölték, vagy a lemeze nincs csatlakoztatva"),
     ("{path}: the file could not be read", "{path}: a fájl nem olvasható"),
+    ("{path}: this isn't a Lantern Design or IDML file", "{path}: ez nem Lantern Design- vagy IDML-fájl"),
     ("Could not start opening the file", "A fájl megnyitása nem indítható el"),
     ("A PDF import is already in progress", "Már folyamatban van egy PDF importálása"),
     ("PDF import cancelled: the originating document changed or closed", "A PDF importálása megszakadt: az eredeti dokumentum megváltozott vagy bezárult"),

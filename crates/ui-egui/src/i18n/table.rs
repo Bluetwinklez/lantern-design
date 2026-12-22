@@ -197,6 +197,16 @@ pub(super) const TABLE: &[(&str, [&str; 5])] = &[
         ],
     ),
     (
+        "{path}: this isn't a Lantern Design or IDML file",
+        [
+            "{path}: Das ist keine Lantern-Design- oder IDML-Datei",
+            "{path} : ce n’est pas un fichier Lantern Design ou IDML",
+            "{path}: no es un archivo de Lantern Design ni IDML",
+            "{path}: Lantern Design または IDML のファイルではありません",
+            "{path}：不是 Lantern Design 或 IDML 文件",
+        ],
+    ),
+    (
         "Could not start opening the file",
         [
             "Das Öffnen der Datei konnte nicht gestartet werden",

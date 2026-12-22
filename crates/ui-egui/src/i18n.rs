@@ -93,6 +93,11 @@ pub(crate) fn engine_error(lang: &str, error: &lantern_design_engine::EngineErro
     match error {
         UnknownCommand(cmd) => tr(lang, "unknown command `{cmd}`").replace("{cmd}", cmd),
         Disabled(cmd, detail) => command_message(tr(lang, "command `{cmd}` is not available right now: {detail}"), cmd, detail),
+        // A file that isn't a document: plain words (the control protocol keeps the detail).
+        BadParams { cmd, msg } if cmd == "file.open" && msg.ends_with(": not a Lantern Design or IDML file") => {
+            let path = msg.strip_suffix(": not a Lantern Design or IDML file").unwrap_or(msg);
+            tr(lang, "{path}: this isn't a Lantern Design or IDML file").replace("{path}", path)
+        }
         BadParams { cmd, msg } => command_message(tr(lang, "invalid parameters for `{cmd}`: {detail}"), cmd, msg),
         NoDocument => tr(lang, "no active document").into(),
         Other(detail) => tr(lang, detail).into(),

@@ -42,6 +42,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Lantern Design Nightly did not close cleanly last time. Recovered documents are listed below.", "O Lantern Design Nightly não foi encerrado corretamente da última vez. Os documentos recuperados estão listados abaixo."),
     ("{path} can't be found: it was moved, renamed or deleted, or its disk isn't connected", "Não foi possível encontrar {path}: o arquivo foi movido, renomeado ou excluído, ou o disco está desconectado"),
     ("{path}: the file could not be read", "{path}: não foi possível ler o arquivo"),
+    ("{path}: this isn't a Lantern Design or IDML file", "{path}: não é um arquivo do Lantern Design nem IDML"),
     ("Could not start opening the file", "Não foi possível iniciar a abertura do arquivo"),
     ("A PDF import is already in progress", "Já há uma importação de PDF em andamento"),
     ("PDF import cancelled: the originating document changed or closed", "Importação de PDF cancelada: o documento de origem foi alterado ou fechado"),
