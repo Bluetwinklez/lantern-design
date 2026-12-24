@@ -3,8 +3,33 @@
 A page layout and desktop publishing app for Windows: multi-page spreads, master pages, typography,
 styles, preflight and PDF/IDML/EPUB export. Part of the [Lantern](https://github.com/Bluetwinklez/lantern) apps.
 
-Download the installer from [Releases](https://github.com/Bluetwinklez/lantern-design/releases) and check
-it against `SHA256SUMS.txt`. The builds are not code-signed, so Windows asks before running them.
+## Install
+
+- **[Lantern](https://github.com/Bluetwinklez/lantern)** installs the app and keeps it up to date.
+- **[Lantern Suite setup](https://github.com/Bluetwinklez/lantern-suite)** installs all nine Lantern editors at once.
+- **[Releases](https://github.com/Bluetwinklez/lantern-design/releases)** has `lantern-design-<version>-windows-x64.msi`. Check it against
+  `SHA256SUMS.txt`.
+
+Windows x64 only. The builds are not code-signed, so Windows asks before running them.
+
+## Command line and automation
+
+`lantern-design-cli` runs the same engine without the window: [automation overview](docs/agents.md), [MCP server](docs/mcp.md).
+
+## Building from source
+
+Rust 1.95 or newer. From the repository root:
+
+```powershell
+cargo run -p lantern-design                              # start the app
+cargo test --workspace --exclude xtask --exclude lantern-design-web
+./packaging/windows/package.ps1 -Arch x64                # build the MSI (needs WiX 5.0.2)
+```
+
+Release builds also use the `lantern-fonts` repository. The exact revisions and variables are in
+[`.github/workflows/lantern.yml`](.github/workflows/lantern.yml). A push to `main` runs the tests and publishes a release when
+the version in `Cargo.toml` is new. More: [architecture](docs/architecture.md), [file formats](docs/file-format-parity.md),
+[known gaps](docs/gaps.md).
 
 ## Origin and licence
 
